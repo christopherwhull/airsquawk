@@ -18,7 +18,9 @@ The aircraft database provides mappings from ICAO24 hex codes (transponder addre
 Run the Python script to download and cache the OpenSky aircraft database:
 
 ```bash
-python download_opensky_db.py --output opensky_aircraft_cache.json
+npm run download:opensky
+# or directly:
+python tools/download_opensky_db.py --output opensky_aircraft_cache.json
 ```
 
 This will:
@@ -33,7 +35,7 @@ The OpenSky database is updated regularly. Re-run the download script periodical
 
 ```bash
 # Weekly or monthly update recommended
-python download_opensky_db.py
+npm run download:opensky
 ```
 
 ## Usage
@@ -214,7 +216,7 @@ URL: https://opensky-network.org
 
 ## Files
 
-- `download_opensky_db.py` - Script to download and cache the database
+- `tools/download_opensky_db.py` - Script to download and cache the database (`npm run download:opensky`)
 - `lib/aircraft-database.js` - Node.js module for aircraft lookups
 - `opensky_aircraft_cache.json` - Cached database (not in git, ~89 MB)
 - `test_aircraft_lookup.js` - Test script
@@ -313,7 +315,8 @@ The server uses the types DB to enrich responses:
 If you see "Aircraft database cache not found" in the logs:
 
 ```bash
-python download_opensky_db.py
+npm run download:opensky
+# or: python tools/download_opensky_db.py
 ```
 
 ### Database Out of Date
@@ -321,7 +324,7 @@ python download_opensky_db.py
 Update the cache periodically:
 
 ```bash
-python download_opensky_db.py --output opensky_aircraft_cache.json
+python tools/download_opensky_db.py --output opensky_aircraft_cache.json
 ```
 
 ### Memory Usage

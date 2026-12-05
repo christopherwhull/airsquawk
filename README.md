@@ -144,12 +144,35 @@ git clone https://github.com/christopherwhull/airsquawk.git
 cd airsquawk
 ```
 
-2. Install dependencies:
+2. Install the runtimes and the S3 server (automated, no admin rights needed):
+```bash
+# Node.js LTS (skip if node >= 14 is already installed)
+python tools/install-nodejs.py
+
+# SeaweedFS S3-compatible object store (binary download, credentials,
+# auto-start service, bucket creation, health check) - see SEAWEEDFS_SETUP.md
+python tools/install-s3-server.py
+```
+
+3. Install dependencies:
 ```bash
 npm install
 ```
 
-3. Configure settings — recommended
+4. Download the OpenSky aircraft database (~90 MB, enables registration/type lookups):
+```bash
+npm run download:opensky
+```
+
+5. No receiver? Start the PiAware simulator (dump1090-fa-compatible, 60 aircraft
+   with realistic callsigns, squawks, and flight dynamics):
+```bash
+npm run start:piaware-sim
+# then point the dashboard at it:
+#   PIAWARE_URL=http://localhost:8080/data/aircraft.json
+```
+
+6. Configure settings — recommended
 
 There are two ways to configure the application: by editing `config.json` directly (dev), or by using environment variables (recommended for production and scripts).
 

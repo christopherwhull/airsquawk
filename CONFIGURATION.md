@@ -107,10 +107,13 @@ Output shows all configuration values (secrets are masked with asterisks).
 
 ## Default Credentials
 
-The default MinIO credentials (`minioadmin` / `minioadmin123`) are:
-- Standard for local MinIO installations
-- Fine for development environments
-- **MUST be changed for production**
+There are no working default S3 credentials. The `minioadmin` / `minioadmin123`
+fallbacks in `config.js` are legacy MinIO defaults kept for backward
+compatibility only — the recommended SeaweedFS installer
+(`python tools/install-s3-server.py`, see `SEAWEEDFS_SETUP.md`) generates
+unique credentials at install time and prints the `S3_ACCESS_KEY` /
+`S3_SECRET_KEY` values to configure here. Credentials **MUST be set explicitly**
+and changed for production.
 
 ## Changing Configuration
 
