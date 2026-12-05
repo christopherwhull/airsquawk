@@ -1989,6 +1989,32 @@
 
         // Aircraft icon mappings from dump1090-fa
         const TypeDesignatorIcons = {
+            // Common modern types missing from the original dump1090-fa table
+            'A318': 'airliner', 'A319': 'airliner', 'A320': 'airliner', 'A321': 'airliner',
+            'A19N': 'airliner', 'A20N': 'airliner', 'BCS1': 'airliner', 'BCS3': 'airliner',
+            'A306': 'heavy_2e', 'A310': 'heavy_2e', 'A332': 'heavy_2e', 'A333': 'heavy_2e',
+            'A338': 'heavy_2e', 'A339': 'heavy_2e', 'A342': 'heavy_4e', 'A343': 'heavy_4e',
+            'A345': 'heavy_4e', 'A346': 'heavy_4e', 'A35K': 'airliner', 'A124': 'heavy_4e',
+            'B731': 'airliner', 'B732': 'airliner', 'B733': 'airliner', 'B734': 'airliner',
+            'B735': 'airliner', 'B736': 'airliner', 'B737': 'airliner', 'B739': 'airliner',
+            'B37M': 'airliner', 'B38M': 'airliner', 'B39M': 'airliner', 'B3XM': 'airliner',
+            'B741': 'heavy_4e', 'B742': 'heavy_4e', 'B743': 'heavy_4e', 'B744': 'heavy_4e', 'B748': 'heavy_4e',
+            'B752': 'airliner', 'B753': 'airliner', 'B762': 'heavy_2e', 'B764': 'heavy_2e',
+            'B772': 'heavy_2e', 'B773': 'heavy_2e', 'B77L': 'heavy_2e', 'B778': 'heavy_2e', 'B779': 'heavy_2e',
+            'B788': 'heavy_2e', 'B789': 'heavy_2e', 'B78X': 'heavy_2e',
+            'E170': 'jet_swept', 'E175': 'jet_swept', 'E75S': 'jet_swept', 'E75L': 'jet_swept',
+            'E190': 'jet_swept', 'E195': 'jet_swept', 'E290': 'jet_swept', 'E295': 'jet_swept',
+            'AT43': 'twin_large', 'AT45': 'twin_large', 'AT72': 'twin_large', 'AT75': 'twin_large', 'AT76': 'twin_large',
+            'DH8A': 'twin_large', 'DH8B': 'twin_large', 'DH8C': 'twin_large', 'DH8D': 'twin_large',
+            'C120': 'cessna', 'C140': 'cessna', 'C150': 'cessna', 'C152': 'cessna', 'C162': 'cessna',
+            'C170': 'cessna', 'C172': 'cessna', 'C175': 'cessna', 'C177': 'cessna', 'C180': 'cessna',
+            'C182': 'cessna', 'C185': 'cessna', 'C188': 'cessna', 'C195': 'cessna', 'C205': 'cessna',
+            'C206': 'cessna', 'C207': 'cessna', 'C208': 'cessna', 'C210': 'cessna', 'C72R': 'cessna',
+            'C77R': 'cessna', 'C82R': 'cessna', 'T206': 'cessna',
+            'SR20': 'cessna', 'SR22': 'cessna', 'DA20': 'cessna', 'DA40': 'cessna', 'DA42': 'twin_small',
+            'BE33': 'cessna', 'BE35': 'cessna', 'BE36': 'cessna', 'BE55': 'twin_small', 'BE58': 'twin_small',
+            'C310': 'twin_small', 'C340': 'twin_small', 'C402': 'twin_small', 'C414': 'twin_small', 'C421': 'twin_small',
+            // Original dump1090-fa table
             'A10': 'hi_perf', 'A148': 'hi_perf', 'A21N': 'airliner', 'A225': 'heavy_4e', 'A3': 'hi_perf', 'A359': 'airliner',
             'A37': 'jet_nonswept', 'A388': 'heavy_4e', 'A5': 'cessna', 'A6': 'hi_perf', 'A700': 'jet_nonswept', 'AC80': 'twin_small', 'AC90': 'twin_small',
             'AC95': 'twin_small', 'AJ27': 'jet_nonswept', 'AJET': 'hi_perf', 'AN28': 'twin_small', 'ARCE': 'hi_perf',
@@ -2424,7 +2450,8 @@
                                 if (Math.abs(verticalRate - prevVerticalRate) > 100) { // significant change
                                     const aircraftInfo = {
                                         manufacturer: p.manufacturer || p.airline || null,
-                                        typecode: p.aircraft_type || null
+                                        typecode: p.aircraft_type || null,
+                                        category: p.category || null
                                     };
                                     const newIcon = createAircraftLogoIcon(aircraftInfo, rot || 0, 50, verticalRate);
                                     existing.setIcon(newIcon);
@@ -2517,7 +2544,8 @@
                     try {
                         const aircraftInfo = {
                             manufacturer: p.manufacturer || p.airline || null,
-                            typecode: p.aircraft_type || null
+                            typecode: p.aircraft_type || null,
+                            category: p.category || null
                         };
                         if (aircraftInfo.manufacturer || aircraftInfo.typecode) {
                             icon = createAircraftLogoIcon(aircraftInfo, rot || 0, 50, verticalRate);
