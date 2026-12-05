@@ -19,8 +19,9 @@ Simulation details:
     exercise the squawk-transition tracking.
 
 Usage:
-    python tools/piaware-simulator.py                 # port 8080, 25 aircraft
+    python tools/piaware-simulator.py                 # port 8080, 60 aircraft
     python tools/piaware-simulator.py --port 8080 --aircraft 40
+    python tools/piaware-simulator.py --straight-frac 0.5
     python tools/piaware-simulator.py --lat 41.57 --lon -86.73
     npm run start:piaware-sim
 
@@ -67,7 +68,18 @@ FALLBACK_FLEET = [
     ("a3d402", "SKW"), ("a88b9e", "FDX"), ("a7c511", "UPS"), ("c05abc", "ACA"),
 ]
 
-DISCRETE_SQUAWKS = ["1200", "2234", "3471", "4215", "5263", "6137", "0734", "2655"]
+# Discrete (IFR-style) transponder codes: valid octal, none of the special
+# codes (7500/7600/7700) and never 1200 — airliners always fly IFR.
+DISCRETE_SQUAWKS = ["2234", "3471", "4215", "5263", "6137", "0734", "2655", "1543", "4512", "7042"]
+
+
+def random_squawk(is_ga, current=None):
+    """Pick a squawk code: GA aircraft fly VFR (1200) most of the time,
+    airliners always get a discrete IFR code. Never repeats `current`."""
+    if is_ga and current != "1200" and random.random() < 0.6:
+        return "1200"
+    choices = [c for c in DISCRETE_SQUAWKS if c != current]
+    return random.choice(choices)
 
 
 def load_fleet(max_size=400):
@@ -101,11 +113,14 @@ def load_fleet(max_size=400):
 
 
 class SimAircraft:
-    def __init__(self, hexid, prefix, is_ga, center_lat, center_lon, at_edge):
+    def __init__(self, hexid, prefix, is_ga, center_lat, center_lon, at_edge, straight=False):
         self.hex = hexid
         self.is_ga = is_ga
+        # Straight-line overflights keep a constant track/altitude/speed and
+        # simply transit the coverage area until they are replaced at the edge.
+        self.straight = straight
         self.flight = prefix if is_ga else f"{prefix}{random.randint(100, 4999)}"
-        self.squawk = "1200" if is_ga and random.random() < 0.6 else random.choice(DISCRETE_SQUAWKS)
+        self.squawk = random_squawk(is_ga)
         self.category = "A1" if is_ga else random.choice(["A2", "A3", "A3", "A4", "A5"])
         self.messages = random.randint(50, 500)
         self.center_lat, self.center_lon = center_lat, center_lon
@@ -130,22 +145,23 @@ class SimAircraft:
         self.turn_rate = 0.0
 
     def step(self, dt):
-        # Occasional gentle turns and altitude changes.
-        if random.random() < 0.01:
-            self.turn_rate = random.uniform(-1.5, 1.5)  # deg/s
-        if random.random() < 0.005:
-            self.turn_rate = 0.0
-        if random.random() < 0.004:
-            delta = random.choice([-8000, -4000, -2000, 2000, 4000, 6000])
-            ceiling = 10000 if self.is_ga else 40000
-            self.target_alt = max(1500, min(ceiling, self.alt + delta))
+        if not self.straight:
+            # Occasional gentle turns and altitude changes.
+            if random.random() < 0.01:
+                self.turn_rate = random.uniform(-1.5, 1.5)  # deg/s
+            if random.random() < 0.005:
+                self.turn_rate = 0.0
+            if random.random() < 0.004:
+                delta = random.choice([-8000, -4000, -2000, 2000, 4000, 6000])
+                ceiling = 10000 if self.is_ga else 40000
+                self.target_alt = max(1500, min(ceiling, self.alt + delta))
 
         self.track = (self.track + self.turn_rate * dt) % 360
         if abs(self.target_alt - self.alt) > 100:
             self.baro_rate = 1800 if self.target_alt > self.alt else -1500
             self.alt += self.baro_rate * dt / 60.0
         else:
-            self.baro_rate = random.choice([-64, 0, 0, 0, 64])
+            self.baro_rate = 0 if self.straight else random.choice([-64, 0, 0, 0, 64])
 
         nm = self.gs * dt / 3600.0
         self.lat += (nm / 60.0) * math.cos(math.radians(self.track))
@@ -155,7 +171,7 @@ class SimAircraft:
 
         # Rare squawk change to exercise transition tracking.
         if random.random() < 0.0015:
-            self.squawk = random.choice(DISCRETE_SQUAWKS)
+            self.squawk = random_squawk(self.is_ga, current=self.squawk)
 
     def distance_nm(self):
         dlat = (self.lat - self.center_lat) * 60.0
@@ -197,16 +213,20 @@ class SimAircraft:
 
 
 class Simulation:
-    def __init__(self, fleet, count, lat, lon):
+    def __init__(self, fleet, count, lat, lon, straight_frac=0.3):
         self.fleet = fleet
         self.count = count
         self.lat, self.lon = lat, lon
+        self.straight_frac = straight_frac
         self.lock = threading.Lock()
         self.total_messages = 0
         self.aircraft = []
         used = random.sample(self.fleet, min(count, len(self.fleet)))
-        for hexid, prefix, is_ga in used:
-            self.aircraft.append(SimAircraft(hexid, prefix, is_ga, lat, lon, at_edge=False))
+        for i, (hexid, prefix, is_ga) in enumerate(used):
+            # Deterministic fraction at startup (every Nth aircraft is straight)
+            straight = (i < round(len(used) * self.straight_frac))
+            self.aircraft.append(SimAircraft(hexid, prefix, is_ga, lat, lon,
+                                             at_edge=False, straight=straight))
 
     def spawn(self):
         active = {a.hex for a in self.aircraft}
@@ -214,7 +234,8 @@ class Simulation:
         if not candidates:
             return None
         hexid, prefix, is_ga = random.choice(candidates)
-        return SimAircraft(hexid, prefix, is_ga, self.lat, self.lon, at_edge=True)
+        return SimAircraft(hexid, prefix, is_ga, self.lat, self.lon, at_edge=True,
+                           straight=(random.random() < self.straight_frac))
 
     def step(self, dt):
         with self.lock:
@@ -280,7 +301,10 @@ def make_handler(sim, verbose):
 def main():
     p = argparse.ArgumentParser(description="PiAware/dump1090-fa simulator for AirSquawk.")
     p.add_argument("--port", type=int, default=8080, help="HTTP port (default: 8080)")
-    p.add_argument("--aircraft", type=int, default=25, help="number of concurrent aircraft (default: 25)")
+    p.add_argument("--aircraft", type=int, default=60, help="number of concurrent aircraft (default: 60)")
+    p.add_argument("--straight-frac", type=float, default=0.3,
+                   help="fraction of aircraft flying straight-line overflights that transit "
+                        "the coverage area and get replaced at the edge (default: 0.3)")
     p.add_argument("--lat", type=float, default=41.57, help="receiver latitude (default: 41.57)")
     p.add_argument("--lon", type=float, default=-86.73, help="receiver longitude (default: -86.73)")
     p.add_argument("--interval", type=float, default=1.0, help="simulation step seconds (default: 1.0)")
@@ -288,7 +312,7 @@ def main():
     args = p.parse_args()
 
     fleet = load_fleet()
-    sim = Simulation(fleet, args.aircraft, args.lat, args.lon)
+    sim = Simulation(fleet, args.aircraft, args.lat, args.lon, straight_frac=args.straight_frac)
 
     def loop():
         while True:

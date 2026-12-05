@@ -1406,7 +1406,8 @@ const fetchData = async () => {
                     timestamp: now,
                     registration: ac.registration,
                     aircraft_type: ac.aircraft_type,
-                    airline: ac.airline
+                    airline: ac.airline,
+                    squawk: ac.squawk || null
                 };
                 positionHistory.push(position);
                 
