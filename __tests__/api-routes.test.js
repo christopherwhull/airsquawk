@@ -292,6 +292,38 @@ describe('API Routes', () => {
       expect(our.airlineLogo).toBe('/api/v2logos/DAL');
     });
 
+    test('should set airlineLogo and type info for live in-memory flights', async () => {
+      // No S3 flight files; the flight comes only from in-memory state
+      listS3Files.mockResolvedValue([]);
+      const liveState = () => ({
+        positions: [],
+        activeFlights: {
+          'ac96b8|AAL408': {
+            icao: 'ac96b8',
+            callsign: 'AAL408',
+            airline_code: 'AAL',
+            airline_name: 'American Airlines',
+            registration: 'N610NN',
+            type: 'CRJ9',
+            start_time: new Date().toISOString()
+          }
+        }
+      });
+
+      const localApp = express();
+      localApp.use(express.json());
+      setupApiRoutes(localApp, mockS3, mockReadBucket, mockWriteBucket, liveState, mockCache, mockPositionCache,
+        { airlineDB: { AAL: { name: 'American Airlines', logo: '/api/v2logos/AAL' } } });
+
+      const response = await request(localApp).get('/api/flights');
+      expect(response.status).toBe(200);
+      const active = response.body.active || [];
+      const our = active.find(f => (f.icao || '').toLowerCase() === 'ac96b8');
+      expect(our).toBeDefined();
+      expect(our.airlineLogo).toBe('/api/v2logos/AAL');
+      expect(our.airline_name).toBe('American Airlines');
+    });
+
     test('should NOT set airline_code for FAA registration-style callsigns (N123AB)', async () => {
       listS3Files.mockResolvedValue([{ Key: 'flights/hourly/test3.json' }]);
       const flightJson = JSON.stringify([

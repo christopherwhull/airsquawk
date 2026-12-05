@@ -2994,8 +2994,11 @@ async function loadFlights(hoursBack = null) {
             const rowKey = `${(fl.icao||fl.hex||'').toLowerCase()}|${(fl.callsign||'').toUpperCase()}|${fl.start_time||''}|${fl.end_time||''}|${(fl.registration||'').toUpperCase()}`;
             let row = existingFlightRows.get(rowKey);
             if (row) {
-                // We will update the existing row's cells in place; avoid re-creating nodes when possible
+                // Reuse the existing row node, but drop its stale cells first —
+                // the fresh cells are appended below. Without this, every refresh
+                // appended another full set of 21 cells to reused rows.
                 existingFlightRows.delete(rowKey);
+                while (row.firstChild) row.removeChild(row.firstChild);
             } else {
                 row = document.createElement('tr');
             }

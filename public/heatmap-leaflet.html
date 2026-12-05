@@ -1064,23 +1064,28 @@
                     const payload = await res.json();
                     const fl = payload && payload.flight;
                     if (!fl) return;
-                    // Merge dynamic flight fields into the live position object used for tooltip/popups
+                    // Always merge into the marker's CURRENT position object (the
+                    // captured positionObj can be stale if the marker was rebuilt).
+                    const marker = liveMarkers.get(key);
+                    const pos = (marker && marker._posData) || positionObj;
+                    // Merge dynamic flight fields into the live position object used for tooltip/popups.
+                    // Note: /api/flight reports the flight's START record, so its timestamp/position
+                    // must never override the live values (mergePreferExisting keeps existing fields).
                     try {
-                        mergePreferExisting(positionObj, fl);
+                        mergePreferExisting(pos, fl);
                         // Ensure squawk/transponder fields are normalized and stored under both names
                         try {
                             const v = fl.sqk || fl.squawk || fl.transponder || fl.transponder_code || fl.squawk_code || null;
                             if (v) {
-                                positionObj.sqk = v;
-                                positionObj.squawk = positionObj.squawk || v;
+                                pos.sqk = v;
+                                pos.squawk = pos.squawk || v;
                                 lastSquawk.set(key, v);
                             }
                         } catch (e) {}
                     } catch (e) {}
                     // Update marker tooltip/popup if marker exists
-                    const marker = liveMarkers.get(key);
                     if (marker) {
-                        const html = buildHoverTooltipHTML(positionObj);
+                        const html = buildHoverTooltipHTML(pos);
                         try { const tt = marker.getTooltip && marker.getTooltip(); if (tt && tt.setContent) tt.setContent(html); }
                         catch (e) {}
                         try { const pp = marker.getPopup && marker.getPopup(); if (pp && pp.setContent) pp.setContent(html); } catch (e) {}
@@ -1719,11 +1724,17 @@
             const track = (trackVal !== '' && trackVal != null) ? trackVal : '';
             const lat = (p.lat || p.latitude || p.Lat) || '';
             const lon = (p.lon || p.longitude || p.Lon) || '';
-            // Calculate age in seconds since last update
+            // Calculate age in seconds since last update.
+            // Timestamps may arrive as epoch milliseconds, epoch seconds, or ISO
+            // strings depending on the data source - normalize all to milliseconds.
             const timeStr = p.timestamp ? (() => {
-                const timestamp = isNaN(Number(p.timestamp)) ? new Date(p.timestamp).getTime() : Number(p.timestamp);
-                const ageSeconds = Math.floor((Date.now() - timestamp) / 1000);
-                return ageSeconds >= 0 ? `${ageSeconds}s ago` : '—';
+                let ts = Number(p.timestamp);
+                if (!Number.isFinite(ts)) ts = new Date(p.timestamp).getTime();
+                else if (ts < 1e12) ts *= 1000; // epoch seconds -> milliseconds
+                if (!Number.isFinite(ts)) return '—';
+                const ageSeconds = Math.floor((Date.now() - ts) / 1000);
+                if (ageSeconds >= 0) return `${ageSeconds}s ago`;
+                return ageSeconds > -5 ? '0s ago' : '—'; // tolerate small clock skew
             })() : '—';
             // Aircraft type
             const aircraftType = p.type || p.aircraft_type || p.t || p.TPE || '';
@@ -2362,7 +2373,11 @@
                                 const prevSqk = existing._posData && (existing._posData.sqk || existing._posData.squawk) ? (existing._posData.sqk || existing._posData.squawk) : null;
                                 const prevTrack = existing._posData && typeof existing._posData.track === 'number' ? existing._posData.track : (existing._posData && existing._posData.track ? Number(existing._posData.track) : null);
 
-                                const merged = Object.assign({}, existing._posData || {}, p);
+                                // Merge in place: the 1 Hz flight pollers and hover handlers hold
+                                // references to this object, so replacing its identity would freeze
+                                // their popup/tooltip data (stale Age) between live polls.
+                                if (!existing._posData) existing._posData = {};
+                                const merged = Object.assign(existing._posData, p);
                                 try {
                                     if (!merged.sqk && !merged.squawk && lastSquawk.has(hex)) {
                                         const v = lastSquawk.get(hex);
@@ -2370,7 +2385,7 @@
                                         merged.squawk = merged.squawk || v;
                                     }
                                 } catch (e) {}
-                                existing._posData = merged;
+                                // merged IS existing._posData (merged in place above)
 
                                 // squawk changed? show a transient yellow marker at current position
                                 try {
@@ -2390,7 +2405,7 @@
 
                                 try { console.debug('Live: merged marker._posData for', hex, merged); } catch (e) {}
                             } catch (e) {
-                                existing._posData = p;
+                                existing._posData = Object.assign(existing._posData || {}, p);
                                 try { console.debug('Live: set marker._posData (no merge) for', hex, p); } catch (e) {}
                             }
                             const oldLatLng = existing.getLatLng ? existing.getLatLng() : null;

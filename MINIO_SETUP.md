@@ -1,6 +1,10 @@
-# MinIO S3 Storage - Installation & Setup Guide
+# MinIO S3 Storage - Installation & Setup Guide (DEPRECATED)
 
-MinIO is an S3-compatible object storage server used by the Aircraft Dashboard for data persistence. This guide covers installation across all platforms.
+> ⚠️ **Deprecated:** MinIO discontinued community binary downloads in late 2025. All binaries now served from dl.minio.io — including re-published archive releases of old tags — are the commercial AIStor edition, which terminates on startup without a paid license (`FATAL Unable to validate license`). **This project now uses SeaweedFS instead; see [SEAWEEDFS_SETUP.md](SEAWEEDFS_SETUP.md)** (`npm run install:s3`).
+>
+> This guide is kept for reference. The only MinIO route that still works without a license is a **Docker image of a pre-October-2025 community tag** (e.g. `quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z`); the standalone binary instructions below no longer yield a working server.
+
+MinIO is an S3-compatible object storage server previously used by the Aircraft Dashboard for data persistence. This guide covers installation across all platforms.
 
 ## Quick Start (Docker - Recommended)
 
@@ -112,7 +116,7 @@ mkdir C:\minio
 cd C:\minio
 
 # Download latest MinIO binary
-$url = "https://dl.min.io/server/minio/release/windows-amd64/minio.exe"
+$url = "https://dl.minio.io/products/minio/release/windows-amd64/minio.exe"
 Invoke-WebRequest -Uri $url -OutFile minio.exe
 ```
 
@@ -163,7 +167,7 @@ Access console: `http://localhost:9001`
 
 1. **Install MinIO:**
 ```bash
-wget https://dl.min.io/server/minio/release/linux-amd64/minio
+wget https://dl.minio.io/products/minio/release/linux-amd64/minio
 chmod +x minio
 sudo mv minio /usr/local/bin/
 ```
@@ -183,7 +187,7 @@ minio server /data/minio --console-address ":9001"
 
 1. **Install MinIO:**
 ```bash
-wget https://dl.min.io/server/minio/release/linux-amd64/minio
+wget https://dl.minio.io/products/minio/release/linux-amd64/minio
 chmod +x minio
 sudo mv minio /usr/local/bin/
 ```
@@ -260,7 +264,7 @@ sudo journalctl -u minio -f
 
 ```bash
 # Install MinIO
-wget https://dl.min.io/server/minio/release/linux-amd64/minio
+wget https://dl.minio.io/products/minio/release/linux-amd64/minio
 chmod +x minio
 sudo mv minio /usr/local/bin/
 
@@ -299,7 +303,7 @@ minio server ~/minio_data --console-address ":9001"
 
 ```bash
 # Download
-wget https://dl.min.io/server/minio/release/darwin-amd64/minio
+wget https://dl.minio.io/products/minio/release/darwin-amd64/minio
 chmod +x minio
 sudo mv minio /usr/local/bin/
 

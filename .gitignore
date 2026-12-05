@@ -13,6 +13,10 @@ node_modules/
 !tools/test_all.py
 !tools/test_endpoints.py
 !tools/run_tests.py
+!tools/install-s3-server.py
+!tools/install-nodejs.py
+!tools/download_opensky_db.py
+!tools/piaware-simulator.py
 !config_reader.py
 !aircraft_tracker.py
 !tools/aircraft_heatmap.py

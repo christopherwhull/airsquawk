@@ -2,6 +2,24 @@
 
 All notable changes to the Aircraft Dashboard project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **PiAware Simulator**: New `tools/piaware-simulator.py` (`npm run start:piaware-sim`) serves a dump1090-fa-compatible `/data/aircraft.json` + `/data/receiver.json` with simulated ADS-B traffic — real ICAO24 hex codes sampled from the OpenSky cache (so registration/type/operator enrichment resolves), dead-reckoned flight dynamics with climbs/descents/turns, range-based RSSI, edge spawn/despawn, and occasional squawk changes. Enables full dashboard development and demos without a receiver (`PIAWARE_URL=http://localhost:8080/data/aircraft.json`)
+- **OpenSky Database Downloader (restored)**: Recreated the missing `download_opensky_db.py` referenced by `lib/aircraft-database.js` as `tools/download_opensky_db.py` (`npm run download:opensky`) — downloads the OpenSky Network aircraft database (~90 MB CSV, ~520k rows) with retrying truncation-safe transfers and builds the `opensky_aircraft_cache.json` consumed for ICAO24 → registration/type/operator lookups
+- **Automated Node.js Installer**: New cross-platform `tools/install-nodejs.py` installs the latest Node.js LTS from nodejs.org to a per-user location (no admin rights), adds it to the user PATH (Windows) or symlinks into `~/.local/bin` (Linux/macOS), verifies `node`/`npm`, and detects the Windows PowerShell execution-policy issue that blocks `npm` (`--set-ps-policy` to fix)
+- **Automated S3 Server Installer**: New cross-platform `tools/install-s3-server.py` (`npm run install:s3`) installs SeaweedFS as the project's S3-compatible object store — downloads the `weed` binary, generates credentials, registers an auto-start service (Scheduled Task / systemd / LaunchAgent), creates all six required buckets, and health-checks the endpoint. Status check via `npm run install:s3:status`. Volume files are capped at 1 GB (`--volume-size-mb`) instead of SeaweedFS's 30 GB default so every bucket collection gets writable volume slots on modest disks (the default caused "No writable volumes" errors once the first collection consumed all slots).
+- **SeaweedFS Setup Guide**: New `SEAWEEDFS_SETUP.md` covering the automated installer, architecture, bucket management, dashboard integration, and migration from MinIO
+
+### Changed
+- **S3 Server: MinIO → SeaweedFS**: MinIO discontinued community binary downloads in late 2025 (all current downloads are license-enforced Enterprise builds), so SeaweedFS (Apache-2.0) is now the recommended S3 server. The S3 gateway runs on port 9000, so existing dashboard configuration is unchanged. `MINIO_SETUP.md` is deprecated and kept for reference (Docker images of pre-October-2025 community tags still work)
+
+### Fixed
+- **Squawk page always empty**: two bugs — (1) the squawk aggregator parsed `piaware_aircraft_log_YYYYMMDD_HHMM.json` filenames as **local time** while the server writes them with **UTC** components, so on any non-UTC machine recent files appeared hours in the future and were filtered out of every time window; filenames are now parsed as UTC (matching the historical-stats aggregator). (2) `/api/squawk-transitions` cached each result **forever**, so even valid data would never refresh without a server restart; cache entries now expire after 60 s
+- **Flights page missing airline logos**: `/api/flights` only enriched flights loaded from S3 flight files with `airlineLogo`/`manufacturerLogo`; live in-memory flights skipped logo/type enrichment entirely and even replaced already-enriched file records with the same key. Live flights now get the same airline name/logo, type, and manufacturer enrichment (covered by a new unit test)
+- **Flights table rows corrupted on refresh**: the row-reuse optimization kept existing `<tr>` nodes (keyed by flight) but appended a fresh set of 21 cells without removing the stale ones, so any flight whose key stayed stable across refreshes (e.g. completed flights) grew to 42/63/... cells and visually broke the end of its row. Reused rows are now cleared before the new cells are appended
+- **Inconsistent Age in heatmap aircraft popups**: the live-marker update replaced the `_posData` object identity on every poll, so the 1 Hz flight poller started on hover kept rebuilding the popup/tooltip from a stale captured object — Age flickered between fresh and frozen values. The live update now merges in place, the flight poller reads the marker's current position object, and the Age calculation normalizes epoch-seconds / epoch-milliseconds / ISO timestamps (with small clock-skew tolerance)
+
 ## [2.1.0] - 2025-12-06
 
 ### Added

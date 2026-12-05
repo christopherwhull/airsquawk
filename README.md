@@ -6,7 +6,7 @@ Why it matters:
 - Real-time situational awareness: See live aircraft positions and telemetry with minimal latency.
 - **Comprehensive Aircraft Intelligence**: Automatic enrichment with aircraft types, registrations, and airline data from 236K+ aircraft database.
 - Deep analytics: Track flights, squawk transitions, and aggregate per-airline statistics.
-- Secure & private: Run fully on-premise with MinIO/S3 for optional archival and controlled data retention.
+- Secure & private: Run fully on-premise with S3-compatible storage (SeaweedFS) for optional archival and controlled data retention.
 - Extensible & open source: Integrate with PiAware and customize the data pipeline to meet your needs.
 
 ---
@@ -42,8 +42,8 @@ npm install
 ## Requirements
 
 - **PiAware Server** - Running and accessible on your local network (provides ADS-B data)
-- **Node.js** - Version 14 or higher
-- **MinIO S3 Storage** - For historical data storage and caching (or compatible S3 service)
+- **Node.js** - Version 14 or higher (automated installer: `python tools/install-nodejs.py` — installs the latest LTS per-user, no admin rights needed)
+- **S3-Compatible Object Storage** - For historical data storage and caching. SeaweedFS is recommended and has an automated installer (`npm run install:s3`, see `SEAWEEDFS_SETUP.md`); any S3-compatible service works. MinIO is deprecated (see `MINIO_SETUP.md`).
 - **Python 3.x** - Optional, for utility scripts and data analysis
 
 ## Project Structure
