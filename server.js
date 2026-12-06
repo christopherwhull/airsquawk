@@ -148,6 +148,8 @@ let trackerStartTime = Date.now();
 let receiver_lat = 0.0, receiver_lon = 0.0;
 
 const POSITION_RETENTION_MS = config.retention.positionRetentionMs;
+const POSITION_SAMPLE_MS = 5000; // minimum gap between stored positions for one aircraft
+const lastStoredPosition = {}; // hex -> { timestamp, squawk } of its last stored position
 const GAP_MS = config.retention.gapMs;
 
 // --- Reception Records for Visualization ---
@@ -356,7 +358,7 @@ async function saveState() {
             receiver_lat,
             receiver_lon
         };
-        await fs.promises.writeFile(STATE_FILE, JSON.stringify(state, null, 2));
+        await fs.promises.writeFile(STATE_FILE, JSON.stringify(state));
     } catch (error) {
         logger.error('Error saving state:', error);
     }
@@ -1296,6 +1298,22 @@ function generateHeatmapData(positions, gridSize = 0.01) {
 }
 
 // --- Core Logic ---
+// name -> first [code, data] entry with that name, built once per airline DB object
+// (scanning ~6k entries for every aircraft on every 1 s poll was the main CPU cost).
+const airlineNameIndexes = new WeakMap();
+function getAirlineEntryByName(airlineDb, name) {
+    let index = airlineNameIndexes.get(airlineDb);
+    if (!index) {
+        index = new Map();
+        for (const entry of Object.entries(airlineDb)) {
+            const entryName = entry[1] && entry[1].name;
+            if (entryName !== undefined && !index.has(entryName)) index.set(entryName, entry);
+        }
+        airlineNameIndexes.set(airlineDb, index);
+    }
+    return index.get(name);
+}
+
 const fetchData = async () => {
     try {
         const [response, airlineDb, typesDb] = await Promise.all([
@@ -1353,9 +1371,7 @@ const fetchData = async () => {
             let manufacturerLogo = null;
             if (manufacturer) {
                 // Find manufacturer code by name
-                const manufacturerEntry = Object.entries(airlineDb).find(([code, data]) => 
-                    data.name === manufacturer
-                );
+                const manufacturerEntry = getAirlineEntryByName(airlineDb, manufacturer);
                 if (manufacturerEntry) {
                     const [manufacturerCode, manufacturerData] = manufacturerEntry;
                     manufacturerLogo = manufacturerData.logo;
@@ -1410,10 +1426,17 @@ const fetchData = async () => {
                     squawk: ac.squawk || null,
                     category: ac.category || null
                 };
-                positionHistory.push(position);
-                
-                // Add to position cache for long-term storage
-                positionCache.addPosition(position);
+                // Store at most one position per aircraft per POSITION_SAMPLE_MS (or on a
+                // squawk change): storing every 1 s poll for hundreds of aircraft over 24 h
+                // exhausts memory and stalls the event loop in filtering and saveState.
+                const lastStored = lastStoredPosition[ac.hex];
+                if (!lastStored || now - lastStored.timestamp >= POSITION_SAMPLE_MS
+                        || lastStored.squawk !== position.squawk) {
+                    lastStoredPosition[ac.hex] = { timestamp: now, squawk: position.squawk };
+                    positionHistory.push(position);
+                    // Add to position cache for long-term storage
+                    positionCache.addPosition(position);
+                }
                 
                 // Track squawk code changes
                 if (ac.squawk) {
@@ -1453,6 +1476,9 @@ const fetchData = async () => {
         // Cleanup old positions from history (24 hour window)
         const cutoffTime = now - POSITION_RETENTION_MS;
         positionHistory = positionHistory.filter(pos => pos.timestamp > cutoffTime);
+        for (const hex of Object.keys(lastStoredPosition)) {
+            if (lastStoredPosition[hex].timestamp <= cutoffTime) delete lastStoredPosition[hex];
+        }
         
         // Cleanup old squawk transitions (keep last 7 days)
         const squawkCutoff = now - (7 * 24 * 60 * 60 * 1000);

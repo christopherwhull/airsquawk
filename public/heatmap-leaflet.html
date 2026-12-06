@@ -2024,7 +2024,7 @@
             'BE40': 'jet_nonswept', 'BE99': 'twin_small', 'BE9L': 'twin_small', 'BE9T': 'twin_small', 'BN2T': 'twin_small',
             'BPOD': 'jet_swept', 'BU20': 'twin_small', 'C08T': 'jet_swept', 'C125': 'twin_small', 'C212': 'twin_small',
             'C21T': 'twin_small', 'C22J': 'jet_nonswept', 'C25A': 'jet_nonswept', 'C25B': 'jet_nonswept', 'C25C': 'jet_nonswept',
-            'C25D': 'jet_nonswept', 'C441': 'jet_swept', 'C500': 'jet_nonswept', 'C501': 'jet_nonswept', 'C510': 'jet_nonswept',
+            'C25D': 'jet_nonswept', 'C441': 'twin_small', 'C425': 'twin_small', 'C500': 'jet_nonswept', 'C501': 'jet_nonswept', 'C510': 'jet_nonswept',
             'C525': 'jet_nonswept', 'C550': 'jet_nonswept', 'C560': 'jet_nonswept', 'C56X': 'jet_nonswept', 'C650': 'jet_swept',
             'C680': 'jet_swept', 'C750': 'jet_swept', 'CL30': 'jet_swept', 'CL35': 'jet_swept', 'CL60': 'jet_swept',
             'CL85': 'jet_swept', 'CN35': 'jet_swept', 'CRJ1': 'jet_swept', 'CRJ2': 'jet_swept', 'CRJ7': 'jet_swept',
@@ -2062,6 +2062,15 @@
             'Y141': 'airliner', 'YK28': 'hi_perf', 'YK38': 'airliner', 'YK40': 'airliner', 'YK42': 'airliner', 'YURO': 'hi_perf'
         };
 
+        // Additional light GA singles and twins (shown with the small-plane icon).
+        for (const t of ['S22T', 'SR22T', 'M20T', 'M20R', 'M20J', 'PA28', 'PA18', 'J3', 'C82T', 'C337', 'AA5', 'AA1',
+            'RV4', 'RV6', 'RV7', 'RV8', 'RV9', 'RV10', 'RV12', 'RV14', 'TBM7', 'TBM8', 'TBM9', 'KODI', 'GA8',
+            'BE76', 'BE95', 'BE23', 'BE24', 'BE19', 'C42', 'CH60', 'CH70', 'P28', 'P210', 'PA22', 'PA20', 'PA38',
+            'A210', 'DA62', 'DV20', 'GLAS', 'LNC2', 'LNC4', 'EVOT', 'COL3', 'COL4', 'C77', 'M7', 'DA36', 'AT8T',
+            'AT6T', 'AT5T', 'AT4T', 'AT3T', 'PA36', 'BL8', 'CH7A', 'CH7B', 'ECHO', 'ULAC']) {
+            TypeDesignatorIcons[t] = 'cessna';
+        }
+
         const TypeDescriptionIcons = {
             'H': 'helicopter',
             'L1P': 'cessna', 'L1T': 'cessna', 'L1J': 'hi_perf',
@@ -2081,6 +2090,23 @@
 
         // Function to get icon name for aircraft based on type
         function getIconForAircraft(info) {
+            const icon = getBaseIconForAircraft(info);
+            if (icon === 'cessna' || icon === 'twin_small') {
+                return isAirlineService(info) ? 'twin_small' : 'cessna';
+            }
+            return icon;
+        }
+
+        // Airline service: a named airline (the feed uses 'N/A' for none) or an
+        // ICAO airline callsign (three letters then a digit, e.g. FDX4082).
+        function isAirlineService(info) {
+            const airline = String(info.airline || '').trim().toUpperCase();
+            if (airline && airline !== 'N/A' && airline !== 'UNKNOWN' && airline !== 'NONE') return true;
+            const callsign = String(info.callsign || '').trim().toUpperCase();
+            return /^[A-Z]{3}\d/.test(callsign);
+        }
+
+        function getBaseIconForAircraft(info) {
             // Try type designator first (most specific)
             if (info.typecode && TypeDesignatorIcons[info.typecode]) {
                 return TypeDesignatorIcons[info.typecode];
@@ -2451,7 +2477,9 @@
                                     const aircraftInfo = {
                                         manufacturer: p.manufacturer || p.airline || null,
                                         typecode: p.aircraft_type || null,
-                                        category: p.category || null
+                                        category: p.category || null,
+                                        airline: p.airline || null,
+                                        callsign: p.callsign || p.flight || null
                                     };
                                     const newIcon = createAircraftLogoIcon(aircraftInfo, rot || 0, 50, verticalRate);
                                     existing.setIcon(newIcon);
@@ -2545,7 +2573,9 @@
                         const aircraftInfo = {
                             manufacturer: p.manufacturer || p.airline || null,
                             typecode: p.aircraft_type || null,
-                            category: p.category || null
+                            category: p.category || null,
+                            airline: p.airline || null,
+                            callsign: p.callsign || p.flight || null
                         };
                         if (aircraftInfo.manufacturer || aircraftInfo.typecode) {
                             icon = createAircraftLogoIcon(aircraftInfo, rot || 0, 50, verticalRate);

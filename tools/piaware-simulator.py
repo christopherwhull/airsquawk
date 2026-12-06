@@ -68,18 +68,73 @@ FALLBACK_FLEET = [
     ("a3d402", "SKW"), ("a88b9e", "FDX"), ("a7c511", "UPS"), ("c05abc", "ACA"),
 ]
 
-# Discrete (IFR-style) transponder codes: valid octal, none of the special
-# codes (7500/7600/7700) and never 1200 — airliners always fly IFR.
-DISCRETE_SQUAWKS = ["2234", "3471", "4215", "5263", "6137", "0734", "2655", "1543", "4512", "7042"]
+# Codes never handed out as a discrete assignment: VFR, emergencies and other
+# special-purpose codes.
+RESERVED_SQUAWKS = {"0000", "1200", "1202", "1255", "1277", "4000", "7400",
+                    "7500", "7600", "7700", "7777"}
+
+# (squawk, dump1090 "emergency" value, relative weight)
+EMERGENCIES = [("7700", "general", 7), ("7600", "nordo", 2), ("7500", "unlawful", 1)]
+
+_assigned_squawks = set()
+
+
+def allocate_squawk():
+    """A discrete code (4 octal digits) not held by any other simulated aircraft."""
+    while True:
+        code = "".join(random.choice("01234567") for _ in range(4))
+        if code not in RESERVED_SQUAWKS and code not in _assigned_squawks:
+            _assigned_squawks.add(code)
+            return code
+
+
+def release_squawk(code):
+    _assigned_squawks.discard(code)
 
 
 def random_squawk(is_ga, current=None):
     """Pick a squawk code: GA aircraft fly VFR (1200) most of the time,
-    airliners always get a discrete IFR code. Never repeats `current`."""
+    airliners always get a unique discrete IFR code. Never repeats `current`."""
     if is_ga and current != "1200" and random.random() < 0.6:
         return "1200"
-    choices = [c for c in DISCRETE_SQUAWKS if c != current]
-    return random.choice(choices)
+    return allocate_squawk()
+
+
+VFR_EAST = [3500, 5500, 7500, 9500]          # magnetic course 0-179: odd thousands + 500
+VFR_WEST = [2500, 4500, 6500, 8500]          # magnetic course 180-359: even thousands + 500
+IFR_EAST = [3000, 5000, 7000, 9000]
+IFR_WEST = [4000, 6000, 8000, 10000]
+VFR_LOW_MAX = 2500                            # local VFR traffic below the cruising levels
+
+
+def is_eastbound(track):
+    return (track % 360) < 180
+
+
+def ga_altitude_ok(alt, track, squawk):
+    """True if a GA altitude matches its squawk and direction of flight."""
+    if squawk == "1200" and alt <= VFR_LOW_MAX:
+        return True
+    if squawk == "1200":
+        levels = VFR_EAST if is_eastbound(track) else VFR_WEST
+    else:
+        levels = IFR_EAST if is_eastbound(track) else IFR_WEST
+    return any(abs(alt - lvl) <= 100 for lvl in levels)
+
+
+def pick_ga_altitude(track, squawk, current=None):
+    """Choose a GA altitude: VFR (1200) flies low (500-2500 ft) or at the
+    hemispheric VFR cruising levels; IFR flies whole thousands by direction."""
+    if squawk == "1200":
+        if random.random() < 0.35:
+            return random.randrange(500, VFR_LOW_MAX + 1, 100)
+        levels = VFR_EAST if is_eastbound(track) else VFR_WEST
+    else:
+        levels = IFR_EAST if is_eastbound(track) else IFR_WEST
+    if current is not None:
+        # Prefer a nearby level so direction changes give a modest climb/descent.
+        levels = sorted(levels, key=lambda lvl: abs(lvl - current))[:2]
+    return random.choice(levels)
 
 
 def load_fleet(max_size=400):
@@ -113,7 +168,8 @@ def load_fleet(max_size=400):
 
 
 class SimAircraft:
-    def __init__(self, hexid, prefix, is_ga, center_lat, center_lon, at_edge, straight=False):
+    def __init__(self, hexid, prefix, is_ga, center_lat, center_lon, at_edge, straight=False,
+                 radius_nm=100.0):
         self.hex = hexid
         self.is_ga = is_ga
         # Straight-line overflights keep a constant track/altitude/speed and
@@ -121,12 +177,17 @@ class SimAircraft:
         self.straight = straight
         self.flight = prefix if is_ga else f"{prefix}{random.randint(100, 4999)}"
         self.squawk = random_squawk(is_ga)
+        self.emergency = "none"
+        self.normal_squawk = None
+        self.emergency_left = 0.0
         self.category = "A1" if is_ga else random.choice(["A2", "A3", "A3", "A4", "A5"])
         self.messages = random.randint(50, 500)
         self.center_lat, self.center_lon = center_lat, center_lon
 
         bearing = random.uniform(0, 360)
-        dist = random.uniform(95, 110) if at_edge else random.uniform(5, 90)
+        # Interior spawns use sqrt so traffic is spread evenly by area, not bunched at the centre.
+        dist = (random.uniform(0.86, 1.0) * radius_nm if at_edge
+                else max(5.0, 0.82 * radius_nm * math.sqrt(random.random())))
         self.lat = center_lat + (dist / 60.0) * math.cos(math.radians(bearing))
         self.lon = center_lon + (dist / 60.0) * math.sin(math.radians(bearing)) / max(
             0.2, math.cos(math.radians(center_lat)))
@@ -136,30 +197,43 @@ class SimAircraft:
 
         if is_ga:
             self.gs = random.uniform(90, 160)
-            self.alt = random.choice([2500, 3500, 4500, 5500, 6500, 8500])
+            self.alt = pick_ga_altitude(self.track, self.squawk)
         else:
             self.gs = random.uniform(380, 480)
             self.alt = random.choice([24000, 28000, 30000, 32000, 34000, 36000, 38000])
         self.target_alt = self.alt
         self.baro_rate = 0
         self.turn_rate = 0.0
+        self.turn_remaining = 0.0
 
     def step(self, dt):
         if not self.straight:
-            # Occasional gentle turns and altitude changes.
-            if random.random() < 0.01:
-                self.turn_rate = random.uniform(-1.5, 1.5)  # deg/s
-            if random.random() < 0.005:
-                self.turn_rate = 0.0
-            if random.random() < 0.004:
-                delta = random.choice([-8000, -4000, -2000, 2000, 4000, 6000])
-                ceiling = 10000 if self.is_ga else 40000
-                self.target_alt = max(1500, min(ceiling, self.alt + delta))
+            # Occasional turn onto a new heading 10-90 degrees away, then straight again.
+            if self.turn_remaining <= 0 and random.random() < 0.003:
+                self.turn_remaining = random.uniform(10, 90)
+                self.turn_rate = random.choice([-1, 1]) * random.uniform(1.0, 3.0)  # deg/s
+            # GA holds a cruising altitude for ~30 min on average; airliners ~4 min.
+            if random.random() < (0.0005 if self.is_ga else 0.004):
+                if self.is_ga:
+                    self.target_alt = pick_ga_altitude(self.track, self.squawk)
+                else:
+                    delta = random.choice([-8000, -4000, -2000, 2000, 4000, 6000])
+                    self.target_alt = max(1500, min(40000, self.alt + delta))
 
-        self.track = (self.track + self.turn_rate * dt) % 360
-        if abs(self.target_alt - self.alt) > 100:
-            self.baro_rate = 1800 if self.target_alt > self.alt else -1500
-            self.alt += self.baro_rate * dt / 60.0
+        if self.turn_remaining > 0:
+            step = min(abs(self.turn_rate) * dt, self.turn_remaining)
+            self.track = (self.track + step * (1 if self.turn_rate > 0 else -1)) % 360
+            self.turn_remaining -= step
+        if self.alt != self.target_alt:
+            if self.is_ga:
+                self.baro_rate = 700 if self.target_alt > self.alt else -500
+            else:
+                self.baro_rate = 1800 if self.target_alt > self.alt else -1500
+            change = self.baro_rate * dt / 60.0
+            if abs(self.target_alt - self.alt) <= abs(change):
+                self.alt = self.target_alt
+            else:
+                self.alt += change
         else:
             self.baro_rate = 0 if self.straight else random.choice([-64, 0, 0, 0, 64])
 
@@ -169,9 +243,37 @@ class SimAircraft:
             0.2, math.cos(math.radians(self.lat)))
         self.messages += random.randint(1, 4)
 
+        if self.emergency != "none":
+            self.emergency_left -= dt
+            if self.emergency_left <= 0:
+                self.end_emergency()
+            return
         # Rare squawk change to exercise transition tracking.
         if random.random() < 0.0015:
-            self.squawk = random_squawk(self.is_ga, current=self.squawk)
+            new = random_squawk(self.is_ga, current=self.squawk)
+            release_squawk(self.squawk)
+            self.squawk = new
+
+        # GA re-levels after turning into the other hemisphere or changing
+        # between VFR and IFR, once any climb/descent in progress is done.
+        if (self.is_ga and self.alt == self.target_alt
+                and not ga_altitude_ok(self.target_alt, self.track, self.squawk)):
+            self.target_alt = pick_ga_altitude(self.track, self.squawk, current=self.alt)
+
+    def start_emergency(self, max_duration):
+        # Random length up to the maximum; at least 20 s so the dashboard's poll sees it.
+        duration = random.uniform(min(20.0, max_duration), max_duration)
+        code, kind, _ = random.choices(EMERGENCIES, weights=[w for _, _, w in EMERGENCIES])[0]
+        self.normal_squawk = self.squawk  # stays reserved so it can be resumed
+        self.squawk, self.emergency, self.emergency_left = code, kind, duration
+        return code, kind
+
+    def end_emergency(self):
+        self.squawk, self.emergency = self.normal_squawk, "none"
+        self.normal_squawk = None
+
+    def release(self):
+        release_squawk(self.normal_squawk or self.squawk)
 
     def distance_nm(self):
         dlat = (self.lat - self.center_lat) * 60.0
@@ -192,7 +294,7 @@ class SimAircraft:
             "track": round(self.track, 1),
             "baro_rate": int(self.baro_rate),
             "squawk": self.squawk,
-            "emergency": "none",
+            "emergency": self.emergency,
             "category": self.category,
             "lat": round(self.lat, 6),
             "lon": round(self.lon, 6),
@@ -213,8 +315,13 @@ class SimAircraft:
 
 
 class Simulation:
-    def __init__(self, fleet, count, lat, lon, straight_frac=0.3):
+    def __init__(self, fleet, count, lat, lon, straight_frac=0.3, radius_nm=100.0,
+                 emergency_every=60.0, emergency_duration=240.0):
         self.fleet = fleet
+        self.emergency_every = emergency_every
+        self.emergency_duration = emergency_duration
+        self.until_emergency = emergency_every
+        self.radius_nm = radius_nm
         self.count = count
         self.lat, self.lon = lat, lon
         self.straight_frac = straight_frac
@@ -226,7 +333,8 @@ class Simulation:
             # Deterministic fraction at startup (every Nth aircraft is straight)
             straight = (i < round(len(used) * self.straight_frac))
             self.aircraft.append(SimAircraft(hexid, prefix, is_ga, lat, lon,
-                                             at_edge=False, straight=straight))
+                                             at_edge=False, straight=straight,
+                                             radius_nm=radius_nm))
 
     def spawn(self):
         active = {a.hex for a in self.aircraft}
@@ -235,7 +343,8 @@ class Simulation:
             return None
         hexid, prefix, is_ga = random.choice(candidates)
         return SimAircraft(hexid, prefix, is_ga, self.lat, self.lon, at_edge=True,
-                           straight=(random.random() < self.straight_frac))
+                           straight=(random.random() < self.straight_frac),
+                           radius_nm=self.radius_nm)
 
     def step(self, dt):
         with self.lock:
@@ -243,13 +352,29 @@ class Simulation:
                 ac.step(dt)
                 self.total_messages += 3
             # Replace aircraft that left coverage with fresh inbound traffic.
-            kept = [a for a in self.aircraft if a.distance_nm() < 115]
+            kept = []
+            for a in self.aircraft:
+                if a.distance_nm() < self.radius_nm * 1.045:
+                    kept.append(a)
+                else:
+                    a.release()
             while len(kept) < self.count:
                 fresh = self.spawn()
                 if not fresh:
                     break
                 kept.append(fresh)
             self.aircraft = kept
+
+            if self.emergency_every > 0:
+                self.until_emergency -= dt
+                if self.until_emergency <= 0:
+                    self.until_emergency += self.emergency_every
+                    normal = [a for a in self.aircraft if a.emergency == "none"]
+                    if normal:
+                        ac = random.choice(normal)
+                        code, kind = ac.start_emergency(self.emergency_duration)
+                        print(f"[piaware-sim] {ac.flight.strip()} ({ac.hex}) squawking {code} ({kind})",
+                              flush=True)
 
     def aircraft_json(self):
         with self.lock:
@@ -301,18 +426,28 @@ def make_handler(sim, verbose):
 def main():
     p = argparse.ArgumentParser(description="PiAware/dump1090-fa simulator for AirSquawk.")
     p.add_argument("--port", type=int, default=8080, help="HTTP port (default: 8080)")
-    p.add_argument("--aircraft", type=int, default=60, help="number of concurrent aircraft (default: 60)")
+    p.add_argument("--aircraft", type=int, default=500, help="number of concurrent aircraft (default: 500)")
+    p.add_argument("--radius-mi", type=float, default=500.0,
+                   help="coverage radius in statute miles (default: 500)")
     p.add_argument("--straight-frac", type=float, default=0.3,
                    help="fraction of aircraft flying straight-line overflights that transit "
                         "the coverage area and get replaced at the edge (default: 0.3)")
+    p.add_argument("--emergency-every", type=float, default=60.0,
+                   help="seconds between new emergencies, 0 to disable (default: 60)")
+    p.add_argument("--emergency-duration", type=float, default=240.0,
+                   help="maximum seconds an emergency lasts; each one clears after a random "
+                        "time up to this (default: 240)")
     p.add_argument("--lat", type=float, default=41.57, help="receiver latitude (default: 41.57)")
     p.add_argument("--lon", type=float, default=-86.73, help="receiver longitude (default: -86.73)")
     p.add_argument("--interval", type=float, default=1.0, help="simulation step seconds (default: 1.0)")
     p.add_argument("--verbose", action="store_true", help="log every HTTP request")
     args = p.parse_args()
 
-    fleet = load_fleet()
-    sim = Simulation(fleet, args.aircraft, args.lat, args.lon, straight_frac=args.straight_frac)
+    radius_nm = args.radius_mi / 1.15078
+    fleet = load_fleet(max_size=max(400, args.aircraft * 2))
+    sim = Simulation(fleet, args.aircraft, args.lat, args.lon, straight_frac=args.straight_frac,
+                     radius_nm=radius_nm, emergency_every=args.emergency_every,
+                     emergency_duration=args.emergency_duration)
 
     def loop():
         while True:
@@ -323,7 +458,7 @@ def main():
 
     server = ThreadingHTTPServer(("0.0.0.0", args.port), make_handler(sim, args.verbose))
     print(f"[piaware-sim] serving http://localhost:{args.port}/data/aircraft.json "
-          f"({args.aircraft} aircraft around {args.lat},{args.lon})")
+          f"({args.aircraft} aircraft within {args.radius_mi:g} mi of {args.lat},{args.lon})")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
