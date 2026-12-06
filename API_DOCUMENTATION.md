@@ -258,6 +258,18 @@ Returns statistics grouped by airline.
 
 ---
 
+### GET `/api/squawk`
+Returns the most recent squawk code seen for one aircraft. The heatmap popup uses it when a position record has no squawk.
+
+**Parameters:**
+- `hex` (string, required): ICAO24 address of the aircraft
+
+**Response:**
+```json
+{ "squawk": "4215" }
+```
+`squawk` is `null` if no code has been seen. Returns `400` if `hex` is missing.
+
 ### GET `/api/squawk-transitions`
 Returns squawk code transition data.
 

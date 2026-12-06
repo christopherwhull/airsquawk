@@ -10,7 +10,7 @@ Successfully integrated the OpenSky Network Aircraft Database to provide ICAO24 
 **File**: `download_opensky_db.py`
 - Downloads OpenSky aircraft database (~95 MB)
 - Parses CSV data with 520,000 records
-- Creates optimized JSON cache (516,660 aircraft, ~89 MB)
+- Creates optimized JSON cache (516,660 aircraft, ~59 MB)
 - Includes metadata (source, download date, record count)
 
 ### 2. Node.js Database Module

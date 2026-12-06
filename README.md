@@ -67,7 +67,7 @@ npm install
 - **Logo Management System** - Comprehensive airline and manufacturer logo download, preview, and approval workflow with parallel processing
 - **Reception Analysis** - Visualize reception range by bearing and altitude
 - **Squawk Transitions** - Monitor squawk code changes
-- **Heatmap Visualization** - Geographic density of aircraft positions with color-coded icons by vertical rate and enhanced popups
+- **Heatmap Visualization** - Geographic density of aircraft positions with color-coded icons by vertical rate and enhanced popups (including the current squawk code). Icons are chosen by aircraft type; private light aircraft (singles, piston twins, small turboprops) use the Cessna icon, while the same types in airline service (a named airline, or an airline-style callsign such as `FDX4082`) use the small-twin icon
 - **S3 Data Persistence** - Automatic archival of historical data
 
 ## AI Assistant
@@ -164,13 +164,40 @@ npm install
 npm run download:opensky
 ```
 
-5. No receiver? Start the PiAware simulator (dump1090-fa-compatible, 60 aircraft
-   with realistic callsigns, squawks, and flight dynamics):
+5. No receiver? Start the PiAware simulator (dump1090-fa-compatible). By default it
+   flies 500 aircraft out to 500 statute miles, with realistic callsigns and flight
+   dynamics:
 ```bash
 npm run start:piaware-sim
 # then point the dashboard at it:
 #   PIAWARE_URL=http://localhost:8080/data/aircraft.json
 ```
+   What it simulates:
+   - **Light aircraft altitudes** follow the hemispheric rules. VFR (squawk 1200) flies
+     local at 500–2,500 ft, or cruises at 3,500/5,500/7,500/9,500 ft eastbound
+     (course 0–179°) and 2,500/4,500/6,500/8,500 ft westbound. IFR light aircraft fly
+     odd thousands eastbound and even thousands westbound. They climb at 700 ft/min,
+     descend at 500 ft/min, and re-level after turning into the other hemisphere.
+   - **Squawk codes**: every IFR aircraft gets its own discrete code; reserved codes
+     (1200, 7500, 7600, 7700, 0000, 7777 and others) are never assigned.
+   - **Emergencies**: one aircraft per minute squawks 7700 (70%), 7600 (20%) or 7500
+     (10%), with the matching `emergency` field, then resumes its normal code after a
+     random 20 s–4 min.
+
+   Options (`python tools/piaware-simulator.py --help`):
+
+   | Option | Default | Meaning |
+   |---|---|---|
+   | `--aircraft` | 500 | Aircraft in the air at once |
+   | `--radius-mi` | 500 | Coverage radius in statute miles |
+   | `--emergency-every` | 60 | Seconds between new emergencies (0 turns them off) |
+   | `--emergency-duration` | 240 | Longest an emergency lasts, in seconds |
+   | `--straight-frac` | 0.3 | Share of aircraft on straight overflights |
+   | `--lat` / `--lon` | 41.57 / -86.73 | Simulated receiver location |
+   | `--port` | 8080 | HTTP port |
+
+   A real receiver reaches about 250 miles, so with the defaults the dashboard's range
+   and coverage statistics reflect the simulator, not real-world reception.
 
 6. Configure settings — recommended
 

@@ -13,7 +13,7 @@ All PowerShell command-line utilities have been successfully converted to Python
 | `tools/install-s3-server.py` | ~450 | SeaweedFS S3 server installer (binary, credentials, service, buckets) | ✅ Working |
 | `tools/install-nodejs.py` | ~330 | Node.js LTS per-user installer (PATH, npm policy check) | ✅ Working |
 | `tools/download_opensky_db.py` | ~200 | OpenSky aircraft database downloader → `opensky_aircraft_cache.json` | ✅ Working |
-| `tools/piaware-simulator.py` | ~330 | dump1090-fa-compatible ADS-B traffic simulator (port 8080) | ✅ Working |
+| `tools/piaware-simulator.py` | ~470 | dump1090-fa-compatible ADS-B traffic simulator (port 8080; 500 aircraft / 500 mi by default, VFR/IFR altitude rules, unique squawks, an emergency every minute) | ✅ Working |
 | `run_tests.py` | 170 | Comprehensive test suite (8 endpoints, N iterations) | ✅ Working |
 | `dashboard_utils.py` | 190 | Server monitoring & diagnostics utilities | ✅ Working |
 | `start_server.py` | 84 | Server startup & process management | ✅ Working |

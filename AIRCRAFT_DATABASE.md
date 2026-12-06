@@ -26,7 +26,7 @@ python tools/download_opensky_db.py --output opensky_aircraft_cache.json
 This will:
 - Download the latest aircraft database from OpenSky Network (~95 MB)
 - Parse the CSV data
-- Create a JSON cache file (~89 MB) with 516,000+ aircraft records
+- Create a JSON cache file (~59 MB) with 516,000+ aircraft records
 - The cache file is excluded from git via `.gitignore`
 
 ### 2. Update Regularly
@@ -218,7 +218,7 @@ URL: https://opensky-network.org
 
 - `tools/download_opensky_db.py` - Script to download and cache the database (`npm run download:opensky`)
 - `lib/aircraft-database.js` - Node.js module for aircraft lookups
-- `opensky_aircraft_cache.json` - Cached database (not in git, ~89 MB)
+- `opensky_aircraft_cache.json` - Cached database (not in git, ~59 MB)
 - `test_aircraft_lookup.js` - Test script
 - `AIRCRAFT_DATABASE.md` - This documentation
 
@@ -329,7 +329,7 @@ python tools/download_opensky_db.py --output opensky_aircraft_cache.json
 
 ### Memory Usage
 
-The cache file is ~89 MB and loads into memory (~90-100 MB). This provides fast lookups but requires sufficient RAM. For memory-constrained environments, consider:
+The cache file is ~59 MB and loads into memory (~90-100 MB). This provides fast lookups but requires sufficient RAM. For memory-constrained environments, consider:
 - Using a SQLite database instead of JSON
 - Loading only specific countries/regions
 - Using an external API service
