@@ -17,6 +17,7 @@ node_modules/
 !tools/install-nodejs.py
 !tools/download_opensky_db.py
 !tools/piaware-simulator.py
+!tools/start-all.py
 !config_reader.py
 !aircraft_tracker.py
 !tools/aircraft_heatmap.py

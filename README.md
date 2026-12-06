@@ -199,6 +199,15 @@ npm run start:piaware-sim
    A real receiver reaches about 250 miles, so with the defaults the dashboard's range
    and coverage statistics reflect the simulator, not real-world reception.
 
+   **Start everything at once:** `npm run start:all` (or double-click `start-all.cmd`
+   on Windows) starts SeaweedFS, the simulator, the tile proxy, the GeoTIFF server and
+   the dashboard in order, waits for each to come up, and opens the dashboard. Use
+   `npm run start:all:receiver` to use your real receiver instead of the simulator.
+   Services that are already running are left alone; Ctrl+C stops the ones it started.
+   Each service logs to `runtime/logs/<name>.log`. More options:
+   `python tools/start-all.py --help` (for example `--no-geotiff`, `--no-browser`, or
+   `--sim-args "--aircraft 100 --radius-mi 200"`).
+
 6. Configure settings — recommended
 
 There are two ways to configure the application: by editing `config.json` directly (dev), or by using environment variables (recommended for production and scripts).
