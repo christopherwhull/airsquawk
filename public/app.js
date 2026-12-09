@@ -2630,8 +2630,8 @@ async function loadSquawkTransitions(hoursBack = null) {
             startTime = endTime - (hoursBack * 60 * 60 * 1000);
             
             // Update input fields to reflect the selection (in local time)
-            startElem.value = formatLocalDateTime(startTime);
-            endElem.value = formatLocalDateTime(endTime);
+            if (startElem) startElem.value = formatLocalDateTime(startTime);
+            if (endElem) endElem.value = formatLocalDateTime(endTime);
         }
         // User clicked refresh with custom times
         else if (startElem && startElem.value && endElem && endElem.value) {
@@ -2658,10 +2658,10 @@ async function loadSquawkTransitions(hoursBack = null) {
             const now = new Date();
             endTime = now.getTime();
             startTime = endTime - (1 * 60 * 60 * 1000); // 1 hour ago
-            
+
             // Set the input values to reflect the default range (in local time)
-            startElem.value = formatLocalDateTime(startTime);
-            endElem.value = formatLocalDateTime(endTime);
+            if (startElem) startElem.value = formatLocalDateTime(startTime);
+            if (endElem) endElem.value = formatLocalDateTime(endTime);
         }
         
         // Fetch squawk transition data
@@ -2796,14 +2796,14 @@ async function loadSquawkTransitions(hoursBack = null) {
             if (otherList) {
             otherList.innerHTML = other.length > 0 ? other.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)).map(formatTransition).join('') : emptyMessage;
         }
-            try { hideSpinnerForTab('squawk'); } catch (e) {}
-            
-    } catch (error) {
+        } catch (error) {
         console.error('Error loading squawk transitions:', error);
         const summaryDiv = document.getElementById('squawk-summary');
         if (summaryDiv) {
             summaryDiv.innerHTML = `<div style="color: #d32f2f; padding: 12px; background: #ffebee; border-radius: 4px;">Error loading data: ${error.message}</div>`;
         }
+    } finally {
+        try { hideSpinnerForTab('squawk'); } catch (e) {}
     }
 }
 

@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Flight Plan Lookup — AirSquawk</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --border: #30363d;
+    --accent: #58a6ff;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --green: #3fb950;
+    --yellow: #d29922;
+    --red: #f85149;
+    --radius: 8px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 40px 16px;
+  }
+  header {
+    text-align: center;
+    margin-bottom: 32px;
+  }
+  header h1 {
+    font-size: 1.5rem;
+    font-weight: 600;
+    color: var(--text);
+    letter-spacing: -0.02em;
+  }
+  header p { color: var(--muted); font-size: 0.875rem; margin-top: 4px; }
+
+  .search-box {
+    display: flex;
+    gap: 8px;
+    width: 100%;
+    max-width: 500px;
+    margin-bottom: 32px;
+  }
+  .search-box input {
+    flex: 1;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--text);
+    font-size: 1rem;
+    padding: 10px 14px;
+    outline: none;
+    transition: border-color 0.15s;
+    text-transform: uppercase;
+  }
+  .search-box input::placeholder { color: var(--muted); text-transform: none; }
+  .search-box input:focus { border-color: var(--accent); }
+  .search-box button {
+    background: var(--accent);
+    border: none;
+    border-radius: var(--radius);
+    color: #0d1117;
+    font-size: 0.9rem;
+    font-weight: 600;
+    padding: 10px 20px;
+    cursor: pointer;
+    transition: opacity 0.15s;
+  }
+  .search-box button:hover { opacity: 0.85; }
+  .search-box button:disabled { opacity: 0.4; cursor: default; }
+
+  #result { width: 100%; max-width: 600px; }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px;
+    margin-bottom: 16px;
+  }
+  .card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 16px;
+  }
+  .callsign {
+    font-size: 1.5rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+  .badge {
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: 20px;
+  }
+  .badge-vfr { background: rgba(63,185,80,0.15); color: var(--green); }
+  .badge-ifr { background: rgba(88,166,255,0.15); color: var(--accent); }
+
+  .route-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+  }
+  .airport {
+    text-align: center;
+    min-width: 60px;
+  }
+  .airport .icao {
+    font-size: 1.1rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+  }
+  .airport .label { font-size: 0.7rem; color: var(--muted); margin-top: 2px; }
+  .arrow {
+    flex: 1;
+    text-align: center;
+    color: var(--muted);
+    font-size: 1.2rem;
+    min-width: 30px;
+  }
+
+  .meta-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .meta-item .key { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+  .meta-item .val { font-size: 0.9rem; margin-top: 2px; }
+
+  .phase-climb  { color: var(--green); }
+  .phase-cruise { color: var(--accent); }
+  .phase-descend { color: var(--yellow); }
+  .proc-name { font-family: monospace; color: var(--green); font-size: 0.95em; }
+
+  .route-string {
+    font-family: "SF Mono", "Cascadia Code", monospace;
+    font-size: 0.8rem;
+    color: var(--muted);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin-top: 16px;
+    word-break: break-all;
+    line-height: 1.6;
+  }
+
+  .wpt-section h3 {
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    margin-bottom: 10px;
+  }
+  .wpt-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+  }
+  .wpt-table th {
+    text-align: left;
+    color: var(--muted);
+    font-weight: 500;
+    font-size: 0.75rem;
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .wpt-table td {
+    padding: 6px 8px;
+    font-family: "SF Mono", "Cascadia Code", monospace;
+    border-bottom: 1px solid rgba(48,54,61,0.5);
+  }
+  .wpt-table tr:last-child td { border-bottom: none; }
+
+  .clearance-card {
+    background: rgba(88,166,255,0.05);
+    border: 1px solid rgba(88,166,255,0.25);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+    margin-top: 16px;
+  }
+  .clearance-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .clearance-label {
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .copy-btn {
+    background: none;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--muted);
+    font-size: 0.75rem;
+    padding: 3px 10px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .copy-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .copy-btn.copied { border-color: var(--green); color: var(--green); }
+  .clearance-text {
+    font-family: "SF Mono", "Cascadia Code", monospace;
+    font-size: 0.85rem;
+    line-height: 1.6;
+    color: var(--text);
+  }
+
+  .error-msg {
+    text-align: center;
+    color: var(--red);
+    padding: 24px;
+    border: 1px solid rgba(248,81,73,0.3);
+    background: rgba(248,81,73,0.05);
+    border-radius: var(--radius);
+  }
+  .empty-msg {
+    text-align: center;
+    color: var(--muted);
+    padding: 48px 24px;
+  }
+  .spinner {
+    display: inline-block;
+    width: 18px; height: 18px;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.6s linear infinite;
+    vertical-align: middle;
+    margin-right: 8px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>✈ Flight Plan Lookup</h1>
+  <p>Enter a tail number (N302SA) or callsign (DAL1234)</p>
+</header>
+
+<div class="search-box">
+  <input id="query" type="text" placeholder="N302SA or DAL1234" autocomplete="off" spellcheck="false">
+  <button id="btn" onclick="lookup()">Search</button>
+</div>
+
+<div id="result">
+  <div class="empty-msg">No aircraft looked up yet.</div>
+</div>
+
+<script>
+const SIM_URL = 'http://localhost:8080';
+
+document.getElementById('query').addEventListener('keydown', e => {
+  if (e.key === 'Enter') lookup();
+});
+
+async function lookup() {
+  const q = document.getElementById('query').value.trim();
+  if (!q) return;
+  const btn = document.getElementById('btn');
+  const result = document.getElementById('result');
+  btn.disabled = true;
+  result.innerHTML = '<div class="empty-msg"><span class="spinner"></span>Looking up ' + q.toUpperCase() + '…</div>';
+
+  try {
+    const res = await fetch(`${SIM_URL}/data/flightplan/reg/${encodeURIComponent(q)}`);
+    if (res.status === 404) {
+      result.innerHTML = `<div class="error-msg"><strong>${q.toUpperCase()}</strong> is not currently airborne.</div>`;
+      return;
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const fp = await res.json();
+    result.innerHTML = renderFlightplan(fp);
+  } catch (e) {
+    result.innerHTML = `<div class="error-msg">Could not reach simulator at ${SIM_URL}.<br><small>${e.message}</small></div>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderFlightplan(fp) {
+  const phase = fp.phase || 'unknown';
+  const phaseClass = `phase-${phase}`;
+  const badgeClass = fp.type === 'VFR' ? 'badge-vfr' : 'badge-ifr';
+
+  const dist = haversinNm(fp.dep_lat, fp.dep_lon, fp.dst_lat, fp.dst_lon);
+
+  let waypointHTML = '';
+  if (fp.waypoints && fp.waypoints.length > 0) {
+    const rows = fp.waypoints.map((w, i) =>
+      `<tr><td>${i + 1}</td><td>${w.id}</td><td>${w.lat.toFixed(4)}</td><td>${w.lon.toFixed(4)}</td></tr>`
+    ).join('');
+    waypointHTML = `
+      <div class="card wpt-section">
+        <h3>Waypoints (${fp.waypoints.length})</h3>
+        <table class="wpt-table">
+          <thead><tr><th>#</th><th>Fix</th><th>Lat</th><th>Lon</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>`;
+  }
+
+  return `
+    <div class="card">
+      <div class="card-header">
+        <span class="callsign">${fp.flight}</span>
+        <span class="badge ${badgeClass}">${fp.type}</span>
+      </div>
+
+      <div class="route-row">
+        <div class="airport">
+          <div class="icao">${fp.dep}</div>
+          <div class="label">Departure</div>
+        </div>
+        <div class="arrow">→</div>
+        <div class="airport">
+          <div class="icao">${fp.dst}</div>
+          <div class="label">Destination</div>
+        </div>
+      </div>
+
+      <div class="meta-grid">
+        <div class="meta-item">
+          <div class="key">Phase</div>
+          <div class="val ${phaseClass}">${phase.charAt(0).toUpperCase() + phase.slice(1)}</div>
+        </div>
+        <div class="meta-item">
+          <div class="key">Distance</div>
+          <div class="val">${Math.round(dist)} nm</div>
+        </div>
+        <div class="meta-item">
+          <div class="key">Hex</div>
+          <div class="val">${fp.hex}</div>
+        </div>
+        <div class="meta-item">
+          <div class="key">Waypoints</div>
+          <div class="val">${fp.waypoints ? fp.waypoints.length : 0}</div>
+        </div>
+        ${fp.sid ? `<div class="meta-item"><div class="key">SID</div><div class="val proc-name">${fp.sid}</div></div>` : ''}
+        ${fp.star ? `<div class="meta-item"><div class="key">STAR</div><div class="val proc-name">${fp.star}</div></div>` : ''}
+      </div>
+
+      <div class="route-string">${fp.route}</div>
+      ${fp.clearance ? renderClearance(fp.clearance) : ''}
+    </div>
+    ${waypointHTML}`;
+}
+
+function renderClearance(text) {
+  const id = 'clr-' + Math.random().toString(36).slice(2);
+  return `
+    <div class="clearance-card">
+      <div class="clearance-header">
+        <span class="clearance-label">ATC Clearance</span>
+        <button class="copy-btn" id="${id}" onclick="copyClearance('${id}', \`${text.replace(/`/g,'\\`')}\`)">Copy</button>
+      </div>
+      <div class="clearance-text">${text}</div>
+    </div>`;
+}
+
+function copyClearance(id, text) {
+  navigator.clipboard.writeText(text).then(() => {
+    const btn = document.getElementById(id);
+    btn.textContent = 'Copied!';
+    btn.classList.add('copied');
+    setTimeout(() => { btn.textContent = 'Copy'; btn.classList.remove('copied'); }, 2000);
+  }).catch(() => {});
+}
+
+function haversinNm(lat1, lon1, lat2, lon2) {
+  const R = 3440.065;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180) * Math.cos(lat2*Math.PI/180) * Math.sin(dLon/2)**2;
+  return R * 2 * Math.asin(Math.sqrt(a));
+}
+</script>
+</body>
+</html>

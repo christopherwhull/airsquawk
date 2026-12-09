@@ -1,6 +1,7 @@
 {
   server: {
-    port: 3002,
+    mainPort: 3002,
+    tileProxyPort: 3004,
     logFile: 'runtime/server.log',
     accessLogFile: 'runtime/access.log',
     w3cLogDir: 'runtime/logs',
@@ -92,6 +93,18 @@
     flightsLookbackHours: 24,
     hourlyPositionLookbackDays: 7,
     exportToCSV: true,
+  },
+  heatmap: {
+    defaultOpacity: 0.7,
+    mapCenter: [51.5, -0.1],
+    defaultZoom: 7,
+  },
+  screenshots: {
+    enabled: false,
+    outputDir: 'runtime/screenshots',
+  },
+  data: {
+    outputDir: 'runtime/data',
   },
   logging: {
     level: 'info',

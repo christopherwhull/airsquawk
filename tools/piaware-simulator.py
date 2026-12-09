@@ -3,31 +3,23 @@
 PiAware / dump1090-fa Simulator for AirSquawk
 =============================================
 
-Serves a dump1090-fa-compatible API with simulated ADS-B traffic so the
-dashboard can be developed and demoed without a real PiAware receiver:
-
-    GET /data/aircraft.json   - live aircraft list (updated every second)
-    GET /data/receiver.json   - receiver location / metadata
+Serves a dump1090-fa-compatible API with simulated ADS-B traffic.
 
 Simulation details:
-  - Aircraft use REAL ICAO24 hex codes sampled from opensky_aircraft_cache.json
-    (when present), so the dashboard's OpenSky enrichment resolves real
-    registrations, types, and operators. Falls back to a built-in fleet.
-  - Aircraft fly dead-reckoned tracks with gentle turns, climbs and descents,
-    enter at the edge of the coverage ring, and are replaced when they leave.
-  - RSSI degrades with slant range; squawk codes occasionally change to
-    exercise the squawk-transition tracking.
+  - Starts with empty skies.
+  - VFR aircraft launch from airports at --vfr-per-minute rate (default 50/min).
+  - Each aircraft picks a destination airport roughly 1 hour away at VFR speed,
+    flies there, lands, and disappears (squawk 1200 drops on touchdown).
+  - Aircraft use REAL ICAO24 hex codes from opensky_aircraft_cache.json when
+    present so the dashboard's OpenSky enrichment resolves real registrations.
 
 Usage:
-    python tools/piaware-simulator.py                 # port 8080, 60 aircraft
-    python tools/piaware-simulator.py --port 8080 --aircraft 40
-    python tools/piaware-simulator.py --straight-frac 0.5
-    python tools/piaware-simulator.py --lat 41.57 --lon -86.73
+    python tools/piaware-simulator.py
+    python tools/piaware-simulator.py --vfr-per-minute 50
     npm run start:piaware-sim
 
 Point the dashboard at it with:
     PIAWARE_URL=http://localhost:8080/data/aircraft.json
-    (or dataSource.piAwareUrl in config.json)
 """
 
 import argparse
@@ -35,242 +27,466 @@ import json
 import math
 import os
 import random
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-CACHE_PATH = os.path.join(os.path.dirname(__file__), "..", "opensky_aircraft_cache.json")
+_AWY_RE = re.compile(r'^[A-Z]{1,2}\d+$')
 
-# Operator name fragment -> ICAO callsign prefix, used to build realistic
-# callsigns for hexes sampled from the OpenSky cache.
+def _route_narrative(route: str) -> str:
+    """Convert 'KDFW TXO J42 OKC KOKC' → 'direct TXO, then J42 to OKC'."""
+    parts = route.split()
+    if len(parts) <= 2:
+        return "direct"
+    middle = parts[1:-1]
+    segs = []
+    i = 0
+    while i < len(middle):
+        tok = middle[i]
+        if _AWY_RE.match(tok):
+            if i + 1 < len(middle):
+                segs.append(f"{tok} to {middle[i + 1]}")
+                i += 2
+            else:
+                segs.append(tok)
+                i += 1
+        else:
+            if not segs:
+                segs.append(f"direct {tok}")
+            i += 1
+    return ", then ".join(segs) if segs else "direct"
+
+CACHE_PATH  = os.path.join(os.path.dirname(__file__), "..", "opensky_aircraft_cache.json")
+STATE_PATH  = os.path.join(os.path.dirname(__file__), "sim_state.json")
+
+# Fallback GA fleet if OpenSky cache is unavailable.
+FALLBACK_GA = [
+    ("a1b2c3", "N12345"), ("a4d5e6", "N23456"), ("a7f8a9", "N34567"),
+    ("ab1cd2", "N45678"), ("ae3f45", "N56789"), ("b12345", "N67890"),
+    ("b4a5b6", "N78901"), ("b7c8d9", "N89012"), ("ba1bc2", "N90123"),
+    ("bd3ef4", "N01234"),
+]
+
+AIRPORTS_JSON    = os.path.join(os.path.dirname(__file__), "airports.json")
+IFR_ROUTES_JSON  = os.path.join(os.path.dirname(__file__), "ifr-routes.json")
+SIDS_STARS_JSON  = os.path.join(os.path.dirname(__file__), "sids-stars.json")
+
+def _load_ifr_routes() -> dict:
+    try:
+        with open(IFR_ROUTES_JSON, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+IFR_ROUTES = _load_ifr_routes()
+if IFR_ROUTES:
+    print(f"[piaware-sim] {len(IFR_ROUTES)} real IFR routes loaded from ifr-routes.json")
+else:
+    print("[piaware-sim] ifr-routes.json not found — IFR flights will use DCT routes")
+
+def _load_sids_stars() -> dict:
+    try:
+        with open(SIDS_STARS_JSON, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+SIDS_STARS = _load_sids_stars()
+
+def _pick_procedure(icao: str, fixes: list, kind: str) -> str:
+    """Pick a SID (kind='sids') or STAR (kind='stars') for the given airport.
+    Prefers a procedure whose transition fixes overlap with the route waypoints."""
+    procs = SIDS_STARS.get(icao, {}).get(kind, [])
+    if not procs:
+        return None
+    fix_set = set(fixes)
+    for proc in procs:
+        if fix_set & set(proc["transitions"]):
+            return proc["name"]
+    return random.choice(procs)["name"]
+
+def _load_airports():
+    with open(AIRPORTS_JSON, encoding="utf-8") as fh:
+        data = json.load(fh)
+    ifr = [tuple(a) for a in data["ifr"]]
+    ga  = [tuple(a) for a in data["ga"]]
+    # deduplicate within each list
+    seen, ifr_out = set(), []
+    for a in ifr:
+        if a[0] not in seen:
+            seen.add(a[0]); ifr_out.append(a)
+    seen, ga_out = set(), []
+    for a in ga:
+        if a[0] not in seen:
+            seen.add(a[0]); ga_out.append(a)
+    return ifr_out, ga_out
+
+IFR_AIRPORTS, GA_AIRPORTS = _load_airports()
+
+VFR_CRUISE_KT   = 110.0
+VFR_MIN_NM      = 70
+VFR_MAX_NM      = 160
+VFR_CRUISE_ALT  = [2500, 3500, 4500, 5500]
+VFR_CLIMB_FPM   = 700
+VFR_DESCENT_FPM = 500
+VFR_TOD_NM      = 25
+
+IFR_CRUISE_KT   = 450.0
+IFR_MIN_NM      = 300
+IFR_MAX_NM      = 1800
+IFR_CRUISE_ALT  = [28000, 30000, 32000, 34000, 36000, 38000, 40000]
+IFR_CLIMB_FPM   = 2000
+IFR_DESCENT_FPM = 1500
+IFR_TOD_NM      = 120
+
 AIRLINE_PREFIXES = [
-    ("american airlines", "AAL"),
-    ("delta air lines", "DAL"),
-    ("united airlines", "UAL"),
-    ("southwest airlines", "SWA"),
-    ("jetblue", "JBU"),
-    ("alaska airlines", "ASA"),
-    ("spirit airlines", "NKS"),
-    ("frontier airlines", "FFT"),
-    ("skywest", "SKW"),
-    ("republic airways", "RPA"),
-    ("envoy air", "ENY"),
-    ("fedex", "FDX"),
-    ("united parcel", "UPS"),
-    ("air canada", "ACA"),
+    ("american airlines", "AAL"), ("delta air lines", "DAL"),
+    ("united airlines", "UAL"),   ("southwest airlines", "SWA"),
+    ("jetblue", "JBU"),           ("alaska airlines", "ASA"),
+    ("spirit airlines", "NKS"),   ("frontier airlines", "FFT"),
+    ("skywest", "SKW"),           ("republic airways", "RPA"),
+    ("envoy air", "ENY"),         ("fedex", "FDX"),
+    ("united parcel", "UPS"),     ("air canada", "ACA"),
     ("ryanair", "RYR"),
 ]
 
-# Fallback fleet if the OpenSky cache is unavailable: (hex, callsign prefix).
-FALLBACK_FLEET = [
-    ("ac96b8", "AAL"), ("a12d75", "DAL"), ("a47be2", "UAL"), ("abf2d1", "SWA"),
-    ("a61d29", "JBU"), ("a93f10", "ASA"), ("a0f1bb", "NKS"), ("aa56c3", "FFT"),
-    ("a3d402", "SKW"), ("a88b9e", "FDX"), ("a7c511", "UPS"), ("c05abc", "ACA"),
-]
-
-# Codes never handed out as a discrete assignment: VFR, emergencies and other
-# special-purpose codes.
-RESERVED_SQUAWKS = {"0000", "1200", "1202", "1255", "1277", "4000", "7400",
-                    "7500", "7600", "7700", "7777"}
-
-# (squawk, dump1090 "emergency" value, relative weight)
-EMERGENCIES = [("7700", "general", 7), ("7600", "nordo", 2), ("7500", "unlawful", 1)]
-
+RESERVED_SQUAWKS = {"0000", "1200", "1202", "1255", "1277", "4000",
+                    "7400", "7500", "7600", "7700", "7777"}
 _assigned_squawks = set()
 
-
 def allocate_squawk():
-    """A discrete code (4 octal digits) not held by any other simulated aircraft."""
     while True:
         code = "".join(random.choice("01234567") for _ in range(4))
         if code not in RESERVED_SQUAWKS and code not in _assigned_squawks:
             _assigned_squawks.add(code)
             return code
 
-
 def release_squawk(code):
     _assigned_squawks.discard(code)
 
 
-def random_squawk(is_ga, current=None):
-    """Pick a squawk code: GA aircraft fly VFR (1200) most of the time,
-    airliners always get a unique discrete IFR code. Never repeats `current`."""
-    if is_ga and current != "1200" and random.random() < 0.6:
-        return "1200"
-    return allocate_squawk()
+def _bearing(lat1, lon1, lat2, lon2):
+    lat1, lat2 = math.radians(lat1), math.radians(lat2)
+    dlon = math.radians(lon2 - lon1)
+    x = math.sin(dlon) * math.cos(lat2)
+    y = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(dlon)
+    return math.degrees(math.atan2(x, y)) % 360
 
 
-VFR_EAST = [3500, 5500, 7500, 9500]          # magnetic course 0-179: odd thousands + 500
-VFR_WEST = [2500, 4500, 6500, 8500]          # magnetic course 180-359: even thousands + 500
-IFR_EAST = [3000, 5000, 7000, 9000]
-IFR_WEST = [4000, 6000, 8000, 10000]
-VFR_LOW_MAX = 2500                            # local VFR traffic below the cruising levels
+def _distance_nm(lat1, lon1, lat2, lon2):
+    R = 3440.065
+    lat1, lat2 = math.radians(lat1), math.radians(lat2)
+    dlat = lat2 - lat1
+    dlon = math.radians(lon2 - lon1)
+    a = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
+    return R * 2 * math.asin(math.sqrt(max(0.0, a)))
 
 
-def is_eastbound(track):
-    return (track % 360) < 180
+# Precompute eligible airport pairs (within 1-hour VFR flying distance).
+AIRPORT_PAIRS = [
+    (dep, dst)
+    for i, dep in enumerate(GA_AIRPORTS)
+    for dst in GA_AIRPORTS[i + 1:]
+    if VFR_MIN_NM <= _distance_nm(dep[1], dep[2], dst[1], dst[2]) <= VFR_MAX_NM
+]
+AIRPORT_PAIRS += [(b, a) for a, b in AIRPORT_PAIRS]
+
+IFR_PAIRS = [
+    (dep, dst)
+    for i, dep in enumerate(IFR_AIRPORTS)
+    for dst in IFR_AIRPORTS[i + 1:]
+    if IFR_MIN_NM <= _distance_nm(dep[1], dep[2], dst[1], dst[2]) <= IFR_MAX_NM
+]
+IFR_PAIRS += [(b, a) for a, b in IFR_PAIRS]
+
+_CLIMB, _CRUISE, _DESCEND, _LANDED = "climb", "cruise", "descend", "landed"
 
 
-def ga_altitude_ok(alt, track, squawk):
-    """True if a GA altitude matches its squawk and direction of flight."""
-    if squawk == "1200" and alt <= VFR_LOW_MAX:
-        return True
-    if squawk == "1200":
-        levels = VFR_EAST if is_eastbound(track) else VFR_WEST
-    else:
-        levels = IFR_EAST if is_eastbound(track) else IFR_WEST
-    return any(abs(alt - lvl) <= 100 for lvl in levels)
-
-
-def pick_ga_altitude(track, squawk, current=None):
-    """Choose a GA altitude: VFR (1200) flies low (500-2500 ft) or at the
-    hemispheric VFR cruising levels; IFR flies whole thousands by direction."""
-    if squawk == "1200":
-        if random.random() < 0.35:
-            return random.randrange(500, VFR_LOW_MAX + 1, 100)
-        levels = VFR_EAST if is_eastbound(track) else VFR_WEST
-    else:
-        levels = IFR_EAST if is_eastbound(track) else IFR_WEST
-    if current is not None:
-        # Prefer a nearby level so direction changes give a modest climb/descent.
-        levels = sorted(levels, key=lambda lvl: abs(lvl - current))[:2]
-    return random.choice(levels)
-
-
-def load_fleet(max_size=400):
-    """Sample (hex, callsign_prefix, is_ga) tuples from the OpenSky cache."""
+def load_fleet():
+    """Return (ga_fleet, airline_fleet) tuples from the OpenSky cache."""
     try:
         with open(CACHE_PATH, encoding="utf-8") as fh:
             data = json.load(fh)["aircraft"]
     except (OSError, ValueError, KeyError):
-        print(f"[piaware-sim] OpenSky cache not found at {CACHE_PATH}; using built-in fleet")
-        return [(h, p, False) for h, p in FALLBACK_FLEET]
+        print("[piaware-sim] OpenSky cache not found; using built-in GA fleet")
+        return [(h, t) for h, t in FALLBACK_GA], []
 
-    airline_pool, ga_pool = [], []
+    ga_pool, airline_pool = [], []
     items = list(data.items())
     random.shuffle(items)
     for icao24, ac in items:
-        operator = (ac.get("operator") or "").lower()
-        registration = ac.get("registration") or ""
+        reg = ac.get("registration") or ""
         typecode = ac.get("typecode") or ""
-        prefix = next((pfx for frag, pfx in AIRLINE_PREFIXES if frag in operator), None)
-        if prefix and typecode and len(airline_pool) < max_size:
+        operator = (ac.get("operator") or "").lower()
+        prefix = next((p for frag, p in AIRLINE_PREFIXES if frag in operator), None)
+        if prefix and typecode and len(airline_pool) < 5000:
             airline_pool.append((icao24, prefix, False))
-        elif (registration.startswith("N") and typecode.startswith("C1")
-              and len(ga_pool) < max_size // 4):
-            ga_pool.append((icao24, registration, True))  # GA flies its tail number
-        if len(airline_pool) >= max_size and len(ga_pool) >= max_size // 4:
-            break
-    fleet = airline_pool + ga_pool
-    print(f"[piaware-sim] fleet loaded from OpenSky cache: "
-          f"{len(airline_pool)} airline + {len(ga_pool)} GA aircraft")
-    return fleet or [(h, p, False) for h, p in FALLBACK_FLEET]
+        elif reg.startswith("N") and typecode and typecode[0] in ("C", "P", "B") and len(ga_pool) < 5000:
+            ga_pool.append((icao24, reg))
+
+    if not ga_pool:
+        ga_pool = [(h, t) for h, t in FALLBACK_GA]
+    print(f"[piaware-sim] fleet loaded: {len(ga_pool)} GA, {len(airline_pool)} airline aircraft")
+    return ga_pool, airline_pool
 
 
-class SimAircraft:
-    def __init__(self, hexid, prefix, is_ga, center_lat, center_lon, at_edge, straight=False,
-                 radius_nm=100.0):
+class VFRFlight:
+    """A VFR GA aircraft that departs an airport, cruises at VFR altitude,
+    lands at the destination, and disappears on touchdown."""
+
+    def __init__(self, hexid, tail, center_lat, center_lon):
         self.hex = hexid
-        self.is_ga = is_ga
-        # Straight-line overflights keep a constant track/altitude/speed and
-        # simply transit the coverage area until they are replaced at the edge.
-        self.straight = straight
-        self.flight = prefix if is_ga else f"{prefix}{random.randint(100, 4999)}"
-        self.squawk = random_squawk(is_ga)
+        self.flight = tail        # GA flies tail number, no callsign
+        self.squawk = "1200"
         self.emergency = "none"
         self.normal_squawk = None
         self.emergency_left = 0.0
-        self.category = "A1" if is_ga else random.choice(["A2", "A3", "A3", "A4", "A5"])
-        self.messages = random.randint(50, 500)
+        self.category = "A1"
+        self.messages = random.randint(10, 100)
         self.center_lat, self.center_lon = center_lat, center_lon
 
-        bearing = random.uniform(0, 360)
-        # Interior spawns use sqrt so traffic is spread evenly by area, not bunched at the centre.
-        dist = (random.uniform(0.86, 1.0) * radius_nm if at_edge
-                else max(5.0, 0.82 * radius_nm * math.sqrt(random.random())))
-        self.lat = center_lat + (dist / 60.0) * math.cos(math.radians(bearing))
-        self.lon = center_lon + (dist / 60.0) * math.sin(math.radians(bearing)) / max(
-            0.2, math.cos(math.radians(center_lat)))
-        # Head roughly back across the coverage area when spawning at the edge.
-        self.track = (bearing + 180 + random.uniform(-40, 40)) % 360 if at_edge \
-            else random.uniform(0, 360)
+        if not AIRPORT_PAIRS:
+            raise RuntimeError("No airport pairs within VFR range — add more airports")
 
-        if is_ga:
-            self.gs = random.uniform(90, 160)
-            self.alt = pick_ga_altitude(self.track, self.squawk)
-        else:
-            self.gs = random.uniform(380, 480)
-            self.alt = random.choice([24000, 28000, 30000, 32000, 34000, 36000, 38000])
-        self.target_alt = self.alt
-        self.baro_rate = 0
-        self.turn_rate = 0.0
-        self.turn_remaining = 0.0
+        dep, dst = random.choice(AIRPORT_PAIRS)
+        self.dep_name = dep[0]
+        self.dst_name = dst[0]
+        self.dep_lat, self.dep_lon = dep[1], dep[2]
+        self.dst_lat, self.dst_lon = dst[1], dst[2]
+
+        # Start at departure airport with small position jitter.
+        self.lat = self.dep_lat + random.uniform(-0.005, 0.005)
+        self.lon = self.dep_lon + random.uniform(-0.005, 0.005)
+        self.alt = 0.0
+        self.target_alt = float(random.choice(VFR_CRUISE_ALT))
+        self.gs = random.uniform(95.0, 125.0)
+        self.track = _bearing(self.dep_lat, self.dep_lon, self.dst_lat, self.dst_lon)
+        self.baro_rate = VFR_CLIMB_FPM
+        self.phase = _CLIMB
 
     def step(self, dt):
-        if not self.straight:
-            # Occasional turn onto a new heading 10-90 degrees away, then straight again.
-            if self.turn_remaining <= 0 and random.random() < 0.003:
-                self.turn_remaining = random.uniform(10, 90)
-                self.turn_rate = random.choice([-1, 1]) * random.uniform(1.0, 3.0)  # deg/s
-            # GA holds a cruising altitude for ~30 min on average; airliners ~4 min.
-            if random.random() < (0.0005 if self.is_ga else 0.004):
-                if self.is_ga:
-                    self.target_alt = pick_ga_altitude(self.track, self.squawk)
-                else:
-                    delta = random.choice([-8000, -4000, -2000, 2000, 4000, 6000])
-                    self.target_alt = max(1500, min(40000, self.alt + delta))
+        dist_to_dst = _distance_nm(self.lat, self.lon, self.dst_lat, self.dst_lon)
 
-        if self.turn_remaining > 0:
-            step = min(abs(self.turn_rate) * dt, self.turn_remaining)
-            self.track = (self.track + step * (1 if self.turn_rate > 0 else -1)) % 360
-            self.turn_remaining -= step
-        if self.alt != self.target_alt:
-            if self.is_ga:
-                self.baro_rate = 700 if self.target_alt > self.alt else -500
-            else:
-                self.baro_rate = 1800 if self.target_alt > self.alt else -1500
-            change = self.baro_rate * dt / 60.0
-            if abs(self.target_alt - self.alt) <= abs(change):
-                self.alt = self.target_alt
-            else:
-                self.alt += change
-        else:
-            self.baro_rate = 0 if self.straight else random.choice([-64, 0, 0, 0, 64])
+        if self.phase == _CLIMB:
+            self.baro_rate = VFR_CLIMB_FPM
+            self.alt = min(self.alt + VFR_CLIMB_FPM * dt / 60.0, self.target_alt)
+            if self.alt >= self.target_alt:
+                self.baro_rate = 0
+                self.phase = _CRUISE
 
-        nm = self.gs * dt / 3600.0
+        elif self.phase == _CRUISE:
+            self.baro_rate = 0
+            if dist_to_dst <= VFR_TOD_NM:
+                self.phase = _DESCEND
+
+        elif self.phase == _DESCEND:
+            self.baro_rate = -VFR_DESCENT_FPM
+            self.alt = max(0.0, self.alt - VFR_DESCENT_FPM * dt / 60.0)
+            if self.alt <= 0.0:
+                self.phase = _LANDED
+                return
+
+        # Steer continuously toward destination.
+        self.track = _bearing(self.lat, self.lon, self.dst_lat, self.dst_lon)
+
+        # Slow down on short final.
+        gs = self.gs * (0.7 + 0.3 * min(1.0, dist_to_dst / 10.0)) if self.phase == _DESCEND else self.gs
+
+        nm = gs * dt / 3600.0
+        self.lat += (nm / 60.0) * math.cos(math.radians(self.track))
+        self.lon += (nm / 60.0) * math.sin(math.radians(self.track)) / max(
+            0.2, math.cos(math.radians(self.lat)))
+        self.messages += random.randint(1, 3)
+
+    @property
+    def landed(self):
+        return self.phase == _LANDED
+
+    def distance_nm(self):
+        dlat = (self.lat - self.center_lat) * 60.0
+        dlon = (self.lon - self.center_lon) * 60.0 * math.cos(math.radians(self.center_lat))
+        return math.hypot(dlat, dlon)
+
+    def to_state(self):
+        return {
+            "type": "VFR", "hex": self.hex, "flight": self.flight,
+            "squawk": self.squawk, "emergency": self.emergency,
+            "category": self.category, "messages": self.messages,
+            "center_lat": self.center_lat, "center_lon": self.center_lon,
+            "dep_name": self.dep_name, "dst_name": self.dst_name,
+            "dep_lat": self.dep_lat, "dep_lon": self.dep_lon,
+            "dst_lat": self.dst_lat, "dst_lon": self.dst_lon,
+            "lat": self.lat, "lon": self.lon, "alt": self.alt,
+            "target_alt": self.target_alt, "gs": self.gs,
+            "track": self.track, "baro_rate": self.baro_rate, "phase": self.phase,
+        }
+
+    @classmethod
+    def from_state(cls, d):
+        obj = object.__new__(cls)
+        obj.hex = d["hex"]; obj.flight = d["flight"]
+        obj.squawk = d["squawk"]; obj.emergency = d.get("emergency", "none")
+        obj.normal_squawk = None; obj.emergency_left = 0.0
+        obj.category = d.get("category", "A1"); obj.messages = d["messages"]
+        obj.center_lat = d["center_lat"]; obj.center_lon = d["center_lon"]
+        obj.dep_name = d["dep_name"]; obj.dst_name = d["dst_name"]
+        obj.dep_lat = d["dep_lat"]; obj.dep_lon = d["dep_lon"]
+        obj.dst_lat = d["dst_lat"]; obj.dst_lon = d["dst_lon"]
+        obj.lat = d["lat"]; obj.lon = d["lon"]; obj.alt = d["alt"]
+        obj.target_alt = d["target_alt"]; obj.gs = d["gs"]
+        obj.track = d["track"]; obj.baro_rate = d["baro_rate"]; obj.phase = d["phase"]
+        return obj
+
+    def flightplan_json(self):
+        call = self.flight.strip()
+        return {
+            "hex": self.hex,
+            "flight": call,
+            "type": "VFR",
+            "dep": self.dep_name,
+            "dst": self.dst_name,
+            "dep_lat": self.dep_lat,
+            "dep_lon": self.dep_lon,
+            "dst_lat": self.dst_lat,
+            "dst_lon": self.dst_lon,
+            "phase": self.phase,
+            "squawk": self.squawk,
+            "route": f"{self.dep_name} DCT {self.dst_name}",
+            "waypoints": [],
+            "clearance": (
+                f"{call}, squawk 1200, VFR to {self.dst_name}. "
+                f"Altitude at pilot's discretion. Frequency change approved."
+            ),
+        }
+
+    def to_json(self):
+        dist = max(1.0, self.distance_nm())
+        slant = math.hypot(dist, max(0.0, self.alt) / 6076.0)
+        rssi = max(-34.5, min(-2.5, -3.0 - 22.0 * math.log10(max(1.0, slant))
+                              + random.uniform(-1.5, 1.5)))
+        return {
+            "hex": self.hex,
+            "flight": f"{self.flight:<8}",
+            "alt_baro": int(round(max(0.0, self.alt) / 25.0) * 25),
+            "alt_geom": int(round(max(0.0, self.alt) / 25.0) * 25) + 50,
+            "gs": round(self.gs + random.uniform(-2, 2), 1),
+            "track": round(self.track, 1),
+            "baro_rate": int(self.baro_rate),
+            "squawk": self.squawk,
+            "emergency": self.emergency,
+            "category": self.category,
+            "lat": round(self.lat, 6),
+            "lon": round(self.lon, 6),
+            "nic": 8,
+            "rc": 186,
+            "seen_pos": round(random.uniform(0.0, 1.5), 1),
+            "version": 2,
+            "nac_p": 9,
+            "nac_v": 1,
+            "sil": 3,
+            "sil_type": "perhour",
+            "mlat": [],
+            "tisb": [],
+            "messages": self.messages,
+            "seen": round(random.uniform(0.0, 0.8), 1),
+            "rssi": round(rssi, 1),
+        }
+
+
+class IFRFlight:
+    """An IFR airliner: departs an airport, climbs to FL, cruises, lands. Squawk released on touchdown."""
+
+    def __init__(self, hexid, prefix, center_lat, center_lon):
+        self.hex = hexid
+        self.flight = f"{prefix}{random.randint(100, 4999)}"
+        self.squawk = allocate_squawk()
+        self.emergency = "none"
+        self.normal_squawk = None
+        self.emergency_left = 0.0
+        self.category = random.choice(["A3", "A3", "A4", "A5"])
+        self.messages = random.randint(50, 300)
+        self.center_lat, self.center_lon = center_lat, center_lon
+
+        dep, dst = random.choice(IFR_PAIRS)
+        self.dep_name = dep[0]
+        self.dst_name = dst[0]
+        self.dep_lat, self.dep_lon = dep[1], dep[2]
+        self.dst_lat, self.dst_lon = dst[1], dst[2]
+
+        self.lat = self.dep_lat + random.uniform(-0.01, 0.01)
+        self.lon = self.dep_lon + random.uniform(-0.01, 0.01)
+        self.alt = 0.0
+        self.target_alt = float(random.choice(IFR_CRUISE_ALT))
+        self.gs = random.uniform(420.0, 490.0)
+        self.baro_rate = IFR_CLIMB_FPM
+        self.phase = _CLIMB
+
+        # Load airway waypoints for this pair; fall back to direct if none.
+        rdata = IFR_ROUTES.get(f"{self.dep_name}:{self.dst_name}", {})
+        raw_wpts = rdata.get("waypoints", [])
+        self.waypoints = [(w["lat"], w["lon"]) for w in raw_wpts if "lat" in w]
+        self.wpt_idx = 0   # index into self.waypoints
+
+        # Pick SID/STAR: match transition fixes against route waypoint IDs.
+        wpt_ids = [w["id"] for w in raw_wpts if "id" in w]
+        self.sid  = _pick_procedure(self.dep_name, wpt_ids[:3],  "sids")
+        self.star = _pick_procedure(self.dst_name, wpt_ids[-3:], "stars")
+
+        # Initial track toward first waypoint (or destination directly).
+        first = self.waypoints[0] if self.waypoints else (self.dst_lat, self.dst_lon)
+        self.track = _bearing(self.lat, self.lon, first[0], first[1])
+
+    # ------------------------------------------------------------------
+    # Steering target: current waypoint, advancing on capture, then dst.
+    # ------------------------------------------------------------------
+    def _current_target(self):
+        while self.wpt_idx < len(self.waypoints):
+            wlat, wlon = self.waypoints[self.wpt_idx]
+            dist = _distance_nm(self.lat, self.lon, wlat, wlon)
+            if dist < 10.0:               # 10 nm capture radius — advance
+                self.wpt_idx += 1
+                continue
+            return wlat, wlon, dist
+        # All waypoints passed — steer for destination.
+        dist = _distance_nm(self.lat, self.lon, self.dst_lat, self.dst_lon)
+        return self.dst_lat, self.dst_lon, dist
+
+    def step(self, dt):
+        tgt_lat, tgt_lon, dist_to_tgt = self._current_target()
+        dist_to_dst = _distance_nm(self.lat, self.lon, self.dst_lat, self.dst_lon)
+
+        if self.phase == _CLIMB:
+            self.baro_rate = IFR_CLIMB_FPM
+            self.alt = min(self.alt + IFR_CLIMB_FPM * dt / 60.0, self.target_alt)
+            if self.alt >= self.target_alt:
+                self.baro_rate = 0
+                self.phase = _CRUISE
+
+        elif self.phase == _CRUISE:
+            self.baro_rate = 0
+            if dist_to_dst <= IFR_TOD_NM:
+                self.phase = _DESCEND
+
+        elif self.phase == _DESCEND:
+            self.baro_rate = -IFR_DESCENT_FPM
+            self.alt = max(0.0, self.alt - IFR_DESCENT_FPM * dt / 60.0)
+            if self.alt <= 0.0:
+                self.phase = _LANDED
+                return
+
+        self.track = _bearing(self.lat, self.lon, tgt_lat, tgt_lon)
+        gs = self.gs * (0.6 + 0.4 * min(1.0, dist_to_dst / 30.0)) if self.phase == _DESCEND else self.gs
+
+        nm = gs * dt / 3600.0
         self.lat += (nm / 60.0) * math.cos(math.radians(self.track))
         self.lon += (nm / 60.0) * math.sin(math.radians(self.track)) / max(
             0.2, math.cos(math.radians(self.lat)))
         self.messages += random.randint(1, 4)
 
-        if self.emergency != "none":
-            self.emergency_left -= dt
-            if self.emergency_left <= 0:
-                self.end_emergency()
-            return
-        # Rare squawk change to exercise transition tracking.
-        if random.random() < 0.0015:
-            new = random_squawk(self.is_ga, current=self.squawk)
-            release_squawk(self.squawk)
-            self.squawk = new
-
-        # GA re-levels after turning into the other hemisphere or changing
-        # between VFR and IFR, once any climb/descent in progress is done.
-        if (self.is_ga and self.alt == self.target_alt
-                and not ga_altitude_ok(self.target_alt, self.track, self.squawk)):
-            self.target_alt = pick_ga_altitude(self.track, self.squawk, current=self.alt)
-
-    def start_emergency(self, max_duration):
-        # Random length up to the maximum; at least 20 s so the dashboard's poll sees it.
-        duration = random.uniform(min(20.0, max_duration), max_duration)
-        code, kind, _ = random.choices(EMERGENCIES, weights=[w for _, _, w in EMERGENCIES])[0]
-        self.normal_squawk = self.squawk  # stays reserved so it can be resumed
-        self.squawk, self.emergency, self.emergency_left = code, kind, duration
-        return code, kind
-
-    def end_emergency(self):
-        self.squawk, self.emergency = self.normal_squawk, "none"
-        self.normal_squawk = None
+    @property
+    def landed(self):
+        return self.phase == _LANDED
 
     def release(self):
         release_squawk(self.normal_squawk or self.squawk)
@@ -280,17 +496,89 @@ class SimAircraft:
         dlon = (self.lon - self.center_lon) * 60.0 * math.cos(math.radians(self.center_lat))
         return math.hypot(dlat, dlon)
 
+    def to_state(self):
+        return {
+            "type": "IFR", "hex": self.hex, "flight": self.flight,
+            "squawk": self.squawk, "emergency": self.emergency,
+            "category": self.category, "messages": self.messages,
+            "center_lat": self.center_lat, "center_lon": self.center_lon,
+            "dep_name": self.dep_name, "dst_name": self.dst_name,
+            "dep_lat": self.dep_lat, "dep_lon": self.dep_lon,
+            "dst_lat": self.dst_lat, "dst_lon": self.dst_lon,
+            "lat": self.lat, "lon": self.lon, "alt": self.alt,
+            "target_alt": self.target_alt, "gs": self.gs,
+            "track": self.track, "baro_rate": self.baro_rate,
+            "phase": self.phase, "wpt_idx": self.wpt_idx,
+            "sid": self.sid, "star": self.star,
+        }
+
+    @classmethod
+    def from_state(cls, d):
+        obj = object.__new__(cls)
+        obj.hex = d["hex"]; obj.flight = d["flight"]
+        obj.squawk = d["squawk"]; obj.emergency = d.get("emergency", "none")
+        obj.normal_squawk = None; obj.emergency_left = 0.0
+        obj.category = d.get("category", "A3"); obj.messages = d["messages"]
+        obj.center_lat = d["center_lat"]; obj.center_lon = d["center_lon"]
+        obj.dep_name = d["dep_name"]; obj.dst_name = d["dst_name"]
+        obj.dep_lat = d["dep_lat"]; obj.dep_lon = d["dep_lon"]
+        obj.dst_lat = d["dst_lat"]; obj.dst_lon = d["dst_lon"]
+        obj.lat = d["lat"]; obj.lon = d["lon"]; obj.alt = d["alt"]
+        obj.target_alt = d["target_alt"]; obj.gs = d["gs"]
+        obj.track = d["track"]; obj.baro_rate = d["baro_rate"]
+        obj.phase = d["phase"]; obj.wpt_idx = d.get("wpt_idx", 0)
+        rdata = IFR_ROUTES.get(f"{obj.dep_name}:{obj.dst_name}", {})
+        obj.waypoints = [(w["lat"], w["lon"]) for w in rdata.get("waypoints", []) if "lat" in w]
+        wpt_ids = [w["id"] for w in rdata.get("waypoints", []) if "id" in w]
+        obj.sid  = d.get("sid")  or _pick_procedure(obj.dep_name, wpt_ids[:3],  "sids")
+        obj.star = d.get("star") or _pick_procedure(obj.dst_name, wpt_ids[-3:], "stars")
+        return obj
+
+    def flightplan_json(self):
+        key = f"{self.dep_name}:{self.dst_name}"
+        rdata = IFR_ROUTES.get(key, {})
+        route = rdata.get("route", f"{self.dep_name} DCT {self.dst_name}")
+        call = self.flight.strip()
+        fl = int(self.target_alt / 100)
+        alt_str = f"FL{fl}" if self.target_alt >= 18000 else f"{int(self.target_alt):,} feet"
+        narrative = _route_narrative(route)
+        sid_part  = f"{self.sid} departure, " if self.sid  else ""
+        star_part = f", {self.star} arrival"  if self.star else ""
+        clearance = (
+            f"{call}, ATC clears you to {self.dst_name} via {sid_part}{narrative}{star_part}. "
+            f"Climb and maintain 10,000, expect {alt_str} 10 minutes after departure. "
+            f"Squawk {self.squawk}."
+        )
+        return {
+            "hex": self.hex,
+            "flight": call,
+            "type": "IFR",
+            "dep": self.dep_name,
+            "dst": self.dst_name,
+            "dep_lat": self.dep_lat,
+            "dep_lon": self.dep_lon,
+            "dst_lat": self.dst_lat,
+            "dst_lon": self.dst_lon,
+            "phase": self.phase,
+            "squawk": self.squawk,
+            "route": route,
+            "sid": self.sid,
+            "star": self.star,
+            "waypoints": rdata.get("waypoints", []),
+            "clearance": clearance,
+        }
+
     def to_json(self):
         dist = max(1.0, self.distance_nm())
-        slant = math.hypot(dist, self.alt / 6076.0)
-        rssi = max(-34.5, min(-2.5, -3.0 - 22.0 * math.log10(max(1.0, slant) / 1.0)
+        slant = math.hypot(dist, max(0.0, self.alt) / 6076.0)
+        rssi = max(-34.5, min(-2.5, -3.0 - 22.0 * math.log10(max(1.0, slant))
                               + random.uniform(-1.5, 1.5)))
         return {
             "hex": self.hex,
             "flight": f"{self.flight:<8}",
-            "alt_baro": int(round(self.alt / 25.0) * 25),
-            "alt_geom": int(round(self.alt / 25.0) * 25) + 75,
-            "gs": round(self.gs + random.uniform(-3, 3), 1),
+            "alt_baro": int(round(max(0.0, self.alt) / 25.0) * 25),
+            "alt_geom": int(round(max(0.0, self.alt) / 25.0) * 25) + 75,
+            "gs": round(self.gs + random.uniform(-5, 5), 1),
             "track": round(self.track, 1),
             "baro_rate": int(self.baro_rate),
             "squawk": self.squawk,
@@ -315,74 +603,161 @@ class SimAircraft:
 
 
 class Simulation:
-    def __init__(self, fleet, count, lat, lon, straight_frac=0.3, radius_nm=100.0,
-                 emergency_every=60.0, emergency_duration=240.0):
-        self.fleet = fleet
-        self.emergency_every = emergency_every
-        self.emergency_duration = emergency_duration
-        self.until_emergency = emergency_every
-        self.radius_nm = radius_nm
-        self.count = count
+    def __init__(self, ga_fleet, airline_fleet, lat, lon,
+                 vfr_per_minute=50, ifr_per_minute=10):
+        self.ga_fleet = ga_fleet
+        self.airline_fleet = airline_fleet
         self.lat, self.lon = lat, lon
-        self.straight_frac = straight_frac
+        self.vfr_per_minute = vfr_per_minute
+        self.ifr_per_minute = ifr_per_minute
         self.lock = threading.Lock()
         self.total_messages = 0
-        self.aircraft = []
-        used = random.sample(self.fleet, min(count, len(self.fleet)))
-        for i, (hexid, prefix, is_ga) in enumerate(used):
-            # Deterministic fraction at startup (every Nth aircraft is straight)
-            straight = (i < round(len(used) * self.straight_frac))
-            self.aircraft.append(SimAircraft(hexid, prefix, is_ga, lat, lon,
-                                             at_edge=False, straight=straight,
-                                             radius_nm=radius_nm))
+        self.vfr_flights = []
+        self.ifr_flights = []
+        self._active_hexes = set()
+        self._vfr_acc = 0.0
+        self._ifr_acc = 0.0
 
-    def spawn(self):
-        active = {a.hex for a in self.aircraft}
-        candidates = [f for f in self.fleet if f[0] not in active]
+        print(f"[piaware-sim] {len(AIRPORT_PAIRS)} VFR pairs ({VFR_MIN_NM}–{VFR_MAX_NM} nm), "
+              f"{len(IFR_PAIRS)} IFR pairs ({IFR_MIN_NM}–{IFR_MAX_NM} nm)")
+        print(f"[piaware-sim] {vfr_per_minute} VFR/min + {ifr_per_minute} IFR/min; skies start empty")
+
+    def _spawn_vfr(self):
+        candidates = [(h, t) for h, t in self.ga_fleet if h not in self._active_hexes]
         if not candidates:
-            return None
-        hexid, prefix, is_ga = random.choice(candidates)
-        return SimAircraft(hexid, prefix, is_ga, self.lat, self.lon, at_edge=True,
-                           straight=(random.random() < self.straight_frac),
-                           radius_nm=self.radius_nm)
+            return
+        hexid, tail = random.choice(candidates)
+        f = VFRFlight(hexid, tail, self.lat, self.lon)
+        self.vfr_flights.append(f)
+        self._active_hexes.add(hexid)
+
+    def _spawn_ifr(self):
+        if not IFR_PAIRS:
+            return
+        candidates = [(h, p, g) for h, p, g in self.airline_fleet if h not in self._active_hexes]
+        if not candidates:
+            return
+        hexid, prefix, _ = random.choice(candidates)
+        f = IFRFlight(hexid, prefix, self.lat, self.lon)
+        self.ifr_flights.append(f)
+        self._active_hexes.add(hexid)
 
     def step(self, dt):
         with self.lock:
-            for ac in self.aircraft:
-                ac.step(dt)
-                self.total_messages += 3
-            # Replace aircraft that left coverage with fresh inbound traffic.
-            kept = []
-            for a in self.aircraft:
-                if a.distance_nm() < self.radius_nm * 1.045:
-                    kept.append(a)
-                else:
-                    a.release()
-            while len(kept) < self.count:
-                fresh = self.spawn()
-                if not fresh:
-                    break
-                kept.append(fresh)
-            self.aircraft = kept
+            landed = set()
 
-            if self.emergency_every > 0:
-                self.until_emergency -= dt
-                if self.until_emergency <= 0:
-                    self.until_emergency += self.emergency_every
-                    normal = [a for a in self.aircraft if a.emergency == "none"]
-                    if normal:
-                        ac = random.choice(normal)
-                        code, kind = ac.start_emergency(self.emergency_duration)
-                        print(f"[piaware-sim] {ac.flight.strip()} ({ac.hex}) squawking {code} ({kind})",
-                              flush=True)
+            for f in self.vfr_flights:
+                f.step(dt)
+                self.total_messages += 2
+                if f.landed:
+                    landed.add(f.hex)
+            self.vfr_flights = [f for f in self.vfr_flights if not f.landed]
+
+            for f in self.ifr_flights:
+                f.step(dt)
+                self.total_messages += 3
+                if f.landed:
+                    f.release()
+                    landed.add(f.hex)
+            self.ifr_flights = [f for f in self.ifr_flights if not f.landed]
+
+            self._active_hexes -= landed
+
+            self._vfr_acc += dt * (self.vfr_per_minute / 60.0)
+            while self._vfr_acc >= 1.0:
+                self._vfr_acc -= 1.0
+                self._spawn_vfr()
+
+            self._ifr_acc += dt * (self.ifr_per_minute / 60.0)
+            while self._ifr_acc >= 1.0:
+                self._ifr_acc -= 1.0
+                self._spawn_ifr()
 
     def aircraft_json(self):
         with self.lock:
+            all_ac = [f.to_json() for f in self.vfr_flights] + \
+                     [f.to_json() for f in self.ifr_flights]
             return json.dumps({
                 "now": round(time.time(), 1),
                 "messages": self.total_messages,
-                "aircraft": [a.to_json() for a in self.aircraft],
+                "aircraft": all_ac,
             })
+
+    def flightplans_json(self):
+        with self.lock:
+            plans = [f.flightplan_json() for f in self.vfr_flights] + \
+                    [f.flightplan_json() for f in self.ifr_flights]
+            return json.dumps({"now": round(time.time(), 1), "flightplans": plans})
+
+    def flightplan_for_hex(self, hexid):
+        with self.lock:
+            for f in self.vfr_flights:
+                if f.hex == hexid:
+                    return json.dumps(f.flightplan_json())
+            for f in self.ifr_flights:
+                if f.hex == hexid:
+                    return json.dumps(f.flightplan_json())
+        return None
+
+    def save_state(self, path=STATE_PATH):
+        with self.lock:
+            flights = [f.to_state() for f in self.vfr_flights] + \
+                      [f.to_state() for f in self.ifr_flights]
+        state = {
+            "saved_at": time.time(),
+            "total_messages": self.total_messages,
+            "vfr_acc": self._vfr_acc,
+            "ifr_acc": self._ifr_acc,
+            "flights": flights,
+        }
+        try:
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(state, fh)
+            print(f"[piaware-sim] state saved ({len(flights)} flights → {path})")
+        except OSError as e:
+            print(f"[piaware-sim] WARNING: could not save state: {e}")
+
+    def load_state(self, path=STATE_PATH):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                state = json.load(fh)
+        except (OSError, ValueError):
+            return
+        loaded = 0
+        for d in state.get("flights", []):
+            try:
+                if d.get("phase") == _LANDED:
+                    continue
+                if d["type"] == "VFR":
+                    f = VFRFlight.from_state(d)
+                    self.vfr_flights.append(f)
+                    self._active_hexes.add(f.hex)
+                    loaded += 1
+                elif d["type"] == "IFR":
+                    f = IFRFlight.from_state(d)
+                    _assigned_squawks.add(f.squawk)
+                    self.ifr_flights.append(f)
+                    self._active_hexes.add(f.hex)
+                    loaded += 1
+            except (KeyError, TypeError):
+                pass
+        self._vfr_acc = state.get("vfr_acc", 0.0)
+        self._ifr_acc = state.get("ifr_acc", 0.0)
+        self.total_messages = state.get("total_messages", 0)
+        if loaded:
+            print(f"[piaware-sim] restored {loaded} flights from {path}")
+
+    def flightplan_for_reg(self, reg):
+        """Look up a flight plan by registration (tail number) or callsign."""
+        needle = reg.upper().strip()
+        with self.lock:
+            for f in self.vfr_flights:
+                if f.flight.strip().upper() == needle:
+                    return json.dumps(f.flightplan_json())
+            for f in self.ifr_flights:
+                if f.flight.strip().upper() == needle:
+                    return json.dumps(f.flightplan_json())
+        return None
 
     def receiver_json(self):
         return json.dumps({
@@ -402,9 +777,23 @@ def make_handler(sim, verbose):
                 body = sim.aircraft_json()
             elif path == "/data/receiver.json":
                 body = sim.receiver_json()
+            elif path == "/data/flightplans.json":
+                body = sim.flightplans_json()
+            elif path.startswith("/data/flightplan/reg/"):
+                reg = path[len("/data/flightplan/reg/"):]
+                body = sim.flightplan_for_reg(reg)
+                if body is None:
+                    self.send_error(404, "No active flight plan for that registration")
+                    return
+            elif path.startswith("/data/flightplan/"):
+                hexid = path[len("/data/flightplan/"):].lower()
+                body = sim.flightplan_for_hex(hexid)
+                if body is None:
+                    self.send_error(404, "No active flight plan for that hex")
+                    return
             elif path in ("/", "/status"):
                 body = json.dumps({"simulator": "airsquawk-piaware-sim",
-                                   "aircraft": len(sim.aircraft)})
+                                   "aircraft": len(sim.vfr_flights) + len(sim.ifr_flights)})
             else:
                 self.send_error(404, "Not found")
                 return
@@ -424,45 +813,46 @@ def make_handler(sim, verbose):
 
 
 def main():
-    p = argparse.ArgumentParser(description="PiAware/dump1090-fa simulator for AirSquawk.")
+    p = argparse.ArgumentParser(description="PiAware/dump1090-fa VFR airport-to-airport simulator.")
     p.add_argument("--port", type=int, default=8080, help="HTTP port (default: 8080)")
-    p.add_argument("--aircraft", type=int, default=500, help="number of concurrent aircraft (default: 500)")
-    p.add_argument("--radius-mi", type=float, default=500.0,
-                   help="coverage radius in statute miles (default: 500)")
-    p.add_argument("--straight-frac", type=float, default=0.3,
-                   help="fraction of aircraft flying straight-line overflights that transit "
-                        "the coverage area and get replaced at the edge (default: 0.3)")
-    p.add_argument("--emergency-every", type=float, default=60.0,
-                   help="seconds between new emergencies, 0 to disable (default: 60)")
-    p.add_argument("--emergency-duration", type=float, default=240.0,
-                   help="maximum seconds an emergency lasts; each one clears after a random "
-                        "time up to this (default: 240)")
+    p.add_argument("--vfr-per-minute", type=int, default=50,
+                   help="VFR flights launched per minute (default: 50)")
+    p.add_argument("--ifr-per-minute", type=int, default=10,
+                   help="IFR flights launched per minute (default: 10)")
     p.add_argument("--lat", type=float, default=41.57, help="receiver latitude (default: 41.57)")
     p.add_argument("--lon", type=float, default=-86.73, help="receiver longitude (default: -86.73)")
     p.add_argument("--interval", type=float, default=1.0, help="simulation step seconds (default: 1.0)")
     p.add_argument("--verbose", action="store_true", help="log every HTTP request")
     args = p.parse_args()
 
-    radius_nm = args.radius_mi / 1.15078
-    fleet = load_fleet(max_size=max(400, args.aircraft * 2))
-    sim = Simulation(fleet, args.aircraft, args.lat, args.lon, straight_frac=args.straight_frac,
-                     radius_nm=radius_nm, emergency_every=args.emergency_every,
-                     emergency_duration=args.emergency_duration)
+    ga_fleet, airline_fleet = load_fleet()
+    sim = Simulation(ga_fleet, airline_fleet, args.lat, args.lon,
+                     vfr_per_minute=args.vfr_per_minute,
+                     ifr_per_minute=args.ifr_per_minute)
+    sim.load_state()
 
     def loop():
+        last = time.time()
+        last_save = time.time()
         while True:
             time.sleep(args.interval)
-            sim.step(args.interval)
+            now = time.time()
+            sim.step(now - last)
+            last = now
+            if now - last_save >= 60.0:
+                sim.save_state()
+                last_save = now
 
     threading.Thread(target=loop, daemon=True).start()
 
     server = ThreadingHTTPServer(("0.0.0.0", args.port), make_handler(sim, args.verbose))
-    print(f"[piaware-sim] serving http://localhost:{args.port}/data/aircraft.json "
-          f"({args.aircraft} aircraft within {args.radius_mi:g} mi of {args.lat},{args.lon})")
+    print(f"[piaware-sim] serving http://localhost:{args.port}/data/aircraft.json")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        sim.save_state()
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ node_modules/
 !tools/install-nodejs.py
 !tools/download_opensky_db.py
 !tools/piaware-simulator.py
+!tools/build-airways-db.py
 !tools/start-all.py
 !config_reader.py
 !aircraft_tracker.py
@@ -47,5 +48,12 @@ tile_cache/
 html-archive/
 runtime/
 tile_cache_backup_*/
+# Large downloaded data files
+*.zip
+tools/sim_state.json
+tools/ifr-routes.json
+tools/sids-stars.json
+tools/cifp_current.zip
+
 # Environment variables
 .env

@@ -37,6 +37,7 @@ Usage:
 
 import argparse
 import getpass
+import glob
 import io
 import json
 import os
@@ -454,7 +455,52 @@ def create_buckets(args, weed_path):
     return all_ok
 
 
-def print_summary(args, access_key, secret_key, cfg_path):
+def build_airways_db(args):
+    """Build the IFR airway routes database from FAA NASR data.
+
+    Returns True on success, False on failure.
+    """
+    script = os.path.join(os.path.dirname(__file__), "build-airways-db.py")
+    routes_out = os.path.join(os.path.dirname(__file__), "ifr-routes.json")
+
+    if not os.path.exists(script):
+        warn("build-airways-db.py not found; skipping airway route generation.")
+        return False
+
+    if os.path.exists(routes_out) and not args.rebuild_airways:
+        ok(f"ifr-routes.json already exists (use --rebuild-airways to regenerate)")
+        return True
+
+    info("Building IFR airway routes database from FAA NASR data (~80 MB download)...")
+    result = subprocess.run(
+        [sys.executable, script],
+        capture_output=False,   # let output stream live so user sees progress
+    )
+    if result.returncode == 0 and os.path.exists(routes_out):
+        size_kb = os.path.getsize(routes_out) // 1024
+        ok(f"Airways DB built: ifr-routes.json ({size_kb} KB)")
+        return True
+    warn("Airways DB build failed; simulator will use DCT (direct) routes.")
+    warn("Re-run manually: python tools/build-airways-db.py")
+    return False
+
+
+def print_summary(args, access_key, secret_key, cfg_path, media_pack_ok=None,
+                  airways_ok=None):
+    if media_pack_ok is True:
+        media_line = f"  {GREEN}✓{RESET} Airline logos uploaded to S3"
+    elif media_pack_ok is False:
+        media_line = f"  {YELLOW}⚠{RESET} Airline logos NOT uploaded (run: node tools/upload-media-pack.js)"
+    else:
+        media_line = f"  {YELLOW}⚠{RESET} Airline logos skipped (--no-start or --no-buckets)"
+
+    if airways_ok is True:
+        airways_line = f"  {GREEN}✓{RESET} IFR airway routes database built"
+    elif airways_ok is False:
+        airways_line = f"  {YELLOW}⚠{RESET} IFR routes NOT built (run: npm run build:airways)"
+    else:
+        airways_line = f"  {YELLOW}⚠{RESET} IFR routes skipped (use --airways to build)"
+
     print(f"""
 {GREEN}============================================================
  SeaweedFS S3 server install complete
@@ -465,6 +511,8 @@ def print_summary(args, access_key, secret_key, cfg_path):
   Data dir:       {args.data_dir}
   Credentials:    {access_key} / {secret_key}
   Identity file:  {cfg_path}
+{media_line}
+{airways_line}
 
 {CYAN}Connect the dashboard{RESET} -- set these environment variables
 (or the matching values in config.json):
@@ -476,7 +524,45 @@ def print_summary(args, access_key, secret_key, cfg_path):
 Then verify with:
   npm run validate-config
   curl http://localhost:3002/api/config
+
+{CYAN}Recommended next steps:{RESET}
+  npm run download:opensky   # download aircraft registration database (~90 MB)
+  npm run build:airways      # build IFR airway routes from FAA NASR data
+  npm start                  # start the AirSquawk dashboard
 """)
+
+
+# ---------------------------------------------------------------- media pack
+
+def upload_media_pack(args):
+    """Upload airline logos and reference data from the local media pack to S3.
+
+    Returns True on success, False if the pack was missing or the upload failed.
+    """
+    packs = sorted(glob.glob(os.path.join(os.path.dirname(__file__), '..', 'media-packs', '*.zip')))
+    if not packs:
+        warn("No media pack found in media-packs/; skipping logo upload.")
+        warn("To add logos later: node tools/upload-media-pack.js")
+        return False
+
+    info(f"Uploading media pack to S3 (bucket: aircraft-data)...")
+    env = os.environ.copy()
+    env['AWS_ACCESS_KEY_ID'] = args.access_key
+    env['AWS_SECRET_ACCESS_KEY'] = args.secret_key
+    env['S3_ENDPOINT'] = f'http://localhost:{args.port}'
+
+    script = os.path.join(os.path.dirname(__file__), 'upload-media-pack.js')
+    result = subprocess.run(['node', script], env=env, capture_output=True, text=True)
+    output = (result.stdout or '').strip() + '\n' + (result.stderr or '').strip()
+    output = output.strip()
+    if result.returncode == 0:
+        ok("Media pack uploaded successfully.")
+        return True
+    warn("Media pack upload failed; logos may be missing.")
+    if output:
+        for line in output.splitlines():
+            warn(f"  {line}")
+    return False
 
 
 # ---------------------------------------------------------------- main
@@ -498,11 +584,17 @@ def main():
     p.add_argument("--release", help="SeaweedFS release tag to install (default: latest from GitHub)")
     p.add_argument("--upgrade", action="store_true", help="re-download the binary even if present")
     p.add_argument("--no-service", action="store_true", help="skip auto-start service installation")
-    p.add_argument("--no-buckets", action="store_true", help="skip bucket creation")
+    p.add_argument("--no-buckets", action="store_true", help="skip bucket creation and media pack upload")
     p.add_argument("--no-start", action="store_true", help="install only; do not start the server")
     p.add_argument("--non-interactive", action="store_true", help="never prompt; use defaults/generated values")
     p.add_argument("--status", action="store_true", help="only check whether the S3 server responds, then exit")
+    p.add_argument("--airways", action="store_true",
+                   help="build IFR airway routes DB from FAA NASR data after install")
+    p.add_argument("--rebuild-airways", action="store_true",
+                   help="force-rebuild ifr-routes.json even if it already exists (implies --airways)")
     args = p.parse_args()
+    if args.rebuild_airways:
+        args.airways = True
 
     if IS_WINDOWS:
         os.system("")  # enable ANSI colors in legacy consoles
@@ -547,15 +639,21 @@ def main():
             start_direct(args, weed_path, cfg_path)
         started = True
 
+    media_pack_ok = None  # None = not attempted
     if started:
         healthy = wait_for_health(args)
         if healthy and not args.no_buckets:
             info("Creating AirSquawk buckets...")
             create_buckets(args, weed_path)
+            media_pack_ok = upload_media_pack(args)
     else:
         warn("Server not started (--no-start); skipping health check and bucket creation.")
 
-    print_summary(args, access_key, secret_key, cfg_path)
+    airways_ok = None  # None = not attempted
+    if args.airways:
+        airways_ok = build_airways_db(args)
+
+    print_summary(args, access_key, secret_key, cfg_path, media_pack_ok, airways_ok)
 
 
 if __name__ == "__main__":

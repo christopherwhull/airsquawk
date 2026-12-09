@@ -10,7 +10,7 @@ const S3_ACCESS_KEY = process.env.AWS_ACCESS_KEY_ID || process.env.S3_ACCESS_KEY
 const S3_SECRET_KEY = process.env.AWS_SECRET_ACCESS_KEY || process.env.S3_SECRET_KEY || 'minioadmin123';
 const S3_FORCE_PATH_STYLE = (process.env.S3_FORCE_PATH_STYLE || 'true') === 'true';
 
-const BUCKET_NAME = process.env.MEDIA_PACK_BUCKET || 'media-pack-test';
+const BUCKET_NAME = process.env.MEDIA_PACK_BUCKET || 'aircraft-data';
 const MEDIA_PACK_DIR = process.env.MEDIA_PACK_DIR || path.join(__dirname, '..', 'media-packs');
 const DRY_RUN = !!process.env.DRY_RUN || process.argv.includes('--dry-run');
 

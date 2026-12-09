@@ -40,6 +40,7 @@
     "install:s3:status": "python tools/install-s3-server.py --status",
     "download:opensky": "python tools/download_opensky_db.py",
     "start:piaware-sim": "python tools/piaware-simulator.py",
+    "build:airways": "python tools/build-airways-db.py",
     "create-buckets": "node tools/create-bucket.js",
     "backup-buckets": "node tools/backup-buckets.js backup",
     "restore-buckets": "node tools/backup-buckets.js restore",
