@@ -72,6 +72,7 @@
   .phase-climb   { color: var(--green); }
   .phase-cruise  { color: var(--accent); }
   .phase-descend { color: var(--yellow); }
+  .phase-approach { color: var(--red); }
 
   .sep-line { background: rgba(88,166,255,0.08); }
   .sep-line td { padding: 3px 10px; font-size: 0.7rem; color: var(--muted); letter-spacing: 0.05em; text-transform: uppercase; }
@@ -81,6 +82,9 @@
 </style>
 </head>
 <body>
+<div style="background:#7c5500;color:#ffd87a;text-align:center;padding:6px 12px;font-size:13px;font-weight:600;letter-spacing:.03em;position:sticky;top:0;z-index:9999;border-bottom:1px solid #a06c00;">
+  ⚠️ SIMULATED DATA — All aircraft positions, flights and identifiers are computer-generated and do not represent real traffic.
+</div>
 
 <header>
   <h1>✈ Arrival Sequence</h1>
@@ -135,7 +139,7 @@ function fmtAlt(ft) {
 }
 
 function phaseLabel(p) {
-  const map = { climb: 'Climbing', cruise: 'Cruising', descend: 'Descending', landed: 'Landed' };
+  const map = { climb: 'Climbing', cruise: 'Cruising', descend: 'Descending', approach: 'ILS Appr', landed: 'Landed' };
   return map[p] || p;
 }
 

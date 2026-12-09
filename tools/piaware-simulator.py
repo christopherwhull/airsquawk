@@ -23,14 +23,22 @@ Point the dashboard at it with:
 """
 
 import argparse
+import io
 import json
 import math
 import os
 import random
 import re
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# Ensure UTF-8 output on Windows so non-ASCII log characters don't crash the loop thread.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 _AWY_RE = re.compile(r'^[A-Z]{1,2}\d+$')
 
@@ -71,6 +79,7 @@ FALLBACK_GA = [
 AIRPORTS_JSON    = os.path.join(os.path.dirname(__file__), "airports.json")
 IFR_ROUTES_JSON  = os.path.join(os.path.dirname(__file__), "ifr-routes.json")
 SIDS_STARS_JSON  = os.path.join(os.path.dirname(__file__), "sids-stars.json")
+RUNWAYS_JSON     = os.path.join(os.path.dirname(__file__), "runways.json")
 MSA_GRID_JSON    = os.path.join(os.path.dirname(__file__), "msa-grid.json")
 
 def _load_ifr_routes() -> dict:
@@ -94,6 +103,54 @@ def _load_sids_stars() -> dict:
         return {}
 
 SIDS_STARS = _load_sids_stars()
+
+def _load_runways() -> dict:
+    try:
+        with open(RUNWAYS_JSON, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+RUNWAYS = _load_runways()
+if RUNWAYS:
+    n_rwys = sum(len(v) for v in RUNWAYS.values())
+    print(f"[piaware-sim] runway data loaded: {len(RUNWAYS)} airports, {n_rwys} thresholds")
+
+def _prevailing_wind(lat: float, lon: float) -> float:
+    """Return prevailing wind direction (degrees FROM) for a lat/lon.
+
+    Rough global model:
+      - 0–30°N:  trade winds from ~100° (ENE) — blows W
+      - 30–60°N: westerlies from ~260° (W)   — blows E  (most US airports)
+      - 60–90°N: polar easterlies from ~080°
+      - Alaska/Hawaii get the same treatment by latitude
+    A stable per-airport hash offsets direction ±25° for realism.
+    """
+    if lat < 30:
+        base = 100.0   # trade winds — ENE
+    elif lat < 60:
+        base = 260.0   # westerlies — W
+    else:
+        base = 080.0   # polar easterlies
+    # Deterministic jitter per airport (±25°) so runways vary but don't change each step
+    jitter = (hash(lon) % 51) - 25
+    return (base + jitter) % 360
+
+def _pick_runway(icao: str, ac_lat: float, ac_lon: float, dst_lat: float, dst_lon: float):
+    """Pick the runway best aligned for landing into the prevailing wind.
+
+    Aircraft land into the wind, so we want the runway whose heading is
+    closest to the wind-FROM direction.  Falls back to inbound track if
+    no runway data exists.
+    """
+    rwys = RUNWAYS.get(icao, [])
+    if not rwys:
+        return None
+    wind_from = _prevailing_wind(dst_lat, dst_lon)
+    def diff(r):
+        d = abs(r["hdg"] - wind_from)
+        return min(d, 360 - d)
+    return min(rwys, key=diff)
 
 def _load_msa_grid():
     try:
@@ -244,7 +301,7 @@ IFR_PAIRS = [
 ]
 IFR_PAIRS += [(b, a) for a, b in IFR_PAIRS]
 
-_CLIMB, _CRUISE, _DESCEND, _LANDED = "climb", "cruise", "descend", "landed"
+_CLIMB, _CRUISE, _DESCEND, _APPROACH, _LANDED = "climb", "cruise", "descend", "approach", "landed"
 
 
 def load_fleet():
@@ -502,6 +559,7 @@ class IFRFlight:
         # Initial track toward first waypoint (or destination directly).
         first = self.waypoints[0] if self.waypoints else (self.dst_lat, self.dst_lon)
         self.track = _bearing(self.lat, self.lon, first[0], first[1])
+        self.rwy = None   # picked ILS runway (set when transitioning to _APPROACH)
 
     # ------------------------------------------------------------------
     # Steering target: current waypoint, advancing on capture, then dst.
@@ -537,22 +595,58 @@ class IFRFlight:
         elif self.phase == _DESCEND:
             self.baro_rate = -IFR_DESCENT_FPM
             self.alt = max(0.0, self.alt - IFR_DESCENT_FPM * dt / 60.0)
+            # Transition to ILS approach when within 20nm and below 10,000 ft
+            if dist_to_dst <= 20.0 and self.alt < 10000:
+                rwy = _pick_runway(self.dst_name, self.lat, self.lon,
+                                   self.dst_lat, self.dst_lon)
+                if rwy:
+                    self.rwy = rwy
+                    self.phase = _APPROACH
             if self.alt <= 0.0:
                 self.phase = _LANDED
                 return
 
-        self.track = _bearing(self.lat, self.lon, tgt_lat, tgt_lon)
-        gs = self.gs * (0.6 + 0.4 * min(1.0, dist_to_dst / 30.0)) if self.phase == _DESCEND else self.gs
+        elif self.phase == _APPROACH:
+            rwy = self.rwy
+            thr_lat, thr_lon = rwy["lat"], rwy["lon"]
+            dist_thr = _distance_nm(self.lat, self.lon, thr_lat, thr_lon)
+            if dist_thr < 0.15:   # ~900 ft from threshold → touchdown
+                self.phase = _LANDED
+                return
+            # Fly runway heading and follow 3° glideslope
+            self.track = float(rwy["hdg"])
+            # Target altitude from glideslope: tan(3°) × dist_nm × 6076 ft/nm
+            gs_alt = dist_thr * math.tan(math.radians(3.0)) * 6076.0
+            if self.alt > gs_alt + 100:
+                self.baro_rate = -IFR_DESCENT_FPM
+                self.alt = max(gs_alt, self.alt - IFR_DESCENT_FPM * dt / 60.0)
+            else:
+                self.baro_rate = -int((self.alt - gs_alt) * 60.0 / max(dt, 0.1))
+                self.alt = gs_alt
+            tgt_lat, tgt_lon = thr_lat, thr_lon
+
+        self.track = (self.track if self.phase == _APPROACH
+                      else _bearing(self.lat, self.lon, tgt_lat, tgt_lon))
+        gs_target = self.gs * (0.6 + 0.4 * min(1.0, dist_to_dst / 30.0)) if self.phase == _DESCEND else self.gs
+        if self.phase == _APPROACH:
+            gs_target = min(160.0, gs_target)
         # Arrival spacing cap (set by Simulation.step spacing pre-pass)
         cap = getattr(self, "gs_cap", None)
         if cap is not None:
-            gs = min(gs, cap)
+            gs_target = min(gs_target, cap)
         # FAA 91.117: 250 kt max below 10,000 ft
         if self.alt < 10000:
-            gs = min(gs, 250.0)
-        self._effective_gs = gs   # reported in to_json
+            gs_target = min(gs_target, 250.0)
+        # Ramp current groundspeed toward target at 10 kt/s — no instant jumps
+        RAMP_KTS = 10.0
+        cur = getattr(self, "_current_gs", self.gs)
+        delta = gs_target - cur
+        step = min(abs(delta), RAMP_KTS * dt)
+        cur = cur + math.copysign(step, delta)
+        self._current_gs = cur
+        self._effective_gs = cur
 
-        nm = gs * dt / 3600.0
+        nm = cur * dt / 3600.0
         self.lat += (nm / 60.0) * math.cos(math.radians(self.track))
         self.lon += (nm / 60.0) * math.sin(math.radians(self.track)) / max(
             0.2, math.cos(math.radians(self.lat)))
@@ -584,6 +678,7 @@ class IFRFlight:
             "track": self.track, "baro_rate": self.baro_rate,
             "phase": self.phase, "wpt_idx": self.wpt_idx,
             "sid": self.sid, "star": self.star,
+            "rwy": self.rwy,
         }
 
     @classmethod
@@ -611,6 +706,7 @@ class IFRFlight:
         star_wpts = _star_waypoints(obj.dst_name, obj.star)
         if star_wpts:
             obj.waypoints.extend(star_wpts)
+        obj.rwy = d.get("rwy")
         return obj
 
     def flightplan_json(self):
@@ -756,15 +852,26 @@ class Simulation:
                     eta_leader, _, _ = group[i - 1]
                     eta_self, dist, f = group[i]
                     gap = eta_self - eta_leader
-                    if gap < SEP_S and dist <= SEP_NM:
-                        # Required ETA to achieve separation
-                        target_eta = eta_leader + SEP_S
-                        # Speed needed: dist / target_eta (convert to kt)
-                        required_gs = dist / target_eta * 3600.0
-                        # Clamp: never below 160 kt, never above normal gs
-                        f.gs_cap = max(160.0, min(f.gs, required_gs))
+                    if dist <= SEP_NM:
+                        leader_f = group[i - 1][2]
+                        if gap < SEP_S:
+                            # Too close — slow down to open the gap
+                            target_eta = eta_leader + SEP_S
+                            required_gs = dist / target_eta * 3600.0
+                            new_cap = max(160.0, min(f.gs, required_gs))
+                            verb = "slow"
+                        else:
+                            # Gap at or beyond target — match leader speed to hold spacing
+                            new_cap = max(160.0, min(f.gs, getattr(leader_f, "_effective_gs", leader_f.gs)))
+                            verb = "hold"
+                        if getattr(f, "gs_cap", None) != new_cap:
+                            leader_call = leader_f.flight.strip()
+                            ts = time.strftime("%H:%M:%S")
+                            print(f"[ATC-ARR {ts}] {f.flight.strip()} -> {dst}: "
+                                  f"{verb} {new_cap:.0f}kt (gap={gap:.0f}s behind {leader_call}, dist={dist:.0f}nm)")
+                        f.gs_cap = new_cap
                     else:
-                        f.gs_cap = None   # no restriction
+                        f.gs_cap = None   # outside zone
 
             # En-route conflict scan: 3nm horizontal + 1000 ft vertical at ≥10,000 ft.
             # Resolution: bump the lower aircraft 2000 ft above the upper (one-time climb).
@@ -788,8 +895,14 @@ class Simulation:
                         continue
                     # Conflict — climb the lower aircraft 2000 ft above the upper
                     lower, upper = (f1, f2) if f1.alt <= f2.alt else (f2, f1)
-                    new_alt = round((upper.alt + 2000) / 1000) * 1000
+                    new_alt = min(42000, round((upper.alt + 2000) / 1000) * 1000)
                     if lower.target_alt < new_alt:
+                        sep_nm = _distance_nm(f1.lat, f1.lon, f2.lat, f2.lon)
+                        alt_diff = abs(f1.alt - f2.alt)
+                        ts = time.strftime("%H:%M:%S")
+                        print(f"[ATC-CONF {ts}] CONFLICT {lower.flight.strip()} / {upper.flight.strip()}: "
+                              f"sep={sep_nm:.1f}nm  dalt={alt_diff:.0f}ft  "
+                              f"-> CLIMB {lower.flight.strip()} {lower.alt:.0f}ft -> {new_alt}ft")
                         lower.target_alt = float(new_alt)
                         lower.phase = _CLIMB
 
@@ -1000,7 +1113,12 @@ def main():
         while True:
             time.sleep(args.interval)
             now = time.time()
-            sim.step(now - last)
+            try:
+                sim.step(now - last)
+            except Exception as e:
+                import traceback
+                print(f"[piaware-sim] ERROR in loop: {e}", flush=True)
+                traceback.print_exc()
             last = now
             if now - last_save >= 60.0:
                 sim.save_state()

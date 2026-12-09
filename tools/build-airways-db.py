@@ -35,6 +35,7 @@ import zipfile
 TOOLS_DIR       = os.path.dirname(os.path.abspath(__file__))
 OUT_PATH        = os.path.join(TOOLS_DIR, "ifr-routes.json")
 SIDS_STARS_PATH = os.path.join(TOOLS_DIR, "sids-stars.json")
+RUNWAYS_PATH    = os.path.join(TOOLS_DIR, "runways.json")
 ZIP_CACHE       = os.path.join(TOOLS_DIR, "cifp_current.zip")
 AIRPORTS_J      = os.path.join(TOOLS_DIR, "airports.json")
 
@@ -409,6 +410,60 @@ def load_zip(path):
     sys.exit(1)
 
 # ---------------------------------------------------------------------------
+# Runway parser  (P-section subsection G records)
+# ---------------------------------------------------------------------------
+
+def parse_runways(lines) -> dict:
+    """
+    Parse CIFP Section P, Subsection G (airport runway) records.
+    Fields used (0-indexed):
+      [6:10]  Airport ICAO identifier
+      [12]    Subsection code 'G'
+      [13:18] Runway identifier (e.g. 'RW04L')
+      [32:41] Threshold latitude  (ARINC 424 NDDMMSSHH)
+      [41:51] Threshold longitude (ARINC 424 EDDDMMSSHH)
+    Heading is read from cols 51–55 (magnetic bearing, tenths of a degree).
+    Falls back to runway-name derivation (RW04L → 040°) when that field is
+    absent or non-numeric.
+    Returns: { ICAO: [ {id, hdg, lat, lon}, ... ] }
+    """
+    result = {}
+    for line in lines:
+        if len(line) < 51:
+            continue
+        if line[4] != 'P' or line[5] != ' ' or line[12] != 'G':
+            continue
+        icao   = line[6:10].strip()
+        rwy_id = line[13:18].strip()
+        if not icao or not rwy_id or not rwy_id.startswith('RW'):
+            continue
+        coords = _arinc_latlon(line[32:41], line[41:51])
+        if not coords:
+            continue
+        lat, lon = coords
+        # Actual magnetic bearing from ARINC 424 cols 51-55 (tenths of degree)
+        hdg = None
+        if len(line) >= 55:
+            raw_hdg = line[51:55].strip()
+            try:
+                hdg = round(int(raw_hdg) / 10.0, 1)
+            except (ValueError, TypeError):
+                pass
+        if hdg is None:
+            try:
+                hdg = int(rwy_id[2:4]) * 10   # RW04L → 040°
+            except (ValueError, IndexError):
+                continue
+        result.setdefault(icao, []).append({
+            "id":  rwy_id[2:],            # "04L"
+            "hdg": hdg,
+            "lat": round(lat, 6),
+            "lon": round(lon, 6),
+        })
+    return result
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -540,6 +595,15 @@ Please download the CIFP ZIP manually:
     with open(SIDS_STARS_PATH, "w", encoding="utf-8") as fh:
         json.dump(sids_stars, fh)
     print(f"[airways-db] Written SID/STAR data → {SIDS_STARS_PATH}")
+
+    # --- parse runway thresholds ---
+    print("[airways-db] Parsing runway thresholds …")
+    runways = parse_runways(lines)
+    n_rwys = sum(len(v) for v in runways.values())
+    print(f"[airways-db]   {len(runways)} airports, {n_rwys} runway thresholds")
+    with open(RUNWAYS_PATH, "w", encoding="utf-8") as fh:
+        json.dump(runways, fh)
+    print(f"[airways-db] Written runway data → {RUNWAYS_PATH}")
 
 
 if __name__ == "__main__":

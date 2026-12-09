@@ -137,9 +137,10 @@
   .meta-item .key { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
   .meta-item .val { font-size: 0.9rem; margin-top: 2px; }
 
-  .phase-climb  { color: var(--green); }
-  .phase-cruise { color: var(--accent); }
+  .phase-climb   { color: var(--green); }
+  .phase-cruise  { color: var(--accent); }
   .phase-descend { color: var(--yellow); }
+  .phase-approach { color: var(--red); }
   .proc-name { font-family: monospace; color: var(--green); font-size: 0.95em; }
   .proc-alt { font-family: monospace; color: var(--yellow); font-size: 0.85em; opacity: 0.9; }
 
@@ -264,6 +265,9 @@
 </style>
 </head>
 <body>
+<div style="background:#7c5500;color:#ffd87a;text-align:center;padding:6px 12px;font-size:13px;font-weight:600;letter-spacing:.03em;position:sticky;top:0;z-index:9999;border-bottom:1px solid #a06c00;">
+  ⚠️ SIMULATED DATA — All aircraft positions, flights and identifiers are computer-generated and do not represent real traffic.
+</div>
 
 <header>
   <h1>✈ Flight Plan Lookup</h1>
@@ -488,6 +492,9 @@ function flightStep(fp, ac) {
   const curAlt = ac && ac.alt_baro != null ? ac.alt_baro : null;
   const dst = fp.dst || '';
 
+  if (phase === 'approach') {
+    return `ILS approach to ${fp.dst || ''}`;
+  }
   if (phase === 'climb') {
     return tgt ? `Climbing to ${fmtAlt(tgt)}` : 'Climbing';
   }
@@ -549,12 +556,15 @@ function wptInfo(ac, fp) {
   }
   if (!last) last = fp.dep || null;
 
-  // Next fix: actual en-route waypoint only — no destination fallback
+  // Next fix: en-route waypoint, or destination when all waypoints are passed
   let nextTarget = null, nextAwy = null;
   const ni = fp.next_wpt_idx;
   if (ni != null && ni < wpts.length) {
     const w = wpts[ni];
     if (w && w.lat != null) { nextTarget = { id: w.id, lat: w.lat, lon: w.lon }; nextAwy = awyMap[w.id] || null; }
+  }
+  if (!nextTarget && fp.dst && fp.dst_lat != null && fp.dst_lon != null) {
+    nextTarget = { id: fp.dst, lat: fp.dst_lat, lon: fp.dst_lon };
   }
 
   let next = null;
