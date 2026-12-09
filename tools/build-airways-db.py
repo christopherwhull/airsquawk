@@ -24,7 +24,6 @@ Usage:
 """
 
 import argparse
-import heapq
 import json
 import math
 import os
@@ -204,12 +203,12 @@ def parse_procedures(lines, waypoints: dict) -> dict:
     Returns: { icao: { "sids": [{name, transitions:[fix,...]}],
                         "stars": [{name, transitions:[fix,...]}] } }
     """
-    # sids_raw[icao][proc_name] = set of enroute transition fix IDs
-    sids_raw  = {}
-    stars_raw = {}
+    sids_trans   = {}   # [icao][proc] = set of enroute transition entry fixes
+    stars_trans  = {}   # [icao][proc] = set of enroute transition entry fixes
+    stars_common = {}   # [icao][proc] = [(seq, fix_id), ...] common-route waypoints
 
     for line in lines:
-        if len(line) < 25 or line[4] != 'P' or line[5] != ' ':
+        if len(line) < 34 or line[4] != 'P' or line[5] != ' ':
             continue
         sub = line[12]
         if sub not in ('D', 'E'):
@@ -219,27 +218,46 @@ def parse_procedures(lines, waypoints: dict) -> dict:
         proc  = line[13:19].strip()
         rtype = line[19]
         trans = line[20:25].strip()
+        fix   = line[29:34].strip()
+        seq_s = line[25:29].strip()
 
-        if not icao or not proc or not trans:
+        if not icao or not proc:
             continue
 
-        if sub == 'D' and rtype in ('3', '6'):   # SID enroute transition
-            sids_raw.setdefault(icao, {}).setdefault(proc, set()).add(trans)
-        elif sub == 'E' and rtype in ('1', '4'): # STAR enroute transition
-            stars_raw.setdefault(icao, {}).setdefault(proc, set()).add(trans)
+        if sub == 'D' and rtype in ('3', '6') and trans:
+            sids_trans.setdefault(icao, {}).setdefault(proc, set()).add(trans)
+        elif sub == 'E':
+            if rtype in ('1', '4') and trans:
+                stars_trans.setdefault(icao, {}).setdefault(proc, set()).add(trans)
+            elif rtype == '5' and fix and seq_s:   # common route segment
+                try:
+                    seq = int(seq_s)
+                except ValueError:
+                    continue
+                stars_common.setdefault(icao, {}).setdefault(proc, []).append((seq, fix))
 
     result = {}
-    all_airports = set(sids_raw) | set(stars_raw)
+    all_airports = set(sids_trans) | set(stars_trans) | set(stars_common)
     for icao in sorted(all_airports):
         entry = {"sids": [], "stars": []}
-        for name, transitions in sorted(sids_raw.get(icao, {}).items()):
+        for name, transitions in sorted(sids_trans.get(icao, {}).items()):
             valid = sorted(t for t in transitions if t in waypoints)
             if valid:
                 entry["sids"].append({"name": name, "transitions": valid})
-        for name, transitions in sorted(stars_raw.get(icao, {}).items()):
+        for name, transitions in sorted(stars_trans.get(icao, {}).items()):
             valid = sorted(t for t in transitions if t in waypoints)
-            if valid:
-                entry["stars"].append({"name": name, "transitions": valid})
+            if not valid:
+                continue
+            common_pts = sorted(stars_common.get(icao, {}).get(name, []), key=lambda x: x[0])
+            wpts = []
+            for _, fix_id in common_pts:
+                if fix_id in waypoints:
+                    lat, lon = waypoints[fix_id]
+                    wpts.append({"id": fix_id, "lat": round(lat, 5), "lon": round(lon, 5)})
+            rec = {"name": name, "transitions": valid}
+            if wpts:
+                rec["waypoints"] = wpts
+            entry["stars"].append(rec)
         if entry["sids"] or entry["stars"]:
             result[icao] = entry
 
@@ -294,76 +312,86 @@ def _distance_nm(lat1, lon1, lat2, lon2) -> float:
     return R * 2 * math.asin(math.sqrt(max(0.0, a)))
 
 # ---------------------------------------------------------------------------
-# Routing  (Dijkstra through airways graph)
+# RNAV direct routing  (great-circle sampling, no airway constraint)
 # ---------------------------------------------------------------------------
 
-def nearest_fix(lat, lon, waypoints: dict, k: int = 5) -> list:
-    scored = [(_distance_nm(lat, lon, wlat, wlon), name)
-              for name, (wlat, wlon) in waypoints.items()]
-    scored.sort()
-    return [name for _, name in scored[:k]]
+def _slerp(lat1, lon1, lat2, lon2, t):
+    """Spherical linear interpolation between two lat/lon points."""
+    la1, la2 = math.radians(lat1), math.radians(lat2)
+    lo1, lo2 = math.radians(lon1), math.radians(lon2)
+    x1 = math.cos(la1) * math.cos(lo1); y1 = math.cos(la1) * math.sin(lo1); z1 = math.sin(la1)
+    x2 = math.cos(la2) * math.cos(lo2); y2 = math.cos(la2) * math.sin(lo2); z2 = math.sin(la2)
+    dot = max(-1.0, min(1.0, x1*x2 + y1*y2 + z1*z2))
+    omega = math.acos(dot)
+    if omega < 1e-10:
+        return lat1, lon1
+    s = math.sin(omega)
+    sx = (math.sin((1-t)*omega)*x1 + math.sin(t*omega)*x2) / s
+    sy = (math.sin((1-t)*omega)*y1 + math.sin(t*omega)*y2) / s
+    sz = (math.sin((1-t)*omega)*z1 + math.sin(t*omega)*z2) / s
+    return math.degrees(math.asin(sz)), math.degrees(math.atan2(sy, sx))
 
 
-def dijkstra(graph, start_fixes, end_fixes):
-    end_set = set(end_fixes)
-    dist_map = {}
-    prev = {}
-    heap = []
-    for sf in start_fixes:
-        if sf in graph:
-            dist_map[sf] = 0.0
-            heapq.heappush(heap, (0.0, sf))
-
-    while heap:
-        d, node = heapq.heappop(heap)
-        if d > dist_map.get(node, float("inf")):
-            continue
-        if node in end_set:
-            path = []
-            cur = node
-            while cur is not None:
-                path.append(cur)
-                cur = prev.get(cur)
-            path.reverse()
-            return d, path
-        for nbr, (awy_id, seg_dist) in graph.get(node, {}).items():
-            nd = d + seg_dist
-            if nd < dist_map.get(nbr, float("inf")):
-                dist_map[nbr] = nd
-                prev[nbr] = node
-                heapq.heappush(heap, (nd, nbr))
-    return None
+def build_spatial_index(waypoints: dict, cell_size: float = 4.0) -> dict:
+    """Grid spatial index: (lat_cell, lon_cell) → [fix_id, ...]"""
+    grid = {}
+    for fix_id, (lat, lon) in waypoints.items():
+        grid.setdefault((int(lat // cell_size), int(lon // cell_size)), []).append(fix_id)
+    return grid
 
 
-def build_route_string(dep_icao, dst_icao, path, graph):
-    if not path:
-        return f"{dep_icao} DCT {dst_icao}"
-    parts = [dep_icao]
-    i = 0
-    while i < len(path) - 1:
-        cur = path[i]
-        nxt = path[i + 1]
-        awy_id = graph.get(cur, {}).get(nxt, (None, None))[0]
-        if awy_id:
-            j = i + 1
-            while j < len(path) - 1:
-                a2 = graph.get(path[j], {}).get(path[j + 1], (None, None))[0]
-                if a2 != awy_id:
-                    break
-                j += 1
-            parts.append(cur)
-            parts.append(awy_id)
-            parts.append(path[j])
-            i = j
-        else:
-            parts.append(cur)
-            i += 1
-    parts.append(dst_icao)
-    out = []
-    for p in parts:
-        if not out or p != out[-1]:
-            out.append(p)
-    return " ".join(out)
+def _nearest_in_grid(slat, slon, waypoints, grid, exclude, cell_size=4.0, max_dev_nm=70):
+    """Return (fix_id, dist_nm) of nearest waypoint not in exclude."""
+    clat = int(slat // cell_size)
+    clon = int(slon // cell_size)
+    best_id, best_d = None, max_dev_nm + 1
+    for dl in range(-2, 3):
+        for do in range(-3, 4):
+            for fix_id in grid.get((clat + dl, clon + do), []):
+                if fix_id in exclude:
+                    continue
+                lat, lon = waypoints[fix_id]
+                d = _distance_nm(slat, slon, lat, lon)
+                if d < best_d:
+                    best_d = d; best_id = fix_id
+    return best_id, best_d
+
+
+def build_rnav_route(dep_icao, dep_lat, dep_lon,
+                     dst_icao, dst_lat, dst_lon,
+                     waypoints, q_waypoints, all_grid, q_grid,
+                     segment_nm=160, max_dev_nm=65):
+    """
+    RNAV direct routing: sample great circle every segment_nm, snap to nearest
+    real CIFP waypoint.  Prefer Q-route fixes (modern RNAV); fall back to any fix.
+    Returns (route_string, waypoints_list).
+    """
+    total = _distance_nm(dep_lat, dep_lon, dst_lat, dst_lon)
+    n_segs = max(1, round(total / segment_nm))
+
+    path = []
+    seen = set()
+
+    for i in range(1, n_segs):
+        f = i / n_segs
+        slat, slon = _slerp(dep_lat, dep_lon, dst_lat, dst_lon, f)
+
+        # Try Q-route waypoints first (preferred modern RNAV fixes)
+        fix_id, dist = _nearest_in_grid(slat, slon, q_waypoints, q_grid,
+                                        seen, max_dev_nm=max_dev_nm)
+        if fix_id is None:
+            fix_id, dist = _nearest_in_grid(slat, slon, waypoints, all_grid,
+                                             seen, max_dev_nm=max_dev_nm)
+        if fix_id:
+            seen.add(fix_id)
+            path.append(fix_id)
+
+    route_parts = [dep_icao] + path + [dst_icao]
+    route_str = " ".join(route_parts)
+    wpts = [{"id": n, "lat": round(waypoints[n][0], 5),
+              "lon": round(waypoints[n][1], 5)}
+            for n in path if n in waypoints]
+    return route_str, wpts
 
 # ---------------------------------------------------------------------------
 # ZIP loader
@@ -442,9 +470,19 @@ Please download the CIFP ZIP manually:
     print(f"[airways-db]   {len(waypoints)} waypoints (EA + DB fixes/navaids)")
     print(f"[airways-db]   {len(airways_raw)} airways before filtering")
 
-    graph, airways_data = build_graph(waypoints, airways_raw, hi_only=hi_only)
-    label = "high-altitude (J/Q)" if hi_only else "all"
-    print(f"[airways-db]   {len(airways_data)} {label} airways, {len(graph)} graph nodes")
+    # Build Q-route waypoint pool (modern RNAV high-altitude fixes)
+    _, airways_data = build_graph(waypoints, airways_raw, hi_only=False)
+    q_waypoints = {}
+    for awy_id, pts in airways_data.items():
+        if awy_id and awy_id[0] == 'Q':
+            for _, fix_id, lat, lon in pts:
+                q_waypoints[fix_id] = (lat, lon)
+    print(f"[airways-db]   {len(q_waypoints)} Q-route waypoints (preferred RNAV pool)")
+
+    # Build spatial indices
+    all_grid = build_spatial_index(waypoints)
+    q_grid   = build_spatial_index(q_waypoints)
+    print(f"[airways-db]   spatial indices built")
 
     # --- load airports ---
     with open(AIRPORTS_J, encoding="utf-8") as fh:
@@ -452,13 +490,7 @@ Please download the CIFP ZIP manually:
     ifr_airports = [tuple(a) for a in airport_data["ifr"]]
     print(f"[airways-db]   {len(ifr_airports)} IFR airports to route")
 
-    # Precompute nearest graph fixes for each airport
-    graph_waypoints = {k: v for k, v in waypoints.items() if k in graph}
-    airport_fixes = {}
-    for icao, lat, lon in ifr_airports:
-        airport_fixes[icao] = nearest_fix(lat, lon, graph_waypoints, k=8)
-
-    IFR_MIN_NM, IFR_MAX_NM = 300, 1800
+    IFR_MIN_NM, IFR_MAX_NM = 300, 3000
 
     pairs = [
         (dep, dst)
@@ -469,36 +501,30 @@ Please download the CIFP ZIP manually:
     print(f"[airways-db]   {len(pairs)} IFR pairs to route …")
 
     routes = {}
-    routed = failed = 0
+    routed = 0
     for dep, dst in pairs:
         dep_icao, dep_lat, dep_lon = dep
         dst_icao, dst_lat, dst_lon = dst
 
-        result = dijkstra(graph, airport_fixes[dep_icao], airport_fixes[dst_icao])
-        key_fwd = f"{dep_icao}:{dst_icao}"
-        key_rev = f"{dst_icao}:{dep_icao}"
+        route_str, wpts = build_rnav_route(
+            dep_icao, dep_lat, dep_lon,
+            dst_icao, dst_lat, dst_lon,
+            waypoints, q_waypoints, all_grid, q_grid
+        )
+        rev_str, rev_wpts = build_rnav_route(
+            dst_icao, dst_lat, dst_lon,
+            dep_icao, dep_lat, dep_lon,
+            waypoints, q_waypoints, all_grid, q_grid
+        )
 
-        if result:
-            dist, path = result
-            route_str = build_route_string(dep_icao, dst_icao, path, graph)
-            wpts = [{"id": n, "lat": round(waypoints[n][0], 5),
-                     "lon": round(waypoints[n][1], 5)}
-                    for n in path if n in waypoints]
-            routes[key_fwd] = {"route": route_str, "waypoints": wpts}
-            rev_path = list(reversed(path))
-            route_rev = build_route_string(dst_icao, dep_icao, rev_path, graph)
-            routes[key_rev] = {"route": route_rev,
-                                "waypoints": list(reversed(wpts))}
-            routed += 1
-        else:
-            routes[key_fwd] = {"route": f"{dep_icao} DCT {dst_icao}", "waypoints": []}
-            routes[key_rev] = {"route": f"{dst_icao} DCT {dep_icao}", "waypoints": []}
-            failed += 1
+        routes[f"{dep_icao}:{dst_icao}"] = {"route": route_str, "waypoints": wpts}
+        routes[f"{dst_icao}:{dep_icao}"] = {"route": rev_str,   "waypoints": rev_wpts}
+        routed += 1
 
-        if (routed + failed) % 500 == 0:
-            print(f"  {routed + failed}/{len(pairs)} pairs …")
+        if routed % 500 == 0:
+            print(f"  {routed}/{len(pairs)} pairs …")
 
-    print(f"[airways-db]   routed {routed}, DCT fallback {failed}")
+    print(f"[airways-db]   routed {routed} pairs (RNAV direct)")
 
     with open(OUT_PATH, "w", encoding="utf-8") as fh:
         json.dump(routes, fh)

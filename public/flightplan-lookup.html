@@ -141,6 +141,22 @@
   .phase-cruise { color: var(--accent); }
   .phase-descend { color: var(--yellow); }
   .proc-name { font-family: monospace; color: var(--green); font-size: 0.95em; }
+  .proc-alt { font-family: monospace; color: var(--yellow); font-size: 0.85em; opacity: 0.9; }
+
+  .flight-info-block {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    margin-top: 14px;
+  }
+  .fi-cell { text-align: center; }
+  .fi-label { font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .fi-value { font-size: 1.1rem; font-family: monospace; font-weight: 600; margin-top: 2px; }
+  .fi-unit  { font-size: 0.65rem; color: var(--muted); }
 
   .route-string {
     font-family: "SF Mono", "Cascadia Code", monospace;
@@ -264,13 +280,21 @@
 </div>
 
 <script>
-const SIM_URL = 'http://localhost:8080';
+const SIM_URL = ''; // proxied through Node server at /api/flightplan/:reg
 
 document.getElementById('query').addEventListener('keydown', e => {
   if (e.key === 'Enter') lookup();
 });
 
+// Auto-search if ?q= or ?hex= param present
+(function() {
+  const params = new URLSearchParams(location.search);
+  const q = params.get('q') || params.get('hex');
+  if (q) { document.getElementById('query').value = q; lookup(); }
+})();
+
 async function lookup() {
+  if (window._liveInterval) { clearInterval(window._liveInterval); window._liveInterval = null; }
   const q = document.getElementById('query').value.trim();
   if (!q) return;
   const btn = document.getElementById('btn');
@@ -279,7 +303,11 @@ async function lookup() {
   result.innerHTML = '<div class="empty-msg"><span class="spinner"></span>Looking up ' + q.toUpperCase() + '…</div>';
 
   try {
-    const res = await fetch(`${SIM_URL}/data/flightplan/reg/${encodeURIComponent(q)}`);
+    const hexParam = new URLSearchParams(location.search).get('hex');
+    const url = (hexParam && /^[0-9a-f]{6}$/i.test(hexParam))
+      ? `/api/flightplan/hex/${encodeURIComponent(hexParam)}`
+      : `/api/flightplan/${encodeURIComponent(q)}`;
+    const res = await fetch(url);
     if (res.status === 404) {
       result.innerHTML = `<div class="error-msg"><strong>${q.toUpperCase()}</strong> is not currently airborne.</div>`;
       return;
@@ -287,8 +315,44 @@ async function lookup() {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const fp = await res.json();
     result.innerHTML = renderFlightplan(fp);
+    // Fetch airport names and live aircraft data in parallel
+    const fillName = async (icao, elemId) => {
+      try {
+        const r = await fetch(`/api/airport/${encodeURIComponent(icao)}`);
+        if (r.ok) {
+          const d = await r.json();
+          const el = document.getElementById(elemId);
+          if (el) el.textContent = toTitleCase(d.name);
+        }
+      } catch {}
+    };
+    const fillAircraftInfo = async (hex) => {
+      try {
+        const r = await fetch(`/api/aircraft/${encodeURIComponent(hex)}`);
+        if (!r.ok) return;
+        const ac = await r.json();
+        const el = document.getElementById('flight-info-block');
+        if (el) el.innerHTML = renderFlightInfo(ac, fp);
+        const stepEl = document.getElementById('flight-step');
+        if (stepEl) stepEl.textContent = flightStep(fp, ac);
+        // Highlight next fix in clearance text
+        if (fp.clearance) {
+          const { next } = wptInfo(ac, fp);
+          const clrEl = document.querySelector('.clearance-text');
+          if (clrEl && next) {
+            const re = new RegExp(`\\b(${next.id.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')})\\b`, 'g');
+            clrEl.innerHTML = fp.clearance.replace(re, '<strong style="color:var(--green)">$1</strong>');
+          }
+        }
+      } catch {}
+    };
+    fillName(fp.dep, 'dep-name');
+    fillName(fp.dst, 'dst-name');
+    fillAircraftInfo(fp.hex);
+    if (window._liveInterval) clearInterval(window._liveInterval);
+    window._liveInterval = setInterval(() => fillAircraftInfo(fp.hex), 5000);
   } catch (e) {
-    result.innerHTML = `<div class="error-msg">Could not reach simulator at ${SIM_URL}.<br><small>${e.message}</small></div>`;
+    result.innerHTML = `<div class="error-msg">Could not reach simulator.<br><small>${e.message}</small></div>`;
   } finally {
     btn.disabled = false;
   }
@@ -325,14 +389,21 @@ function renderFlightplan(fp) {
 
       <div class="route-row">
         <div class="airport">
-          <div class="icao">${fp.dep}</div>
+          <div class="icao"><a href="arrival-sequence.html?airport=${fp.dep}" style="color:inherit;text-decoration:none;" title="Arrivals at ${fp.dep}">${fp.dep}</a></div>
+          <div class="apt-name" id="dep-name" style="font-size:0.75em;color:#666;margin-top:2px;"></div>
           <div class="label">Departure</div>
         </div>
         <div class="arrow">→</div>
         <div class="airport">
-          <div class="icao">${fp.dst}</div>
+          <div class="icao"><a href="arrival-sequence.html?airport=${fp.dst}" style="color:inherit;text-decoration:none;" title="Arrivals at ${fp.dst}">${fp.dst}</a></div>
+          <div class="apt-name" id="dst-name" style="font-size:0.75em;color:#666;margin-top:2px;"></div>
           <div class="label">Destination</div>
         </div>
+      </div>
+
+      <div class="meta-item" style="margin-bottom:10px;">
+        <div class="key">Status</div>
+        <div class="val ${phaseClass}" style="font-size:1rem;" id="flight-step">${flightStep(fp, null)}</div>
       </div>
 
       <div class="meta-grid">
@@ -352,25 +423,47 @@ function renderFlightplan(fp) {
           <div class="key">Waypoints</div>
           <div class="val">${fp.waypoints ? fp.waypoints.length : 0}</div>
         </div>
-        ${fp.sid ? `<div class="meta-item"><div class="key">SID</div><div class="val proc-name">${fp.sid}</div></div>` : ''}
-        ${fp.star ? `<div class="meta-item"><div class="key">STAR</div><div class="val proc-name">${fp.star}</div></div>` : ''}
+        ${fp.sid ? `<div class="meta-item"><div class="key">SID</div><div class="val proc-name">${fp.sid}${fp.sid_alt ? `<span class="proc-alt"> ↑ ${fp.sid_alt}</span>` : ''}</div></div>` : ''}
+        ${fp.star ? `<div class="meta-item"><div class="key">STAR</div><div class="val proc-name">${fp.star}${fp.star_alt ? `<span class="proc-alt"> ↓ ${fp.star_alt}</span>` : ''}</div></div>` : ''}
+        ${fp.msa ? `<div class="meta-item"><div class="key">MSA</div><div class="val" style="color:var(--yellow);font-family:monospace;">${fp.msa} ft</div></div>` : ''}
       </div>
 
+      <div id="flight-info-block"></div>
       <div class="route-string">${fp.route}</div>
+      <div style="margin-top:8px;display:flex;gap:16px;flex-wrap:wrap;">
+        <a href="https://www.flightaware.com/analysis/route.rvt?origin=${fp.dep}&destination=${fp.dst}"
+           target="_blank" rel="noopener"
+           style="font-size:0.75rem;color:var(--accent);text-decoration:none;opacity:0.8;"
+           onmouseover="this.style.opacity='1'" onmouseout="this.style.opacity='0.8'">
+          ↗ FlightAware routes ${fp.dep}→${fp.dst}
+        </a>
+        <a href="https://skyvector.com/?fpl=${encodeURIComponent(fp.route)}"
+           target="_blank" rel="noopener"
+           style="font-size:0.75rem;color:var(--accent);text-decoration:none;opacity:0.8;"
+           onmouseover="this.style.opacity='1'" onmouseout="this.style.opacity='0.8'">
+          ↗ SkyVector ${fp.dep}→${fp.dst}
+        </a>
+      </div>
       ${fp.clearance ? renderClearance(fp.clearance) : ''}
     </div>
     ${waypointHTML}`;
 }
 
-function renderClearance(text) {
+function renderClearance(text, highlight) {
   const id = 'clr-' + Math.random().toString(36).slice(2);
+  let display = text;
+  if (highlight) {
+    // Bold every exact word match of the fix name
+    const re = new RegExp(`\\b(${highlight.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})\\b`, 'g');
+    display = text.replace(re, '<strong style="color:var(--green)">$1</strong>');
+  }
   return `
     <div class="clearance-card">
       <div class="clearance-header">
         <span class="clearance-label">ATC Clearance</span>
         <button class="copy-btn" id="${id}" onclick="copyClearance('${id}', \`${text.replace(/`/g,'\\`')}\`)">Copy</button>
       </div>
-      <div class="clearance-text">${text}</div>
+      <div class="clearance-text">${display}</div>
     </div>`;
 }
 
@@ -381,6 +474,148 @@ function copyClearance(id, text) {
     btn.classList.add('copied');
     setTimeout(() => { btn.textContent = 'Copy'; btn.classList.remove('copied'); }, 2000);
   }).catch(() => {});
+}
+
+function fmtAlt(ft) {
+  if (ft == null) return '—';
+  if (ft >= 18000) return `FL${Math.round(ft / 100)}`;
+  return `${ft.toLocaleString()} ft`;
+}
+
+function flightStep(fp, ac) {
+  const phase = fp.phase || 'unknown';
+  const tgt = fp.target_alt;
+  const curAlt = ac && ac.alt_baro != null ? ac.alt_baro : null;
+  const dst = fp.dst || '';
+
+  if (phase === 'climb') {
+    return tgt ? `Climbing to ${fmtAlt(tgt)}` : 'Climbing';
+  }
+  if (phase === 'cruise') {
+    const at = curAlt != null ? fmtAlt(curAlt) : (tgt ? fmtAlt(tgt) : null);
+    return at ? `Cruising at ${at}` : 'En route';
+  }
+  if (phase === 'descend') {
+    return dst ? `Descending into ${dst}` : 'Descending';
+  }
+  if (phase === 'landed') {
+    return dst ? `On the ground at ${dst}` : 'Landed';
+  }
+  return phase.charAt(0).toUpperCase() + phase.slice(1);
+}
+
+function buildAirwayMap(fp) {
+  const tokens = (fp.route || '').trim().split(/\s+/);
+  const wpts = fp.waypoints || [];
+  const wptIds = wpts.map(w => w.id);
+  // Airways: J/Q/V/T + digits, or 2-letter + digits (e.g. AR1); exclude ICAO airports (K/P/C + 3 letters)
+  const isAirway = t => /^[JQVT]\d/.test(t) || (/^[A-Z]{1,2}\d/.test(t) && !/^[KPC][A-Z]{3}$/.test(t));
+  // Build segments: entry fix → airway → exit fix
+  const segments = [];
+  for (let i = 1; i < tokens.length - 1; i++) {
+    if (isAirway(tokens[i])) segments.push({ entry: tokens[i-1], airway: tokens[i], exit: tokens[i+1] });
+  }
+  // Assign airway to every waypoint in each segment's range
+  const map = {};
+  for (const seg of segments) {
+    const lo = wptIds.indexOf(seg.entry);
+    const hi = wptIds.indexOf(seg.exit);
+    const start = lo >= 0 ? lo : 0;
+    const end   = hi >= 0 ? hi : wpts.length - 1;
+    for (let j = start; j <= end; j++) map[wpts[j].id] = seg.airway;
+  }
+  return map;
+}
+
+function fmtEtaSecs(dist, gs) {
+  const totalSecs = Math.round((dist / gs) * 3600);
+  const h = Math.floor(totalSecs / 3600);
+  const m = Math.floor((totalSecs % 3600) / 60);
+  const s = totalSecs % 60;
+  return h > 0 ? `${h}h ${m}m ${s}s` : m > 0 ? `${m}m ${s}s` : `${s}s`;
+}
+
+function wptInfo(ac, fp) {
+  if (!ac || ac.lat == null || ac.lon == null || !ac.gs) return { last: null, lastAwy: null, next: null, nextAwy: null };
+  const wpts = fp.waypoints || [];
+  const awyMap = buildAirwayMap(fp);
+
+  // Last fix: waypoint just passed, or departure airport if none yet
+  let last = null, lastAwy = null;
+  const li = fp.last_wpt_idx;
+  if (li != null && li >= 0 && li < wpts.length) {
+    const w = wpts[li];
+    if (w) { last = w.id || null; lastAwy = awyMap[w.id] || null; }
+  }
+  if (!last) last = fp.dep || null;
+
+  // Next fix: actual en-route waypoint only — no destination fallback
+  let nextTarget = null, nextAwy = null;
+  const ni = fp.next_wpt_idx;
+  if (ni != null && ni < wpts.length) {
+    const w = wpts[ni];
+    if (w && w.lat != null) { nextTarget = { id: w.id, lat: w.lat, lon: w.lon }; nextAwy = awyMap[w.id] || null; }
+  }
+
+  let next = null;
+  if (nextTarget) {
+    const dist = haversinNm(ac.lat, ac.lon, nextTarget.lat, nextTarget.lon);
+    next = { id: nextTarget.id, dist: Math.round(dist), eta: fmtEtaSecs(dist, ac.gs) };
+  }
+
+  return { last, lastAwy, next, nextAwy };
+}
+
+function renderFlightInfo(ac, fp) {
+  const alt   = ac.alt_baro != null ? `${ac.alt_baro.toLocaleString()}` : '—';
+  const gs    = ac.gs != null ? Math.round(ac.gs) : '—';
+  const track = ac.track != null ? `${Math.round(ac.track)}°` : '—';
+  const vspd  = ac.baro_rate != null ? ac.baro_rate : null;
+  const vsColor = vspd == null ? '' : vspd > 50 ? 'color:var(--green)' : vspd < -50 ? 'color:var(--yellow)' : '';
+  const vsStr = vspd == null ? '—' : (vspd >= 0 ? '+' : '') + vspd.toLocaleString();
+  const { last, lastAwy, next, nextAwy } = wptInfo(ac, fp);
+  return `
+    <div class="flight-info-block">
+      <div class="fi-cell">
+        <div class="fi-label">Altitude</div>
+        <div class="fi-value">${alt}</div>
+        <div class="fi-unit">ft</div>
+      </div>
+      <div class="fi-cell">
+        <div class="fi-label">Groundspeed</div>
+        <div class="fi-value">${gs}</div>
+        <div class="fi-unit">kt</div>
+      </div>
+      <div class="fi-cell">
+        <div class="fi-label">Track</div>
+        <div class="fi-value">${track}</div>
+        <div class="fi-unit">true</div>
+      </div>
+      <div class="fi-cell">
+        <div class="fi-label">Vert Rate</div>
+        <div class="fi-value" style="${vsColor}">${vsStr}</div>
+        <div class="fi-unit">fpm</div>
+      </div>
+      <div class="fi-cell">
+        <div class="fi-label">Last Fix</div>
+        <div class="fi-value" style="font-size:0.9rem;color:var(--muted)">${last || '—'}${lastAwy ? `<span style="font-size:0.65rem;margin-left:4px;color:var(--border);background:#30363d;padding:1px 4px;border-radius:3px;">${lastAwy}</span>` : ''}</div>
+        <div class="fi-unit">passed</div>
+      </div>
+      <div class="fi-cell">
+        <div class="fi-label">Next Fix</div>
+        <div class="fi-value" style="font-size:0.9rem;color:var(--green)">${next ? next.id : '—'}${nextAwy ? `<span style="font-size:0.65rem;margin-left:4px;color:var(--accent);background:rgba(88,166,255,0.1);padding:1px 4px;border-radius:3px;">${nextAwy}</span>` : ''}</div>
+        <div class="fi-unit">${next ? next.dist + ' nm' : ''}</div>
+      </div>
+      <div class="fi-cell" style="grid-column:span 3;">
+        <div class="fi-label">ETA Next Fix</div>
+        <div class="fi-value">${next ? next.eta : '—'}</div>
+        <div class="fi-unit">${next ? 'away' : ''}</div>
+      </div>
+    </div>`;
+}
+
+function toTitleCase(s) {
+  return s.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
 }
 
 function haversinNm(lat1, lon1, lat2, lon2) {

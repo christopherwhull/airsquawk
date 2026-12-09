@@ -71,6 +71,7 @@ FALLBACK_GA = [
 AIRPORTS_JSON    = os.path.join(os.path.dirname(__file__), "airports.json")
 IFR_ROUTES_JSON  = os.path.join(os.path.dirname(__file__), "ifr-routes.json")
 SIDS_STARS_JSON  = os.path.join(os.path.dirname(__file__), "sids-stars.json")
+MSA_GRID_JSON    = os.path.join(os.path.dirname(__file__), "msa-grid.json")
 
 def _load_ifr_routes() -> dict:
     try:
@@ -93,6 +94,49 @@ def _load_sids_stars() -> dict:
         return {}
 
 SIDS_STARS = _load_sids_stars()
+
+def _load_msa_grid():
+    try:
+        with open(MSA_GRID_JSON, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+_MSA = _load_msa_grid()
+if _MSA:
+    print(f"[piaware-sim] MSA grid loaded ({_MSA['lat_min']}-{_MSA['lat_max']}N, "
+          f"{_MSA['lon_min']}-{_MSA['lon_max']}E)")
+
+def msa_for(lat: float, lon: float) -> float:
+    """Return Minimum Safe Altitude in feet for a lat/lon, or 0 if unknown."""
+    if _MSA is None:
+        return 0.0
+    ri = int((lat - _MSA["lat_min"]) / _MSA["cell_deg"])
+    ci = int((lon - _MSA["lon_min"]) / _MSA["cell_deg"])
+    rows = len(_MSA["grid"])
+    cols = len(_MSA["grid"][0]) if rows else 0
+    if 0 <= ri < rows and 0 <= ci < cols:
+        return float(_MSA["grid"][ri][ci])
+    return 0.0
+
+def _proc_alt(icao: str, name: str, kind: str):
+    """Return formatted altitude string for a SID/STAR, or None."""
+    if not name:
+        return None
+    for p in SIDS_STARS.get(icao, {}).get(kind, []):
+        if p["name"] == name:
+            return p.get("initial_alt") if kind == "sids" else p.get("entry_alt")
+    return None
+
+def _star_waypoints(icao: str, star_name: str) -> list:
+    """Return (lat, lon) tuples for the STAR common-route waypoints, or []."""
+    if not star_name:
+        return []
+    for proc in SIDS_STARS.get(icao, {}).get("stars", []):
+        if proc["name"] == star_name:
+            return [(w["lat"], w["lon"]) for w in proc.get("waypoints", [])]
+    return []
+
 
 def _pick_procedure(icao: str, fixes: list, kind: str) -> str:
     """Pick a SID (kind='sids') or STAR (kind='stars') for the given airport.
@@ -134,7 +178,7 @@ VFR_TOD_NM      = 25
 
 IFR_CRUISE_KT   = 450.0
 IFR_MIN_NM      = 300
-IFR_MAX_NM      = 1800
+IFR_MAX_NM      = 3000
 IFR_CRUISE_ALT  = [28000, 30000, 32000, 34000, 36000, 38000, 40000]
 IFR_CLIMB_FPM   = 2000
 IFR_DESCENT_FPM = 1500
@@ -259,7 +303,9 @@ class VFRFlight:
         self.lat = self.dep_lat + random.uniform(-0.005, 0.005)
         self.lon = self.dep_lon + random.uniform(-0.005, 0.005)
         self.alt = 0.0
-        self.target_alt = float(random.choice(VFR_CRUISE_ALT))
+        base_alt = float(random.choice(VFR_CRUISE_ALT))
+        self.target_alt = max(base_alt, msa_for(self.dep_lat, self.dep_lon),
+                              msa_for(self.dst_lat, self.dst_lon))
         self.gs = random.uniform(95.0, 125.0)
         self.track = _bearing(self.dep_lat, self.dep_lon, self.dst_lat, self.dst_lon)
         self.baro_rate = VFR_CLIMB_FPM
@@ -276,9 +322,15 @@ class VFRFlight:
                 self.phase = _CRUISE
 
         elif self.phase == _CRUISE:
-            self.baro_rate = 0
-            if dist_to_dst <= VFR_TOD_NM:
-                self.phase = _DESCEND
+            # Enforce terrain clearance en-route
+            local_msa = msa_for(self.lat, self.lon)
+            if local_msa > self.target_alt:
+                self.target_alt = local_msa
+                self.phase = _CLIMB
+            else:
+                self.baro_rate = 0
+                if dist_to_dst <= VFR_TOD_NM:
+                    self.phase = _DESCEND
 
         elif self.phase == _DESCEND:
             self.baro_rate = -VFR_DESCENT_FPM
@@ -340,6 +392,11 @@ class VFRFlight:
 
     def flightplan_json(self):
         call = self.flight.strip()
+        # MSA along the route: highest of dep, dst, and current position
+        msa = max(msa_for(self.dep_lat, self.dep_lon),
+                  msa_for(self.dst_lat, self.dst_lon),
+                  msa_for(self.lat, self.lon))
+        msa_str = f"{int(msa):,}"
         return {
             "hex": self.hex,
             "flight": call,
@@ -351,12 +408,16 @@ class VFRFlight:
             "dst_lat": self.dst_lat,
             "dst_lon": self.dst_lon,
             "phase": self.phase,
+            "target_alt": int(self.target_alt),
             "squawk": self.squawk,
             "route": f"{self.dep_name} DCT {self.dst_name}",
             "waypoints": [],
+            "msa_ft": int(msa),
+            "msa": msa_str,
             "clearance": (
                 f"{call}, squawk 1200, VFR to {self.dst_name}. "
-                f"Altitude at pilot's discretion. Frequency change approved."
+                f"MSA en-route {msa_str} ft. Altitude at pilot's discretion. "
+                f"Frequency change approved."
             ),
         }
 
@@ -433,6 +494,11 @@ class IFRFlight:
         self.sid  = _pick_procedure(self.dep_name, wpt_ids[:3],  "sids")
         self.star = _pick_procedure(self.dst_name, wpt_ids[-3:], "stars")
 
+        # Append STAR common-route waypoints so the aircraft actually flies the arrival.
+        star_wpts = _star_waypoints(self.dst_name, self.star)
+        if star_wpts:
+            self.waypoints.extend(star_wpts)
+
         # Initial track toward first waypoint (or destination directly).
         first = self.waypoints[0] if self.waypoints else (self.dst_lat, self.dst_lon)
         self.track = _bearing(self.lat, self.lon, first[0], first[1])
@@ -477,6 +543,14 @@ class IFRFlight:
 
         self.track = _bearing(self.lat, self.lon, tgt_lat, tgt_lon)
         gs = self.gs * (0.6 + 0.4 * min(1.0, dist_to_dst / 30.0)) if self.phase == _DESCEND else self.gs
+        # Arrival spacing cap (set by Simulation.step spacing pre-pass)
+        cap = getattr(self, "gs_cap", None)
+        if cap is not None:
+            gs = min(gs, cap)
+        # FAA 91.117: 250 kt max below 10,000 ft
+        if self.alt < 10000:
+            gs = min(gs, 250.0)
+        self._effective_gs = gs   # reported in to_json
 
         nm = gs * dt / 3600.0
         self.lat += (nm / 60.0) * math.cos(math.radians(self.track))
@@ -532,6 +606,11 @@ class IFRFlight:
         wpt_ids = [w["id"] for w in rdata.get("waypoints", []) if "id" in w]
         obj.sid  = d.get("sid")  or _pick_procedure(obj.dep_name, wpt_ids[:3],  "sids")
         obj.star = d.get("star") or _pick_procedure(obj.dst_name, wpt_ids[-3:], "stars")
+        # Append STAR waypoints if they haven't already been baked in
+        # (old state files have waypoints without STAR appended)
+        star_wpts = _star_waypoints(obj.dst_name, obj.star)
+        if star_wpts:
+            obj.waypoints.extend(star_wpts)
         return obj
 
     def flightplan_json(self):
@@ -560,11 +639,16 @@ class IFRFlight:
             "dst_lat": self.dst_lat,
             "dst_lon": self.dst_lon,
             "phase": self.phase,
+            "target_alt": int(self.target_alt),
             "squawk": self.squawk,
             "route": route,
             "sid": self.sid,
+            "sid_alt": _proc_alt(self.dep_name, self.sid, "sids"),
             "star": self.star,
+            "star_alt": _proc_alt(self.dst_name, self.star, "stars"),
             "waypoints": rdata.get("waypoints", []),
+            "next_wpt_idx": self.wpt_idx,
+            "last_wpt_idx": self.wpt_idx - 1,
             "clearance": clearance,
         }
 
@@ -578,7 +662,7 @@ class IFRFlight:
             "flight": f"{self.flight:<8}",
             "alt_baro": int(round(max(0.0, self.alt) / 25.0) * 25),
             "alt_geom": int(round(max(0.0, self.alt) / 25.0) * 25) + 75,
-            "gs": round(self.gs + random.uniform(-5, 5), 1),
+            "gs": round(getattr(self, "_effective_gs", self.gs) + random.uniform(-3, 3), 1),
             "track": round(self.track, 1),
             "baro_rate": int(self.baro_rate),
             "squawk": self.squawk,
@@ -604,12 +688,13 @@ class IFRFlight:
 
 class Simulation:
     def __init__(self, ga_fleet, airline_fleet, lat, lon,
-                 vfr_per_minute=50, ifr_per_minute=10):
+                 vfr_per_minute=50, ifr_per_minute=10, max_vfr=None):
         self.ga_fleet = ga_fleet
         self.airline_fleet = airline_fleet
         self.lat, self.lon = lat, lon
         self.vfr_per_minute = vfr_per_minute
         self.ifr_per_minute = ifr_per_minute
+        self.max_vfr = max_vfr  # None = unlimited
         self.lock = threading.Lock()
         self.total_messages = 0
         self.vfr_flights = []
@@ -623,6 +708,8 @@ class Simulation:
         print(f"[piaware-sim] {vfr_per_minute} VFR/min + {ifr_per_minute} IFR/min; skies start empty")
 
     def _spawn_vfr(self):
+        if self.max_vfr is not None and len(self.vfr_flights) >= self.max_vfr:
+            return
         candidates = [(h, t) for h, t in self.ga_fleet if h not in self._active_hexes]
         if not candidates:
             return
@@ -653,6 +740,59 @@ class Simulation:
                     landed.add(f.hex)
             self.vfr_flights = [f for f in self.vfr_flights if not f.landed]
 
+            # Arrival spacing: prevent two aircraft landing within 90 seconds.
+            # Group inbound IFR by destination, sort by ETA, cap speed of trailers.
+            SEP_S   = 90.0   # minimum separation in seconds
+            SEP_NM  = 30.0   # start applying speed control within this range
+            by_dst = {}
+            for f in self.ifr_flights:
+                if f.phase in (_CRUISE, _DESCEND):
+                    dist = _distance_nm(f.lat, f.lon, f.dst_lat, f.dst_lon)
+                    eta  = dist / max(f.gs, 1.0) * 3600.0  # seconds
+                    by_dst.setdefault(f.dst_name, []).append((eta, dist, f))
+            for dst, group in by_dst.items():
+                group.sort(key=lambda x: x[0])   # ascending ETA = leader first
+                for i in range(1, len(group)):
+                    eta_leader, _, _ = group[i - 1]
+                    eta_self, dist, f = group[i]
+                    gap = eta_self - eta_leader
+                    if gap < SEP_S and dist <= SEP_NM:
+                        # Required ETA to achieve separation
+                        target_eta = eta_leader + SEP_S
+                        # Speed needed: dist / target_eta (convert to kt)
+                        required_gs = dist / target_eta * 3600.0
+                        # Clamp: never below 160 kt, never above normal gs
+                        f.gs_cap = max(160.0, min(f.gs, required_gs))
+                    else:
+                        f.gs_cap = None   # no restriction
+
+            # En-route conflict scan: 3nm horizontal + 1000 ft vertical at ≥10,000 ft.
+            # Resolution: bump the lower aircraft 2000 ft above the upper (one-time climb).
+            CONF_H  = 3.0    # nm
+            CONF_V  = 1000   # ft vertical — within this = same level
+            APPROX  = 0.08   # degrees — cheap pre-filter (~5nm)
+            enroute = [f for f in self.ifr_flights
+                       if f.alt >= 10000 and f.phase in (_CLIMB, _CRUISE)]
+            for i in range(len(enroute)):
+                f1 = enroute[i]
+                for j in range(i + 1, len(enroute)):
+                    f2 = enroute[j]
+                    if abs(f1.lat - f2.lat) > APPROX:
+                        continue
+                    cos_lat = max(0.1, math.cos(math.radians(f1.lat)))
+                    if abs(f1.lon - f2.lon) > APPROX / cos_lat:
+                        continue
+                    if abs(f1.alt - f2.alt) >= CONF_V:
+                        continue
+                    if _distance_nm(f1.lat, f1.lon, f2.lat, f2.lon) >= CONF_H:
+                        continue
+                    # Conflict — climb the lower aircraft 2000 ft above the upper
+                    lower, upper = (f1, f2) if f1.alt <= f2.alt else (f2, f1)
+                    new_alt = round((upper.alt + 2000) / 1000) * 1000
+                    if lower.target_alt < new_alt:
+                        lower.target_alt = float(new_alt)
+                        lower.phase = _CLIMB
+
             for f in self.ifr_flights:
                 f.step(dt)
                 self.total_messages += 3
@@ -682,6 +822,13 @@ class Simulation:
                 "messages": self.total_messages,
                 "aircraft": all_ac,
             })
+
+    def aircraft_for_hex(self, hexid):
+        with self.lock:
+            for f in list(self.vfr_flights) + list(self.ifr_flights):
+                if f.hex == hexid:
+                    return f.to_json()
+        return None
 
     def flightplans_json(self):
         with self.lock:
@@ -746,6 +893,12 @@ class Simulation:
         self.total_messages = state.get("total_messages", 0)
         if loaded:
             print(f"[piaware-sim] restored {loaded} flights from {path}")
+        if self.max_vfr is not None and len(self.vfr_flights) > self.max_vfr:
+            excess = self.vfr_flights[self.max_vfr:]
+            self.vfr_flights = self.vfr_flights[:self.max_vfr]
+            for f in excess:
+                self._active_hexes.discard(f.hex)
+            print(f"[piaware-sim] trimmed VFR to {self.max_vfr} (removed {len(excess)})")
 
     def flightplan_for_reg(self, reg):
         """Look up a flight plan by registration (tail number) or callsign."""
@@ -785,6 +938,13 @@ def make_handler(sim, verbose):
                 if body is None:
                     self.send_error(404, "No active flight plan for that registration")
                     return
+            elif path.startswith("/data/aircraft/"):
+                hexid = path[len("/data/aircraft/"):].lower()
+                ac = sim.aircraft_for_hex(hexid)
+                if ac is None:
+                    self.send_error(404, "Aircraft not found")
+                    return
+                body = json.dumps(ac)
             elif path.startswith("/data/flightplan/"):
                 hexid = path[len("/data/flightplan/"):].lower()
                 body = sim.flightplan_for_hex(hexid)
@@ -819,6 +979,8 @@ def main():
                    help="VFR flights launched per minute (default: 50)")
     p.add_argument("--ifr-per-minute", type=int, default=10,
                    help="IFR flights launched per minute (default: 10)")
+    p.add_argument("--max-vfr", type=int, default=None,
+                   help="Cap total airborne VFR flights (trims restored state; unlimited by default)")
     p.add_argument("--lat", type=float, default=41.57, help="receiver latitude (default: 41.57)")
     p.add_argument("--lon", type=float, default=-86.73, help="receiver longitude (default: -86.73)")
     p.add_argument("--interval", type=float, default=1.0, help="simulation step seconds (default: 1.0)")
@@ -828,7 +990,8 @@ def main():
     ga_fleet, airline_fleet = load_fleet()
     sim = Simulation(ga_fleet, airline_fleet, args.lat, args.lon,
                      vfr_per_minute=args.vfr_per_minute,
-                     ifr_per_minute=args.ifr_per_minute)
+                     ifr_per_minute=args.ifr_per_minute,
+                     max_vfr=args.max_vfr)
     sim.load_state()
 
     def loop():

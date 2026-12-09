@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Arrival Sequence — AirSquawk</title>
+<style>
+  :root {
+    --bg: #0d1117; --surface: #161b22; --border: #30363d;
+    --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+    --green: #3fb950; --yellow: #d29922; --red: #f85149;
+    --header-h: 56px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; min-height: 100vh; }
+
+  header {
+    height: var(--header-h); display: flex; align-items: center; gap: 12px;
+    padding: 0 20px; border-bottom: 1px solid var(--border);
+    background: var(--surface); position: sticky; top: 0; z-index: 10;
+  }
+  header h1 { font-size: 1rem; font-weight: 600; color: var(--accent); letter-spacing: 0.03em; flex: 1; }
+  .search-row { display: flex; gap: 8px; align-items: center; }
+  #airport-input {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+    color: var(--text); padding: 6px 12px; font-size: 0.9rem; width: 110px;
+    text-transform: uppercase; letter-spacing: 0.08em;
+  }
+  #airport-input:focus { outline: none; border-color: var(--accent); }
+  #refresh-btn {
+    background: var(--accent); color: #000; border: none; border-radius: 6px;
+    padding: 6px 14px; font-size: 0.85rem; font-weight: 600; cursor: pointer;
+  }
+  #refresh-btn:disabled { opacity: 0.5; cursor: default; }
+
+  .status-bar {
+    padding: 6px 20px; font-size: 0.75rem; color: var(--muted);
+    border-bottom: 1px solid var(--border); background: var(--bg);
+    display: flex; justify-content: space-between;
+  }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--green); margin-right: 5px; }
+  .dot.stale { background: var(--yellow); }
+
+  .board { padding: 16px 20px; }
+
+  .no-results { color: var(--muted); font-size: 0.9rem; padding: 40px 0; text-align: center; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  thead th {
+    text-align: left; padding: 8px 10px; font-size: 0.7rem; text-transform: uppercase;
+    letter-spacing: 0.06em; color: var(--muted); border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  thead th.r { text-align: right; }
+  tbody tr { border-bottom: 1px solid rgba(48,54,61,0.5); transition: background 0.15s; }
+  tbody tr:hover { background: var(--surface); }
+  td { padding: 10px 10px; vertical-align: middle; }
+  td.r { text-align: right; }
+
+  .callsign { font-weight: 700; font-size: 0.95rem; letter-spacing: 0.04em; }
+  .callsign a { color: var(--accent); text-decoration: none; }
+  .callsign a:hover { text-decoration: underline; }
+  .badge { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 0.7rem; font-weight: 600; }
+  .badge-vfr { background: rgba(63,185,80,0.15); color: var(--green); }
+  .badge-ifr { background: rgba(88,166,255,0.15); color: var(--accent); }
+
+  .eta-cell { font-family: monospace; font-size: 0.95rem; font-weight: 600; }
+  .eta-soon { color: var(--yellow); }
+  .eta-now  { color: var(--red); }
+  .eta-ok   { color: var(--text); }
+
+  .phase-climb   { color: var(--green); }
+  .phase-cruise  { color: var(--accent); }
+  .phase-descend { color: var(--yellow); }
+
+  .sep-line { background: rgba(88,166,255,0.08); }
+  .sep-line td { padding: 3px 10px; font-size: 0.7rem; color: var(--muted); letter-spacing: 0.05em; text-transform: uppercase; }
+
+  .bar-wrap { width: 80px; height: 4px; background: var(--border); border-radius: 2px; display: inline-block; vertical-align: middle; }
+  .bar-fill { height: 100%; border-radius: 2px; background: var(--accent); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>✈ Arrival Sequence</h1>
+  <div class="search-row">
+    <input id="airport-input" type="text" placeholder="KORD" maxlength="4" autocomplete="off" spellcheck="false">
+    <button id="refresh-btn" onclick="loadAirport()">Load</button>
+  </div>
+</header>
+
+<div class="status-bar">
+  <span id="status-left">Enter an airport ICAO code and press Load.</span>
+  <span id="status-right"></span>
+</div>
+
+<div class="board" id="board">
+  <div class="no-results">Enter a destination airport above.</div>
+</div>
+
+<script>
+let _currentAirport = null;
+let _interval = null;
+
+function haversinNm(lat1, lon1, lat2, lon2) {
+  const R = 3440.065;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLon/2)**2;
+  return R * 2 * Math.asin(Math.sqrt(a));
+}
+
+function fmtEta(secs) {
+  if (secs == null) return '—';
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const s = secs % 60;
+  if (h > 0) return `${h}h ${m}m ${s}s`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+function etaClass(secs) {
+  if (secs == null) return '';
+  if (secs < 300) return 'eta-now';
+  if (secs < 900) return 'eta-soon';
+  return 'eta-ok';
+}
+
+function fmtAlt(ft) {
+  if (ft == null) return '—';
+  if (ft >= 18000) return `FL${Math.round(ft / 100)}`;
+  return `${ft.toLocaleString()} ft`;
+}
+
+function phaseLabel(p) {
+  const map = { climb: 'Climbing', cruise: 'Cruising', descend: 'Descending', landed: 'Landed' };
+  return map[p] || p;
+}
+
+async function loadAirport() {
+  const icao = document.getElementById('airport-input').value.trim().toUpperCase();
+  if (!icao) return;
+  _currentAirport = icao;
+  document.title = `${icao} Arrivals — AirSquawk`;
+  document.querySelector('h1').textContent = `✈ Arrivals — ${icao}`;
+  if (_interval) clearInterval(_interval);
+  await refresh();
+  _interval = setInterval(refresh, 5000);
+}
+
+async function refresh() {
+  if (!_currentAirport) return;
+  const btn = document.getElementById('refresh-btn');
+  btn.disabled = true;
+  try {
+    const [fpRes, acRes] = await Promise.all([
+      fetch('/api/flightplans'),
+      fetch('/api/aircraft'),
+    ]);
+    if (!fpRes.ok || !acRes.ok) throw new Error('Fetch failed');
+    const fpData = await fpRes.json();
+    const acData = await acRes.json();
+
+    // Index aircraft by hex
+    const acMap = {};
+    for (const a of (acData.aircraft || [])) acMap[a.hex] = a;
+
+    // Filter to inbound flights not yet landed
+    const inbound = (fpData.flightplans || []).filter(fp =>
+      fp.dst === _currentAirport && fp.phase !== 'landed'
+    );
+
+    // Compute ETA for each
+    const rows = inbound.map(fp => {
+      const ac = acMap[fp.hex];
+      let distNm = null, etaSecs = null;
+      if (ac && ac.lat != null && ac.gs > 0 && fp.dst_lat != null) {
+        distNm = haversinNm(ac.lat, ac.lon, fp.dst_lat, fp.dst_lon);
+        etaSecs = Math.round((distNm / ac.gs) * 3600);
+      }
+      return { fp, ac, distNm, etaSecs };
+    });
+
+    // Sort: no ETA last, else by ETA ascending
+    rows.sort((a, b) => {
+      if (a.etaSecs == null && b.etaSecs == null) return 0;
+      if (a.etaSecs == null) return 1;
+      if (b.etaSecs == null) return -1;
+      return a.etaSecs - b.etaSecs;
+    });
+
+    renderBoard(rows);
+    document.getElementById('status-left').innerHTML =
+      `<span class="dot"></span>${rows.length} inbound to ${_currentAirport}`;
+    document.getElementById('status-right').textContent =
+      `Updated ${new Date().toLocaleTimeString()}`;
+  } catch (e) {
+    document.getElementById('status-left').innerHTML =
+      `<span class="dot stale"></span>Error: ${e.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderBoard(rows) {
+  const board = document.getElementById('board');
+  if (!rows.length) {
+    board.innerHTML = `<div class="no-results">No inbound traffic for ${_currentAirport}.</div>`;
+    return;
+  }
+
+  // Find max dist for progress bar scaling
+  const maxDist = Math.max(1, ...rows.map(r => r.distNm || 0));
+
+  let html = `<table>
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Callsign</th>
+        <th>Type</th>
+        <th>From</th>
+        <th>Phase</th>
+        <th class="r">Altitude</th>
+        <th class="r">GS</th>
+        <th class="r">Distance</th>
+        <th>Progress</th>
+        <th class="r">ETA</th>
+      </tr>
+    </thead><tbody>`;
+
+  rows.forEach((r, i) => {
+    const { fp, ac, distNm, etaSecs } = r;
+    const phase = fp.phase || '';
+    const alt = ac ? fmtAlt(ac.alt_baro) : '—';
+    const gs  = ac && ac.gs ? `${Math.round(ac.gs)} kt` : '—';
+    const dist = distNm != null ? `${Math.round(distNm)} nm` : '—';
+    const pct  = distNm != null ? Math.max(0, Math.min(100, (1 - distNm / maxDist) * 100)) : 0;
+    const type = fp.type || 'VFR';
+    const lookupUrl = `flightplan-lookup.html?q=${encodeURIComponent(fp.flight)}&hex=${fp.hex}`;
+
+    html += `<tr>
+      <td style="color:var(--muted);font-size:0.8rem">${i + 1}</td>
+      <td class="callsign"><a href="${lookupUrl}" target="_blank">${fp.flight}</a></td>
+      <td><span class="badge badge-${type.toLowerCase()}">${type}</span></td>
+      <td style="color:var(--muted)">${fp.dep}</td>
+      <td class="phase-${phase}">${phaseLabel(phase)}</td>
+      <td class="r">${alt}</td>
+      <td class="r">${gs}</td>
+      <td class="r">${dist}</td>
+      <td><div class="bar-wrap"><div class="bar-fill" style="width:${pct}%"></div></div></td>
+      <td class="r"><span class="eta-cell ${etaClass(etaSecs)}">${fmtEta(etaSecs)}</span></td>
+    </tr>`;
+  });
+
+  html += '</tbody></table>';
+  board.innerHTML = html;
+}
+
+// Auto-load from URL param
+(function() {
+  const params = new URLSearchParams(location.search);
+  const ap = params.get('airport') || params.get('icao');
+  if (ap) {
+    document.getElementById('airport-input').value = ap.toUpperCase();
+    loadAirport();
+  }
+})();
+
+document.getElementById('airport-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter') loadAirport();
+});
+</script>
+</body>
+</html>

@@ -208,7 +208,33 @@ npm run start:piaware-sim
    `python tools/start-all.py --help` (for example `--no-geotiff`, `--no-browser`, or
    `--sim-args "--aircraft 100 --radius-mi 200"`).
 
-6. Configure settings — recommended
+6. Build the IFR route database and SID/STAR procedures (required for IFR simulation):
+
+   The simulator needs two data files — `tools/ifr-routes.json` (RNAV direct routes
+   between 102 major airports) and `tools/sids-stars.json` (SID/STAR procedures parsed
+   from the FAA CIFP ARINC 424 dataset). Build them with:
+
+```bash
+python tools/build-airways-db.py
+```
+
+   This downloads the current FAA CIFP cycle (~35 MB, cached as `tools/CIFP_*.zip`),
+   parses 32,900+ waypoints and 1,400+ airways, samples great-circle RNAV routes for
+   9,248 airport pairs, and extracts 1,373 SIDs and 1,438 STARs. Takes ~2 minutes on
+   first run; subsequent runs reuse the cached CIFP zip and finish in ~30 seconds.
+
+   | Output file | Contents |
+   |---|---|
+   | `tools/ifr-routes.json` | 9,248 RNAV direct routes with named waypoints |
+   | `tools/sids-stars.json` | SID/STAR procedures with common-route waypoints |
+
+   Options:
+   - `--no-download` — reuse an existing CIFP zip (skip the FAA download)
+   - `--cifp <path>` — use a local CIFP zip instead of downloading
+
+   Re-run after each 28-day FAA CIFP cycle to pick up procedure amendments.
+
+7. Configure settings — recommended
 
 There are two ways to configure the application: by editing `config.json` directly (dev), or by using environment variables (recommended for production and scripts).
 

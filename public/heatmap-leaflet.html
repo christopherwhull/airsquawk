@@ -969,6 +969,11 @@
         const AIRCRAFT_CACHE_TTL = 60 * 1000; // 60s
         // Airline name to code mapping for logo lookup
         const airlineNameToCode = new Map(); // name -> code
+        // Whether the data source is the local simulator
+        let isSimulator = false;
+        fetch('/api/config').then(r => r.ok ? r.json() : null).then(cfg => {
+            if (cfg && cfg.isSimulator) isSimulator = true;
+        }).catch(() => {});
         // Vertical rate tracking for color coding aircraft
         const verticalRateCache = new Map(); // hex -> { altitude, timestamp }
 
@@ -1775,6 +1780,7 @@
                     <div>Track: <em>${track !== '' ? track + '°' : '—'}</em></div>
                     <div>Pos: <em>${lat ? (typeof lat === 'number' ? lat.toFixed(5) : lat) : '—'}, ${lon ? (typeof lon === 'number' ? lon.toFixed(5) : lon) : '—'}</em></div>
                     <div>Age: <em>${timeStr}</em></div>
+                    ${isSimulator && hexKey ? `<div style="margin-top:6px;"><a href="/flightplan-lookup.html?hex=${encodeURIComponent(hexKey)}&q=${encodeURIComponent(reg || callsign)}" target="_blank" style="color:#1a73e8;font-size:0.85em;">📋 View ATC flightplan</a></div>` : ''}
                 </div>`;
         }
 

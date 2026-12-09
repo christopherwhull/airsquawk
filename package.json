@@ -1,6 +1,6 @@
 {
   "name": "airsquawk",
-  "version": "0.5.0",
+  "version": "2.2.1",
   "description": "Aircraft Dashboard — Turn ADS-B data from a PiAware receiver into real-time flight intelligence and analytics for operations, monitoring, and research.",
   "main": "server.js",
   "scripts": {
@@ -39,7 +39,7 @@
     "install:s3": "python tools/install-s3-server.py",
     "install:s3:status": "python tools/install-s3-server.py --status",
     "download:opensky": "python tools/download_opensky_db.py",
-    "start:piaware-sim": "python tools/piaware-simulator.py",
+    "start:piaware-sim": "python tools/piaware-simulator.py --max-vfr 200",
     "build:airways": "python tools/build-airways-db.py",
     "create-buckets": "node tools/create-bucket.js",
     "backup-buckets": "node tools/backup-buckets.js backup",
