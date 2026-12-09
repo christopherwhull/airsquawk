@@ -196,8 +196,7 @@ def _star_waypoints(icao: str, star_name: str) -> list:
 
 
 def _pick_procedure(icao: str, fixes: list, kind: str) -> str:
-    """Pick a SID (kind='sids') or STAR (kind='stars') for the given airport.
-    Prefers a procedure whose transition fixes overlap with the route waypoints."""
+    """Pick a SID based on transition-fix overlap with the route."""
     procs = SIDS_STARS.get(icao, {}).get(kind, [])
     if not procs:
         return None
@@ -205,7 +204,32 @@ def _pick_procedure(icao: str, fixes: list, kind: str) -> str:
     for proc in procs:
         if fix_set & set(proc["transitions"]):
             return proc["name"]
-    return random.choice(procs)["name"]
+    return None
+
+
+def _pick_star_for_wind(icao: str, dst_lat: float, dst_lon: float) -> str:
+    """Pick the STAR whose final-segment inbound heading best matches the
+    prevailing wind at the destination (aircraft land into the wind)."""
+    procs = SIDS_STARS.get(icao, {}).get("stars", [])
+    if not procs:
+        return None
+    wind_from = _prevailing_wind(dst_lat, dst_lon)
+    best_name, best_diff = None, 361.0
+    for proc in procs:
+        wpts = proc.get("waypoints", [])
+        if wpts:
+            # Bearing from last STAR waypoint toward destination = final inbound heading
+            last = wpts[-1]
+            inbound = _bearing(last["lat"], last["lon"], dst_lat, dst_lon)
+        else:
+            # No waypoints — use transition bearing if possible
+            inbound = wind_from  # neutral fallback
+        diff = abs(inbound - wind_from)
+        diff = min(diff, 360 - diff)
+        if diff < best_diff:
+            best_diff = diff
+            best_name = proc["name"]
+    return best_name
 
 def _load_airports():
     with open(AIRPORTS_JSON, encoding="utf-8") as fh:
@@ -237,6 +261,7 @@ IFR_CRUISE_KT   = 450.0
 IFR_MIN_NM      = 300
 IFR_MAX_NM      = 3000
 IFR_CRUISE_ALT  = [28000, 30000, 32000, 34000, 36000, 38000, 40000]
+IFR_ALT_CEILING = 42000   # hard ceiling — ATC may never climb above this
 IFR_CLIMB_FPM   = 2000
 IFR_DESCENT_FPM = 1500
 IFR_TOD_NM      = 120
@@ -546,15 +571,32 @@ class IFRFlight:
         self.waypoints = [(w["lat"], w["lon"]) for w in raw_wpts if "lat" in w]
         self.wpt_idx = 0   # index into self.waypoints
 
-        # Pick SID/STAR: match transition fixes against route waypoint IDs.
+        # Pick SID from route overlap; pick STAR by prevailing wind at destination.
         wpt_ids = [w["id"] for w in raw_wpts if "id" in w]
-        self.sid  = _pick_procedure(self.dep_name, wpt_ids[:3],  "sids")
-        self.star = _pick_procedure(self.dst_name, wpt_ids[-3:], "stars")
+        self.sid  = _pick_procedure(self.dep_name, wpt_ids[:3], "sids")
+        self.star = _pick_star_for_wind(self.dst_name, self.dst_lat, self.dst_lon)
 
         # Append STAR common-route waypoints so the aircraft actually flies the arrival.
         star_wpts = _star_waypoints(self.dst_name, self.star)
         if star_wpts:
+            # Trim en-route waypoints that are closer to the destination than the
+            # first STAR fix — they overshoot the entry and would force a U-turn.
+            star_entry_dist = _distance_nm(star_wpts[0][0], star_wpts[0][1],
+                                           self.dst_lat, self.dst_lon)
+            self.waypoints = [
+                w for w in self.waypoints
+                if _distance_nm(w[0], w[1], self.dst_lat, self.dst_lon) > star_entry_dist
+            ]
             self.waypoints.extend(star_wpts)
+
+        # Remove waypoints that are behind the aircraft's departure position
+        # (route goes backwards) — keep only those ahead toward destination.
+        if self.waypoints:
+            dep_to_dst = _distance_nm(self.dep_lat, self.dep_lon, self.dst_lat, self.dst_lon)
+            self.waypoints = [
+                w for w in self.waypoints
+                if _distance_nm(w[0], w[1], self.dst_lat, self.dst_lon) < dep_to_dst
+            ]
 
         # Initial track toward first waypoint (or destination directly).
         first = self.waypoints[0] if self.waypoints else (self.dst_lat, self.dst_lon)
@@ -581,6 +623,7 @@ class IFRFlight:
         dist_to_dst = _distance_nm(self.lat, self.lon, self.dst_lat, self.dst_lon)
 
         if self.phase == _CLIMB:
+            self.target_alt = min(self.target_alt, float(IFR_ALT_CEILING))
             self.baro_rate = IFR_CLIMB_FPM
             self.alt = min(self.alt + IFR_CLIMB_FPM * dt / 60.0, self.target_alt)
             if self.alt >= self.target_alt:
@@ -589,7 +632,11 @@ class IFRFlight:
 
         elif self.phase == _CRUISE:
             self.baro_rate = 0
-            if dist_to_dst <= IFR_TOD_NM:
+            # Recover aircraft that were pushed above the ceiling by old ATC code
+            if self.alt > IFR_ALT_CEILING:
+                self.target_alt = float(IFR_ALT_CEILING)
+                self.phase = _DESCEND
+            elif dist_to_dst <= IFR_TOD_NM:
                 self.phase = _DESCEND
 
         elif self.phase == _DESCEND:
@@ -608,25 +655,36 @@ class IFRFlight:
 
         elif self.phase == _APPROACH:
             rwy = self.rwy
-            thr_lat, thr_lon = rwy["lat"], rwy["lon"]
-            dist_thr = _distance_nm(self.lat, self.lon, thr_lat, thr_lon)
-            if dist_thr < 0.15:   # ~900 ft from threshold → touchdown
-                self.phase = _LANDED
-                return
-            # Fly runway heading and follow 3° glideslope
-            self.track = float(rwy["hdg"])
-            # Target altitude from glideslope: tan(3°) × dist_nm × 6076 ft/nm
-            gs_alt = dist_thr * math.tan(math.radians(3.0)) * 6076.0
-            if self.alt > gs_alt + 100:
-                self.baro_rate = -IFR_DESCENT_FPM
-                self.alt = max(gs_alt, self.alt - IFR_DESCENT_FPM * dt / 60.0)
+            if rwy is None or dist_to_dst > 30.0 or self.alt > 15000:
+                # Bad approach state — fall back to descent
+                self.phase = _DESCEND
+                self.rwy = None
             else:
-                self.baro_rate = -int((self.alt - gs_alt) * 60.0 / max(dt, 0.1))
-                self.alt = gs_alt
-            tgt_lat, tgt_lon = thr_lat, thr_lon
+                thr_lat, thr_lon = rwy["lat"], rwy["lon"]
+                dist_thr = _distance_nm(self.lat, self.lon, thr_lat, thr_lon)
+                if dist_thr < 0.15:   # ~900 ft from threshold → touchdown
+                    self.phase = _LANDED
+                    return
+                # Fly runway heading and follow 3° glideslope
+                self.track = float(rwy["hdg"])
+                # Target altitude from glideslope: tan(3°) × dist_nm × 6076 ft/nm
+                gs_alt = min(dist_thr * math.tan(math.radians(3.0)) * 6076.0, 15000.0)
+                if self.alt > gs_alt + 100:
+                    self.baro_rate = -IFR_DESCENT_FPM
+                    self.alt = max(gs_alt, self.alt - IFR_DESCENT_FPM * dt / 60.0)
+                else:
+                    self.baro_rate = -int((self.alt - gs_alt) * 60.0 / max(dt, 0.1))
+                    self.alt = gs_alt
+                tgt_lat, tgt_lon = thr_lat, thr_lon
 
-        self.track = (self.track if self.phase == _APPROACH
-                      else _bearing(self.lat, self.lon, tgt_lat, tgt_lon))
+        MAX_TURN_RATE = 2.0   # degrees per second
+        if self.phase == _APPROACH:
+            pass  # approach locks track to runway heading (set above)
+        else:
+            desired = _bearing(self.lat, self.lon, tgt_lat, tgt_lon)
+            diff = (desired - self.track + 540) % 360 - 180   # signed -180..180
+            max_turn = MAX_TURN_RATE * dt
+            self.track = (self.track + math.copysign(min(abs(diff), max_turn), diff)) % 360
         gs_target = self.gs * (0.6 + 0.4 * min(1.0, dist_to_dst / 30.0)) if self.phase == _DESCEND else self.gs
         if self.phase == _APPROACH:
             gs_target = min(160.0, gs_target)
@@ -651,6 +709,11 @@ class IFRFlight:
         self.lon += (nm / 60.0) * math.sin(math.radians(self.track)) / max(
             0.2, math.cos(math.radians(self.lat)))
         self.messages += random.randint(1, 4)
+        # Hard ceiling — clamp altitude and force descent if exceeded
+        if self.alt > IFR_ALT_CEILING and self.phase not in (_DESCEND, _APPROACH, _LANDED):
+            self.alt = float(IFR_ALT_CEILING)
+            self.target_alt = float(IFR_ALT_CEILING)
+            self.phase = _DESCEND
 
     @property
     def landed(self):
@@ -779,6 +842,7 @@ class IFRFlight:
             "messages": self.messages,
             "seen": round(random.uniform(0.0, 0.8), 1),
             "rssi": round(rssi, 1),
+            "atc_speed_cap": round(self.gs_cap) if getattr(self, "gs_cap", None) is not None else None,
         }
 
 
@@ -867,8 +931,9 @@ class Simulation:
                         if getattr(f, "gs_cap", None) != new_cap:
                             leader_call = leader_f.flight.strip()
                             ts = time.strftime("%H:%M:%S")
+                            eta_m, eta_s = divmod(int(eta_self), 60)
                             print(f"[ATC-ARR {ts}] {f.flight.strip()} -> {dst}: "
-                                  f"{verb} {new_cap:.0f}kt (gap={gap:.0f}s behind {leader_call}, dist={dist:.0f}nm)")
+                                  f"{verb} {new_cap:.0f}kt (gap={gap:.0f}s behind {leader_call}, dist={dist:.0f}nm, eta={eta_m}m{eta_s:02d}s)")
                         f.gs_cap = new_cap
                     else:
                         f.gs_cap = None   # outside zone

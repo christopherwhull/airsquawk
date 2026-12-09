@@ -579,6 +579,7 @@ function wptInfo(ac, fp) {
 function renderFlightInfo(ac, fp) {
   const alt   = ac.alt_baro != null ? `${ac.alt_baro.toLocaleString()}` : '—';
   const gs    = ac.gs != null ? Math.round(ac.gs) : '—';
+  const atcCap = ac.atc_speed_cap != null ? ac.atc_speed_cap : null;
   const track = ac.track != null ? `${Math.round(ac.track)}°` : '—';
   const vspd  = ac.baro_rate != null ? ac.baro_rate : null;
   const vsColor = vspd == null ? '' : vspd > 50 ? 'color:var(--green)' : vspd < -50 ? 'color:var(--yellow)' : '';
@@ -596,6 +597,11 @@ function renderFlightInfo(ac, fp) {
         <div class="fi-value">${gs}</div>
         <div class="fi-unit">kt</div>
       </div>
+      ${atcCap != null ? `<div class="fi-cell">
+        <div class="fi-label" style="color:var(--yellow)">ATC Speed</div>
+        <div class="fi-value" style="color:var(--yellow)">${atcCap}</div>
+        <div class="fi-unit" style="color:var(--yellow)">kt max</div>
+      </div>` : ''}
       <div class="fi-cell">
         <div class="fi-label">Track</div>
         <div class="fi-value">${track}</div>
