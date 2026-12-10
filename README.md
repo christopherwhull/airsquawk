@@ -747,6 +747,11 @@ If you prefer a different location, set the corresponding environment variables 
 
 ## Version History
 
+### v2.4.1 (2026-12-10)
+- **Arrival board stability**: `/api/flightplans` now serves from Node's in-memory cache instead of proxying to the simulator's bulk endpoint, eliminating "Fetch failed" errors caused by the simulator's single-threaded server blocking on large responses
+- **Flightplan cache TTL**: raised from 5 s to 60 s so arrivals stay on the board for the full approach without disappearing between polls
+- **Simulator state-restore crash**: fixed `AttributeError: 'IFRFlight' object has no attribute '_fp_cache'` on any flightplan request after the simulator restores saved state
+
 ### v2.0.1 (2025-12-06)
 - **Enhanced Tile Proxy Server**: Improved aviation chart caching and performance
 - **Repository Cleanup**: Removed cache files from version control, updated .gitignore

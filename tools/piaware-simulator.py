@@ -1065,6 +1065,8 @@ class IFRFlight:
             obj.waypoints.extend(star_wpts)
         obj.rwy = d.get("rwy")
         obj.dep_time = d.get("dep_time") or time.time()
+        obj._fp_cache = None
+        obj._fp_cache_key = None
         return obj
 
     def _build_fp_static_cache(self):

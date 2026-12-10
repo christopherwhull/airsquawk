@@ -2,6 +2,13 @@
 
 All notable changes to the Aircraft Dashboard project will be documented in this file.
 
+## [2.4.1] - 2026-12-10
+
+### Fixed
+- **Arrival board "Error: Fetch failed"**: `/api/flightplans` previously proxied directly to the simulator's `/data/flightplans.json` endpoint. The simulator's single-threaded HTTP server blocks while serializing 500+ aircraft, causing the connection to drop before the response is complete. The endpoint now serves immediately from Node's in-memory flightplan cache (60-second TTL), and kicks off a background warm-up fetch for any visible airline aircraft not yet cached (up to 50 per request), so the arrival board fills in over time without ever timing out
+- **Flightplans disappearing from arrival board**: `FP_CACHE_TTL_MS` was 5 seconds — shorter than the 5-second poll interval — so cached entries expired between requests and flights vanished from the board. TTL raised to 60 seconds; flights now stay on the board for the full approach
+- **Simulator crash on flightplan request after state restore**: `IFRFlight.from_state()` uses `object.__new__(cls)` to bypass `__init__` when restoring saved state, but never initialized `_fp_cache` and `_fp_cache_key`. Any subsequent flightplan request against a restored flight raised `AttributeError: 'IFRFlight' object has no attribute '_fp_cache'`. Both attributes are now initialized to `None` in `from_state()`
+
 ## [Unreleased]
 
 ### Added
