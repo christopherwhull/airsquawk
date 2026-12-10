@@ -67,6 +67,7 @@ def _route_narrative(route: str) -> str:
 
 CACHE_PATH  = os.path.join(os.path.dirname(__file__), "..", "opensky_aircraft_cache.json")
 STATE_PATH  = os.path.join(os.path.dirname(__file__), "sim_state.json")
+LANDINGS_LOG = os.path.join(os.path.dirname(__file__), "landings.ndjson")
 
 # Fallback GA fleet if OpenSky cache is unavailable.
 FALLBACK_GA = [
@@ -76,11 +77,13 @@ FALLBACK_GA = [
     ("bd3ef4", "N01234"),
 ]
 
-AIRPORTS_JSON    = os.path.join(os.path.dirname(__file__), "airports.json")
-IFR_ROUTES_JSON  = os.path.join(os.path.dirname(__file__), "ifr-routes.json")
-SIDS_STARS_JSON  = os.path.join(os.path.dirname(__file__), "sids-stars.json")
-RUNWAYS_JSON     = os.path.join(os.path.dirname(__file__), "runways.json")
-MSA_GRID_JSON    = os.path.join(os.path.dirname(__file__), "msa-grid.json")
+AIRPORTS_JSON         = os.path.join(os.path.dirname(__file__), "airports.json")
+IFR_ROUTES_JSON       = os.path.join(os.path.dirname(__file__), "ifr-routes.json")
+AIRLINE_NETWORKS_JSON = os.path.join(os.path.dirname(__file__), "airline-networks.json")
+SIDS_STARS_JSON     = os.path.join(os.path.dirname(__file__), "sids-stars.json")
+RUNWAYS_JSON        = os.path.join(os.path.dirname(__file__), "runways.json")
+MSA_GRID_JSON       = os.path.join(os.path.dirname(__file__), "msa-grid.json")
+AIRWAYS_PAIRS_JSON  = os.path.join(os.path.dirname(__file__), "airways-pairs.json")
 
 def _load_ifr_routes() -> dict:
     try:
@@ -115,6 +118,17 @@ RUNWAYS = _load_runways()
 if RUNWAYS:
     n_rwys = sum(len(v) for v in RUNWAYS.values())
     print(f"[piaware-sim] runway data loaded: {len(RUNWAYS)} airports, {n_rwys} thresholds")
+
+def _load_airways_pairs() -> dict:
+    try:
+        with open(AIRWAYS_PAIRS_JSON, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+AIRWAYS_PAIRS = _load_airways_pairs()
+if AIRWAYS_PAIRS:
+    print(f"[piaware-sim] {len(AIRWAYS_PAIRS)} airway fix-pairs loaded")
 
 def _prevailing_wind(lat: float, lon: float) -> float:
     """Return prevailing wind direction (degrees FROM) for a lat/lon.
@@ -194,17 +208,178 @@ def _star_waypoints(icao: str, star_name: str) -> list:
             return [(w["lat"], w["lon"]) for w in proc.get("waypoints", [])]
     return []
 
+def _star_waypoints_full(icao: str, star_name: str, trans: str = None,
+                         ref_lat: float = None, ref_lon: float = None) -> list:
+    """Return full waypoint dicts {id, lat, lon} for a STAR.
+    If trans is given, uses transition_routes[trans] + common waypoints.
+    If trans is None but ref coords are given, picks nearest transition route."""
+    if not star_name:
+        return []
+    for proc in SIDS_STARS.get(icao, {}).get("stars", []):
+        if proc["name"] == star_name:
+            common = proc.get("waypoints", [])
+            tr_routes = proc.get("transition_routes", {})
+            if not trans and ref_lat is not None and tr_routes:
+                # Pick nearest transition by first fix coordinates
+                best_tid, best_dist = None, float("inf")
+                for tid, wpts in tr_routes.items():
+                    if wpts:
+                        d = _haversine_nm(ref_lat, ref_lon, wpts[0]["lat"], wpts[0]["lon"])
+                        if d < best_dist:
+                            best_dist = d
+                            best_tid = tid
+                trans = best_tid
+            if trans and trans in tr_routes:
+                tr = tr_routes[trans]
+                seen = {w["id"] for w in tr}
+                merged = list(tr) + [w for w in common if w["id"] not in seen]
+            else:
+                merged = list(common)
+            # Append nearest runway transition fixes (the last 3-12 nm to the airport)
+            rwy_routes = proc.get("runway_routes", {})
+            if rwy_routes and ref_lat is not None:
+                # Pick runway transition whose first fix is closest to airport
+                best_rwy, best_dist = None, float("inf")
+                for rwy_id, wpts in rwy_routes.items():
+                    if wpts:
+                        d = _haversine_nm(ref_lat, ref_lon, wpts[-1]["lat"], wpts[-1]["lon"])
+                        if d < best_dist:
+                            best_dist = d
+                            best_rwy = rwy_id
+                if best_rwy:
+                    rwy_wpts = rwy_routes[best_rwy]
+                    seen2 = {w["id"] for w in merged}
+                    merged = merged + [w for w in rwy_wpts if w["id"] not in seen2]
+            return merged if merged else common
+    return []
 
-def _pick_procedure(icao: str, fixes: list, kind: str) -> str:
-    """Pick a SID based on transition-fix overlap with the route."""
+def _sid_waypoints_full(icao: str, sid_name: str, trans: str = None) -> list:
+    """Return full waypoint dicts {id, lat, lon} for a SID.
+    SID order: common route (closest to airport) first, then transition outbound.
+    If trans is given, appends transition_routes[trans] after common waypoints."""
+    if not sid_name:
+        return []
+    for proc in SIDS_STARS.get(icao, {}).get("sids", []):
+        if proc["name"] == sid_name:
+            common = proc.get("waypoints", [])
+            if trans:
+                tr = proc.get("transition_routes", {}).get(trans, [])
+                # SID: common first, then transition outbound (dedup)
+                seen = {w["id"] for w in common}
+                merged = list(common) + [w for w in tr if w["id"] not in seen]
+                return merged if merged else common
+            return common
+    return []
+
+def _proc_transitions(icao: str, proc_name: str, kind: str) -> list:
+    """Return transition fix list for a SID or STAR procedure."""
+    for proc in SIDS_STARS.get(icao, {}).get(kind, []):
+        if proc["name"] == proc_name:
+            return proc.get("transitions", [])
+    return []
+
+def _proc_trans_waypoints(icao: str, proc_name: str, kind: str) -> list:
+    """Return trans_waypoints [{id,lat,lon}] for a procedure, or []."""
+    for proc in SIDS_STARS.get(icao, {}).get(kind, []):
+        if proc["name"] == proc_name:
+            return proc.get("trans_waypoints", [])
+    return []
+
+def _haversine_nm(lat1, lon1, lat2, lon2) -> float:
+    R = 3440.065
+    la1, la2 = math.radians(lat1), math.radians(lat2)
+    dlat = la2 - la1
+    dlon = math.radians(lon2 - lon1)
+    a = math.sin(dlat/2)**2 + math.cos(la1)*math.cos(la2)*math.sin(dlon/2)**2
+    return R * 2 * math.asin(math.sqrt(max(0.0, a)))
+
+def _annotate_airways(fix_list: list) -> list:
+    """Insert airway names between consecutive fixes that share one. Returns mixed list of fix/airway tokens."""
+    if not fix_list or not AIRWAYS_PAIRS:
+        return list(fix_list)
+    result = [fix_list[0]]
+    for i in range(1, len(fix_list)):
+        awy = AIRWAYS_PAIRS.get(f"{fix_list[i-1]}:{fix_list[i]}")
+        if awy:
+            # Only insert if previous token isn't already the same airway
+            if result and result[-1] != awy:
+                result.append(awy)
+        result.append(fix_list[i])
+    return result
+
+def _build_route_block(dep: str, dst: str, sid: str, dep_icao: str,
+                       star: str, dst_icao: str, enroute_wpts: list) -> str:
+    """Build a standard filed-route block string with SID.TRANS, airways, and TRANS.STAR notation."""
+    fix_ids = [w["id"] if isinstance(w, dict) else w for w in enroute_wpts]
+
+    sid_part = sid or ""
+    star_part = star or ""
+    route_fixes = list(fix_ids)
+
+    if sid:
+        sid_trans = _proc_transitions(dep_icao, sid, "sids")
+        trans_fix = next((f for f in route_fixes if f in sid_trans), None)
+        if trans_fix:
+            sid_part = f"{sid}.{trans_fix}"
+            route_fixes = [f for f in route_fixes if f != trans_fix]
+
+    if star:
+        star_trans = _proc_transitions(dst_icao, star, "stars")
+        # First try to find an enroute fix that is already a STAR transition
+        trans_fix = next((f for f in reversed(route_fixes) if f in star_trans), None)
+        if trans_fix:
+            star_part = f"{trans_fix}.{star}"
+            route_fixes = [f for f in route_fixes if f != trans_fix]
+        else:
+            # Find the nearest STAR transition to the last enroute waypoint and insert it
+            trans_wpts = _proc_trans_waypoints(dst_icao, star, "stars")
+            if trans_wpts and route_fixes:
+                last_wpt = next((w for w in reversed(enroute_wpts) if isinstance(w, dict)), None)
+                if last_wpt:
+                    nearest = min(trans_wpts,
+                                  key=lambda t: _haversine_nm(last_wpt["lat"], last_wpt["lon"],
+                                                               t["lat"], t["lon"]))
+                    star_part = f"{nearest['id']}.{star}"
+
+    # Annotate airways between enroute fixes
+    annotated = _annotate_airways(route_fixes)
+
+    parts = [dep]
+    if sid_part:
+        parts.append(sid_part)
+    parts.extend(annotated)
+    if star_part:
+        parts.append(star_part)
+    parts.append(dst)
+    return " ".join(parts)
+
+
+def _pick_procedure(icao: str, fixes: list, kind: str,
+                    ref_lat: float = None, ref_lon: float = None) -> str:
+    """Pick a SID/STAR by transition-fix name overlap, falling back to nearest
+    transition by great-circle distance when ref_lat/ref_lon are supplied.
+    Returns (proc_name, matched_trans) tuple."""
     procs = SIDS_STARS.get(icao, {}).get(kind, [])
     if not procs:
-        return None
+        return None, None
+    # 1. Name overlap (original logic)
     fix_set = set(fixes)
     for proc in procs:
-        if fix_set & set(proc["transitions"]):
-            return proc["name"]
-    return None
+        matched = fix_set & set(proc["transitions"])
+        if matched:
+            return proc["name"], next(iter(matched))
+    # 2. Nearest-transition fallback (requires coordinates)
+    if ref_lat is None or ref_lon is None:
+        return None, None
+    best_name, best_trans, best_dist = None, None, float("inf")
+    for proc in procs:
+        for tw in proc.get("trans_waypoints", []):
+            d = _haversine_nm(ref_lat, ref_lon, tw["lat"], tw["lon"])
+            if d < best_dist:
+                best_dist = d
+                best_name = proc["name"]
+                best_trans = tw["id"]
+    return best_name, best_trans
 
 
 def _pick_star_for_wind(icao: str, dst_lat: float, dst_lon: float) -> str:
@@ -274,8 +449,22 @@ AIRLINE_PREFIXES = [
     ("skywest", "SKW"),           ("republic airways", "RPA"),
     ("envoy air", "ENY"),         ("fedex", "FDX"),
     ("united parcel", "UPS"),     ("air canada", "ACA"),
-    ("ryanair", "RYR"),
+    ("ryanair", "RYR"),           ("hawaiian airlines", "HAL"),
+    ("sun country", "SUN"),       ("allegiant", "G4"),
+    ("endeavor air", "EDV"),      ("westjet", "WJA"),
+    ("philippine airlines", "PAL"), ("qantas", "QFA"),
+    ("british airways", "BAW"),   ("lufthansa", "DLH"),
+    ("air france", "AFR"),
 ]
+
+def _load_airline_networks() -> dict:
+    try:
+        with open(AIRLINE_NETWORKS_JSON, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+_AIRLINE_NETWORKS_RAW = _load_airline_networks()
 
 RESERVED_SQUAWKS = {"0000", "1200", "1202", "1255", "1277", "4000",
                     "7400", "7500", "7600", "7700", "7777"}
@@ -325,6 +514,20 @@ IFR_PAIRS = [
     if IFR_MIN_NM <= _distance_nm(dep[1], dep[2], dst[1], dst[2]) <= IFR_MAX_NM
 ]
 IFR_PAIRS += [(b, a) for a, b in IFR_PAIRS]
+
+# Build per-airline pair pools from airline-networks.json
+def _build_airline_pair_pools(ifr_pairs: list, networks: dict) -> dict:
+    pools = {}
+    for prefix, net in networks.items():
+        if isinstance(net, dict):
+            ids = set(net.get("airports", []))
+        else:
+            continue
+        filtered = [p for p in ifr_pairs if p[0][0] in ids and p[1][0] in ids]
+        pools[prefix] = filtered if len(filtered) >= 5 else ifr_pairs
+    return pools
+
+AIRLINE_PAIR_POOLS = _build_airline_pair_pools(IFR_PAIRS, _AIRLINE_NETWORKS_RAW)
 
 _CLIMB, _CRUISE, _DESCEND, _APPROACH, _LANDED = "climb", "cruise", "descend", "approach", "landed"
 
@@ -540,7 +743,7 @@ class VFRFlight:
 class IFRFlight:
     """An IFR airliner: departs an airport, climbs to FL, cruises, lands. Squawk released on touchdown."""
 
-    def __init__(self, hexid, prefix, center_lat, center_lon):
+    def __init__(self, hexid, prefix, center_lat, center_lon, pair_pool=None):
         self.hex = hexid
         self.flight = f"{prefix}{random.randint(100, 4999)}"
         self.squawk = allocate_squawk()
@@ -551,7 +754,8 @@ class IFRFlight:
         self.messages = random.randint(50, 300)
         self.center_lat, self.center_lon = center_lat, center_lon
 
-        dep, dst = random.choice(IFR_PAIRS)
+        pool = pair_pool if pair_pool else IFR_PAIRS
+        dep, dst = random.choice(pool)
         self.dep_name = dep[0]
         self.dst_name = dst[0]
         self.dep_lat, self.dep_lon = dep[1], dep[2]
@@ -571,37 +775,116 @@ class IFRFlight:
         self.waypoints = [(w["lat"], w["lon"]) for w in raw_wpts if "lat" in w]
         self.wpt_idx = 0   # index into self.waypoints
 
-        # Pick SID from route overlap; pick STAR by prevailing wind at destination.
+        # Pick SID from route overlap; fall back to nearest transition from first enroute fix.
+        # Pick STAR by prevailing wind at destination.
         wpt_ids = [w["id"] for w in raw_wpts if "id" in w]
-        self.sid  = _pick_procedure(self.dep_name, wpt_ids[:3], "sids")
+        first_wpt = next((w for w in raw_wpts if "lat" in w), None)
+        ref_lat = first_wpt["lat"] if first_wpt else self.dst_lat
+        ref_lon = first_wpt["lon"] if first_wpt else self.dst_lon
+        self.sid, self.sid_trans = _pick_procedure(self.dep_name, wpt_ids[:3], "sids",
+                                                    ref_lat=ref_lat, ref_lon=ref_lon)
         self.star = _pick_star_for_wind(self.dst_name, self.dst_lat, self.dst_lon)
+        # Derive star_trans: first enroute wpt that is a STAR transition
+        star_trans_list = _proc_transitions(self.dst_name, self.star, "stars") if self.star else []
+        self.star_trans = next((f for f in wpt_ids if f in star_trans_list), None)
 
-        # Append STAR common-route waypoints so the aircraft actually flies the arrival.
-        star_wpts = _star_waypoints(self.dst_name, self.star)
+        # Append full STAR (transition + common + runway transition) waypoints.
+        full_star_wpts = _star_waypoints_full(self.dst_name, self.star,
+                                              getattr(self, 'star_trans', None),
+                                              self.dst_lat, self.dst_lon)
+        star_wpts = [(w['lat'], w['lon']) for w in full_star_wpts]
         if star_wpts:
-            # Trim en-route waypoints that are closer to the destination than the
-            # first STAR fix — they overshoot the entry and would force a U-turn.
+            before = len(self.waypoints)
             star_entry_dist = _distance_nm(star_wpts[0][0], star_wpts[0][1],
                                            self.dst_lat, self.dst_lon)
             self.waypoints = [
                 w for w in self.waypoints
                 if _distance_nm(w[0], w[1], self.dst_lat, self.dst_lon) > star_entry_dist
             ]
+            trimmed = before - len(self.waypoints)
+            if trimmed:
+                ts = time.strftime('%H:%M:%S')
+                print(f'[FPL {ts}] {self.flight.strip()} {self.dep_name}->{self.dst_name}: '
+                      f'trimmed {trimmed} overshoot fix(es) before {self.star} entry '
+                      f'({star_entry_dist:.0f}nm from {self.dst_name})')
             self.waypoints.extend(star_wpts)
 
-        # Remove waypoints that are behind the aircraft's departure position
-        # (route goes backwards) — keep only those ahead toward destination.
+        # Remove enroute waypoints behind departure position (keep STAR fixes).
         if self.waypoints:
             dep_to_dst = _distance_nm(self.dep_lat, self.dep_lon, self.dst_lat, self.dst_lon)
+            before = len(self.waypoints)
             self.waypoints = [
                 w for w in self.waypoints
                 if _distance_nm(w[0], w[1], self.dst_lat, self.dst_lon) < dep_to_dst
             ]
+            dropped = before - len(self.waypoints)
+            if dropped:
+                ts = time.strftime('%H:%M:%S')
+                print(f'[FPL {ts}] {self.flight.strip()} {self.dep_name}->{self.dst_name}: '
+                      f'dropped {dropped} backwards fix(es) beyond dep distance '
+                      f'({dep_to_dst:.0f}nm)')
+
+        # Prepend SID waypoints (after backwards filter since they're near departure).
+        sid_full = _sid_waypoints_full(self.dep_name, self.sid,
+                                       getattr(self, 'sid_trans', None))
+        if sid_full:
+            self.waypoints = [(w['lat'], w['lon']) for w in sid_full] + self.waypoints
+
+        self.dep_time = time.time()   # Unix timestamp when flight departed
 
         # Initial track toward first waypoint (or destination directly).
         first = self.waypoints[0] if self.waypoints else (self.dst_lat, self.dst_lon)
         self.track = _bearing(self.lat, self.lon, first[0], first[1])
         self.rwy = None   # picked ILS runway (set when transitioning to _APPROACH)
+        self._fp_cache = None
+        self._fp_cache_key = None
+
+    def repair_flightplan(self):
+        """Re-apply STAR and waypoint sanity fixes to a flight loaded from state."""
+        # Re-assign STAR by wind if not already set or if no STAR waypoints follow
+        new_star = _pick_star_for_wind(self.dst_name, self.dst_lat, self.dst_lon)
+        full_sw = _star_waypoints_full(self.dst_name, new_star,
+                                       getattr(self, 'star_trans', None),
+                                       self.dst_lat, self.dst_lon) if new_star else []
+        star_wpts = [(w['lat'], w['lon']) for w in full_sw]
+
+        # Remaining waypoints from current position onward
+        remaining = self.waypoints[self.wpt_idx:]
+
+        if star_wpts:
+            star_entry_dist = _distance_nm(star_wpts[0][0], star_wpts[0][1],
+                                           self.dst_lat, self.dst_lon)
+            before = len(remaining)
+            remaining = [
+                w for w in remaining
+                if _distance_nm(w[0], w[1], self.dst_lat, self.dst_lon) > star_entry_dist
+            ]
+            trimmed = before - len(remaining)
+            remaining.extend(star_wpts)
+            self.star = new_star
+        else:
+            trimmed = 0
+
+        dep_to_dst = _distance_nm(self.dep_lat, self.dep_lon, self.dst_lat, self.dst_lon)
+        before2 = len(remaining)
+        remaining = [
+            w for w in remaining
+            if _distance_nm(w[0], w[1], self.dst_lat, self.dst_lon) < dep_to_dst
+        ]
+        dropped = before2 - len(remaining)
+
+        if trimmed or dropped:
+            ts = time.strftime("%H:%M:%S")
+            parts = []
+            if trimmed:
+                parts.append(f"trimmed {trimmed} overshoot fix(es) before {self.star}")
+            if dropped:
+                parts.append(f"dropped {dropped} backwards fix(es)")
+            print(f"[FPL-FIX {ts}] {self.flight.strip()} {self.dep_name}->{self.dst_name}: "
+                  + "; ".join(parts))
+
+        self.waypoints = remaining
+        self.wpt_idx = 0
 
     # ------------------------------------------------------------------
     # Steering target: current waypoint, advancing on capture, then dst.
@@ -610,7 +893,8 @@ class IFRFlight:
         while self.wpt_idx < len(self.waypoints):
             wlat, wlon = self.waypoints[self.wpt_idx]
             dist = _distance_nm(self.lat, self.lon, wlat, wlon)
-            if dist < 10.0:               # 10 nm capture radius — advance
+            capture = 3.0 if _distance_nm(self.lat, self.lon, self.dst_lat, self.dst_lon) < 80 else 10.0
+            if dist < capture:  # tighter near airport for STAR/runway fixes
                 self.wpt_idx += 1
                 continue
             return wlat, wlon, dist
@@ -642,8 +926,8 @@ class IFRFlight:
         elif self.phase == _DESCEND:
             self.baro_rate = -IFR_DESCENT_FPM
             self.alt = max(0.0, self.alt - IFR_DESCENT_FPM * dt / 60.0)
-            # Transition to ILS approach when within 20nm and below 10,000 ft
-            if dist_to_dst <= 20.0 and self.alt < 10000:
+            # Intercept ILS between 7-12 nm from runway threshold
+            if 7.0 <= dist_to_dst <= 12.0:
                 rwy = _pick_runway(self.dst_name, self.lat, self.lon,
                                    self.dst_lat, self.dst_lon)
                 if rwy:
@@ -655,7 +939,7 @@ class IFRFlight:
 
         elif self.phase == _APPROACH:
             rwy = self.rwy
-            if rwy is None or dist_to_dst > 30.0 or self.alt > 15000:
+            if rwy is None or dist_to_dst > 15.0 or self.alt > 6000:
                 # Bad approach state — fall back to descent
                 self.phase = _DESCEND
                 self.rwy = None
@@ -740,8 +1024,10 @@ class IFRFlight:
             "target_alt": self.target_alt, "gs": self.gs,
             "track": self.track, "baro_rate": self.baro_rate,
             "phase": self.phase, "wpt_idx": self.wpt_idx,
-            "sid": self.sid, "star": self.star,
+            "sid": self.sid, "sid_trans": getattr(self, "sid_trans", None),
+            "star": self.star, "star_trans": getattr(self, "star_trans", None),
             "rwy": self.rwy,
+            "dep_time": getattr(self, "dep_time", None),
         }
 
     @classmethod
@@ -760,36 +1046,41 @@ class IFRFlight:
         obj.track = d["track"]; obj.baro_rate = d["baro_rate"]
         obj.phase = d["phase"]; obj.wpt_idx = d.get("wpt_idx", 0)
         rdata = IFR_ROUTES.get(f"{obj.dep_name}:{obj.dst_name}", {})
-        obj.waypoints = [(w["lat"], w["lon"]) for w in rdata.get("waypoints", []) if "lat" in w]
-        wpt_ids = [w["id"] for w in rdata.get("waypoints", []) if "id" in w]
-        obj.sid  = d.get("sid")  or _pick_procedure(obj.dep_name, wpt_ids[:3],  "sids")
-        obj.star = d.get("star") or _pick_procedure(obj.dst_name, wpt_ids[-3:], "stars")
+        raw_wpts = rdata.get("waypoints", [])
+        obj.waypoints = [(w["lat"], w["lon"]) for w in raw_wpts if "lat" in w]
+        wpt_ids = [w["id"] for w in raw_wpts if "id" in w]
+        first_wpt = next((w for w in raw_wpts if "lat" in w), None)
+        ref_lat = first_wpt["lat"] if first_wpt else obj.dst_lat
+        ref_lon = first_wpt["lon"] if first_wpt else obj.dst_lon
+        _sid, _sid_trans = _pick_procedure(obj.dep_name, wpt_ids[:3], "sids",
+                                            ref_lat=ref_lat, ref_lon=ref_lon)
+        obj.sid       = d.get("sid")  or _sid
+        obj.sid_trans = d.get("sid_trans") or _sid_trans
+        obj.star      = d.get("star") or _pick_star_for_wind(obj.dst_name, obj.dst_lat, obj.dst_lon)
+        obj.star_trans= d.get("star_trans")
         # Append STAR waypoints if they haven't already been baked in
         # (old state files have waypoints without STAR appended)
         star_wpts = _star_waypoints(obj.dst_name, obj.star)
         if star_wpts:
             obj.waypoints.extend(star_wpts)
         obj.rwy = d.get("rwy")
+        obj.dep_time = d.get("dep_time") or time.time()
         return obj
 
-    def flightplan_json(self):
+    def _build_fp_static_cache(self):
+        """Compute and cache the parts of flightplan_json that never change mid-flight."""
         key = f"{self.dep_name}:{self.dst_name}"
         rdata = IFR_ROUTES.get(key, {})
         route = rdata.get("route", f"{self.dep_name} DCT {self.dst_name}")
-        call = self.flight.strip()
-        fl = int(self.target_alt / 100)
-        alt_str = f"FL{fl}" if self.target_alt >= 18000 else f"{int(self.target_alt):,} feet"
-        narrative = _route_narrative(route)
-        sid_part  = f"{self.sid} departure, " if self.sid  else ""
-        star_part = f", {self.star} arrival"  if self.star else ""
-        clearance = (
-            f"{call}, ATC clears you to {self.dst_name} via {sid_part}{narrative}{star_part}. "
-            f"Climb and maintain 10,000, expect {alt_str} 10 minutes after departure. "
-            f"Squawk {self.squawk}."
-        )
-        return {
+        route_parts = route.split()
+        first_enroute = route_parts[1] if len(route_parts) > 2 else None
+        sid_part  = f"{self.sid} departure, " if self.sid else ""
+        star_part = f", {self.star} arrival" if self.star else ""
+        route_desc = (f"direct {first_enroute}, then as filed" if first_enroute
+                      else _route_narrative(route))
+        self._fp_cache = {
             "hex": self.hex,
-            "flight": call,
+            "flight": self.flight.strip(),
             "type": "IFR",
             "dep": self.dep_name,
             "dst": self.dst_name,
@@ -797,8 +1088,6 @@ class IFRFlight:
             "dep_lon": self.dep_lon,
             "dst_lat": self.dst_lat,
             "dst_lon": self.dst_lon,
-            "phase": self.phase,
-            "target_alt": int(self.target_alt),
             "squawk": self.squawk,
             "route": route,
             "sid": self.sid,
@@ -806,10 +1095,48 @@ class IFRFlight:
             "star": self.star,
             "star_alt": _proc_alt(self.dst_name, self.star, "stars"),
             "waypoints": rdata.get("waypoints", []),
+            "sid_waypoints": [{"id": w["id"], "lat": w["lat"], "lon": w["lon"]}
+                              for w in _sid_waypoints_full(self.dep_name, self.sid,
+                                                           getattr(self, "sid_trans", None))],
+            "star_waypoints": [{"id": w["id"], "lat": w["lat"], "lon": w["lon"]}
+                               for w in _star_waypoints_full(self.dst_name, self.star,
+                                                             getattr(self, "star_trans", None),
+                                                             self.dst_lat, self.dst_lon)],
+            "dep_time": round(self.dep_time) if hasattr(self, "dep_time") and self.dep_time else None,
+            "route_block": _build_route_block(
+                self.dep_name, self.dst_name,
+                self.sid, self.dep_name,
+                self.star, self.dst_name,
+                rdata.get("waypoints", [])
+            ),
+            "_clearance_tmpl": (
+                f"{self.flight.strip()}, ATC clears you to {self.dst_name} "
+                f"via {sid_part}{route_desc}{star_part}. "
+                f"Climb and maintain 10,000, expect {{alt_str}} 10 minutes after departure. "
+                f"Squawk {self.squawk}."
+            ),
+        }
+
+    def flightplan_json(self):
+        if self._fp_cache is None:
+            self._build_fp_static_cache()
+        c = self._fp_cache
+        fl = int(self.target_alt / 100)
+        alt_str = f"FL{fl}" if self.target_alt >= 18000 else f"{int(self.target_alt):,} feet"
+        result = dict(c)
+        result.pop("_clearance_tmpl", None)
+        result.update({
+            "phase": self.phase,
+            "target_alt": int(self.target_alt),
+            "ac_lat": round(self.lat, 5),
+            "ac_lon": round(self.lon, 5),
+            "ac_gs": round(self.gs, 1),
             "next_wpt_idx": self.wpt_idx,
             "last_wpt_idx": self.wpt_idx - 1,
-            "clearance": clearance,
-        }
+            "rwy": self.rwy.get("id") if self.rwy else None,
+            "clearance": c["_clearance_tmpl"].format(alt_str=alt_str),
+        })
+        return result
 
     def to_json(self):
         dist = max(1.0, self.distance_nm())
@@ -846,15 +1173,50 @@ class IFRFlight:
         }
 
 
+def _log_landings(flights):
+    """Append landed IFR flights to the NDJSON landings log."""
+    now = round(time.time())
+    with open(LANDINGS_LOG, 'a', encoding='utf-8') as fh:
+        for f in flights:
+            rec = {
+                'ts':         now,
+                'flight':     f.flight.strip(),
+                'hex':        f.hex,
+                'dep':        f.dep_name,
+                'dst':        f.dst_name,
+                'dep_time':   round(f.dep_time) if getattr(f, 'dep_time', None) else None,
+                'arr_time':   now,
+                'duration_s': round(now - f.dep_time) if getattr(f, 'dep_time', None) else None,
+                'sid':        getattr(f, 'sid', None),
+                'star':       getattr(f, 'star', None),
+                'rwy':        f.rwy.get('id') if getattr(f, 'rwy', None) else None,
+                'sid_waypoints':  [{'id': w['id'], 'lat': w['lat'], 'lon': w['lon']}
+                                   for w in _sid_waypoints_full(f.dep_name, getattr(f, 'sid', None), getattr(f, 'sid_trans', None))],
+                'star_waypoints': [{'id': w['id'], 'lat': w['lat'], 'lon': w['lon']}
+                                   for w in _star_waypoints_full(f.dst_name, getattr(f, 'star', None), getattr(f, 'star_trans', None), f.dst_lat, f.dst_lon)],
+                'waypoints':      [{'id': w['id'], 'lat': w['lat'], 'lon': w['lon']}
+                                   for w in IFR_ROUTES.get(f.dep_name + ':' + f.dst_name, {}).get('waypoints', []) if 'id' in w],
+            }
+            fh.write(json.dumps(rec) + '\n')
+            ts = time.strftime('%H:%M:%S')
+            print(f'[LANDED {ts}] {rec["flight"]} {rec["dep"]}->{rec["dst"]}'
+                  + (f' rwy={rec["rwy"]}' if rec['rwy'] else '')
+                  + (f' {rec["duration_s"]}s' if rec['duration_s'] else ''))
+
+
 class Simulation:
     def __init__(self, ga_fleet, airline_fleet, lat, lon,
-                 vfr_per_minute=50, ifr_per_minute=10, max_vfr=None):
+                 vfr_per_minute=50, ifr_per_minute=10, max_vfr=None, max_ifr=None):
         self.ga_fleet = ga_fleet
         self.airline_fleet = airline_fleet
         self.lat, self.lon = lat, lon
         self.vfr_per_minute = vfr_per_minute
         self.ifr_per_minute = ifr_per_minute
         self.max_vfr = max_vfr  # None = unlimited
+        self.max_ifr = max_ifr  # None = unlimited
+        self.pub_proc_ratio = 0.70  # target fraction of IFR flights with both SID+STAR
+        self._ifr_spawned = 0       # total IFR flights spawned
+        self._ifr_pub_proc = 0      # IFR flights with both SID+STAR
         self.lock = threading.Lock()
         self.total_messages = 0
         self.vfr_flights = []
@@ -863,9 +1225,13 @@ class Simulation:
         self._vfr_acc = 0.0
         self._ifr_acc = 0.0
 
+        restricted = {k: len(v) for k, v in AIRLINE_PAIR_POOLS.items() if len(v) < len(IFR_PAIRS)}
         print(f"[piaware-sim] {len(AIRPORT_PAIRS)} VFR pairs ({VFR_MIN_NM}–{VFR_MAX_NM} nm), "
-              f"{len(IFR_PAIRS)} IFR pairs ({IFR_MIN_NM}–{IFR_MAX_NM} nm)")
-        print(f"[piaware-sim] {vfr_per_minute} VFR/min + {ifr_per_minute} IFR/min; skies start empty")
+              f"{len(IFR_PAIRS)} IFR pairs ({IFR_MIN_NM}–{IFR_MAX_NM} nm); "
+              f"airline network pools: { {k: v for k, v in restricted.items()} }")
+        vfr_hr = round(vfr_per_minute * 60)
+        ifr_hr = round(ifr_per_minute * 60)
+        print(f"[piaware-sim] {vfr_hr} VFR/hr + {ifr_hr} IFR/hr spawn rate; skies start empty")
 
     def _spawn_vfr(self):
         if self.max_vfr is not None and len(self.vfr_flights) >= self.max_vfr:
@@ -881,13 +1247,31 @@ class Simulation:
     def _spawn_ifr(self):
         if not IFR_PAIRS:
             return
+        if self.max_ifr is not None and len(self.ifr_flights) >= self.max_ifr:
+            return
         candidates = [(h, p, g) for h, p, g in self.airline_fleet if h not in self._active_hexes]
         if not candidates:
             return
-        hexid, prefix, _ = random.choice(candidates)
-        f = IFRFlight(hexid, prefix, self.lat, self.lon)
+        # Bias toward published-procedure pairs to hit pub_proc_ratio target.
+        # Current ratio below target → try up to 5 candidates, keep first with both SID+STAR.
+        current_ratio = (self._ifr_pub_proc / self._ifr_spawned) if self._ifr_spawned else 0.0
+        need_pub = current_ratio < self.pub_proc_ratio
+        f = None
+        for attempt in range(5 if need_pub else 1):
+            hexid, prefix, _ = random.choice(candidates)
+            pool = AIRLINE_PAIR_POOLS.get(prefix)  # None → use default IFR_PAIRS
+            candidate_f = IFRFlight(hexid, prefix, self.lat, self.lon, pair_pool=pool)
+            if not need_pub or (candidate_f.sid and candidate_f.star):
+                f = candidate_f
+                break
+        if f is None:
+            # Couldn't find a pub-proc pair in 5 tries; take the last attempt anyway
+            f = candidate_f
+        self._ifr_spawned += 1
+        if f.sid and f.star:
+            self._ifr_pub_proc += 1
         self.ifr_flights.append(f)
-        self._active_hexes.add(hexid)
+        self._active_hexes.add(f.hex)
 
     def step(self, dt):
         with self.lock:
@@ -938,46 +1322,17 @@ class Simulation:
                     else:
                         f.gs_cap = None   # outside zone
 
-            # En-route conflict scan: 3nm horizontal + 1000 ft vertical at ≥10,000 ft.
-            # Resolution: bump the lower aircraft 2000 ft above the upper (one-time climb).
-            CONF_H  = 3.0    # nm
-            CONF_V  = 1000   # ft vertical — within this = same level
-            APPROX  = 0.08   # degrees — cheap pre-filter (~5nm)
-            enroute = [f for f in self.ifr_flights
-                       if f.alt >= 10000 and f.phase in (_CLIMB, _CRUISE)]
-            for i in range(len(enroute)):
-                f1 = enroute[i]
-                for j in range(i + 1, len(enroute)):
-                    f2 = enroute[j]
-                    if abs(f1.lat - f2.lat) > APPROX:
-                        continue
-                    cos_lat = max(0.1, math.cos(math.radians(f1.lat)))
-                    if abs(f1.lon - f2.lon) > APPROX / cos_lat:
-                        continue
-                    if abs(f1.alt - f2.alt) >= CONF_V:
-                        continue
-                    if _distance_nm(f1.lat, f1.lon, f2.lat, f2.lon) >= CONF_H:
-                        continue
-                    # Conflict — climb the lower aircraft 2000 ft above the upper
-                    lower, upper = (f1, f2) if f1.alt <= f2.alt else (f2, f1)
-                    new_alt = min(42000, round((upper.alt + 2000) / 1000) * 1000)
-                    if lower.target_alt < new_alt:
-                        sep_nm = _distance_nm(f1.lat, f1.lon, f2.lat, f2.lon)
-                        alt_diff = abs(f1.alt - f2.alt)
-                        ts = time.strftime("%H:%M:%S")
-                        print(f"[ATC-CONF {ts}] CONFLICT {lower.flight.strip()} / {upper.flight.strip()}: "
-                              f"sep={sep_nm:.1f}nm  dalt={alt_diff:.0f}ft  "
-                              f"-> CLIMB {lower.flight.strip()} {lower.alt:.0f}ft -> {new_alt}ft")
-                        lower.target_alt = float(new_alt)
-                        lower.phase = _CLIMB
-
+            ifr_just_landed = []
             for f in self.ifr_flights:
                 f.step(dt)
                 self.total_messages += 3
                 if f.landed:
+                    ifr_just_landed.append(f)
                     f.release()
                     landed.add(f.hex)
             self.ifr_flights = [f for f in self.ifr_flights if not f.landed]
+            if ifr_just_landed:
+                _log_landings(ifr_just_landed)
 
             self._active_hexes -= landed
 
@@ -990,6 +1345,66 @@ class Simulation:
             while self._ifr_acc >= 1.0:
                 self._ifr_acc -= 1.0
                 self._spawn_ifr()
+
+    def _deconflict_loop(self, interval=5.0):
+        """Background thread: scan for IFR/IFR and IFR/VFR conflicts every `interval` seconds.
+        Snapshots flight state under the lock, then scans outside the lock to avoid blocking HTTP."""
+        CONF_H = 3.0
+        CONF_V = 1000
+        APPROX = 0.08
+        while True:
+            time.sleep(interval)
+            ts = time.strftime('%H:%M:%S')
+            print(f'[deconflict {ts}]', flush=True)
+            # Snapshot positions under lock — release before O(n²) scan
+            with self.lock:
+                enroute = [(f, f.lat, f.lon, f.alt, f.target_alt)
+                           for f in self.ifr_flights
+                           if f.alt >= 10000 and f.phase in (_CLIMB, _CRUISE)]
+                vfr_hi  = [(f, f.lat, f.lon, f.alt, None)
+                           for f in self.vfr_flights if f.alt >= 10000]
+            enroute_ids = set(id(t[0]) for t in enroute)
+            pairs = [(e1, e2) for i, e1 in enumerate(enroute)
+                     for e2 in enroute[i+1:]] +                     [(e_ifr, e_vfr) for e_ifr in enroute for e_vfr in vfr_hi]
+            resolutions = []  # list of (flight_obj, new_alt, log_str)
+            for t1, t2 in pairs:
+                f1, lat1, lon1, alt1, tgt1 = t1
+                f2, lat2, lon2, alt2, tgt2 = t2
+                if abs(lat1 - lat2) > APPROX:
+                    continue
+                cos_lat = max(0.1, math.cos(math.radians(lat1)))
+                if abs(lon1 - lon2) > APPROX / cos_lat:
+                    continue
+                if abs(alt1 - alt2) >= CONF_V:
+                    continue
+                if _distance_nm(lat1, lon1, lat2, lon2) >= CONF_H:
+                    continue
+                f1_ifr = id(f1) in enroute_ids
+                f2_ifr = id(f2) in enroute_ids
+                if f1_ifr and not f2_ifr:
+                    lower_t, upper_t = t1, t2
+                elif f2_ifr and not f1_ifr:
+                    lower_t, upper_t = t2, t1
+                else:
+                    lower_t, upper_t = (t1, t2) if alt1 <= alt2 else (t2, t1)
+                lower_f, _, _, lower_alt, lower_tgt = lower_t
+                _, _, _, upper_alt, _ = upper_t
+                new_alt = min(42000, round((upper_alt + 2000) / 1000) * 1000)
+                if (lower_tgt or lower_alt) < new_alt:
+                    sep_nm = _distance_nm(lat1, lon1, lat2, lon2)
+                    kind = 'IFR/VFR' if (f1_ifr != f2_ifr) else 'IFR/IFR'
+                    log = (f'[ATC-CONF {ts}] {kind} CONFLICT {lower_f.flight.strip()} / {t2[0].flight.strip() if lower_t is t1 else t1[0].flight.strip()}: '
+                           f'sep={sep_nm:.1f}nm  dalt={abs(alt1-alt2):.0f}ft  '
+                           f'-> CLIMB {lower_f.flight.strip()} {lower_alt:.0f}ft -> {new_alt}ft')
+                    resolutions.append((lower_f, new_alt, log))
+            # Apply resolutions under lock
+            if resolutions:
+                with self.lock:
+                    for lower_f, new_alt, log in resolutions:
+                        if lower_f.target_alt < new_alt:
+                            print(log)
+                            lower_f.target_alt = float(new_alt)
+                            lower_f.phase = _CLIMB
 
     def aircraft_json(self):
         with self.lock:
@@ -1060,6 +1475,7 @@ class Simulation:
                     loaded += 1
                 elif d["type"] == "IFR":
                     f = IFRFlight.from_state(d)
+                    f.repair_flightplan()
                     _assigned_squawks.add(f.squawk)
                     self.ifr_flights.append(f)
                     self._active_hexes.add(f.hex)
@@ -1136,16 +1552,27 @@ def make_handler(sim, verbose):
                 self.send_error(404, "Not found")
                 return
             data = body.encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(data)
+            except (ConnectionResetError, BrokenPipeError, OSError):
+                pass
 
         def log_message(self, fmt, *args):
             if verbose:
                 super().log_message(fmt, *args)
+
+        def handle_error(self, request, client_address):
+            # Suppress noisy Windows connection-reset errors from polling clients
+            import sys as _sys
+            exc = _sys.exc_info()[1]
+            if isinstance(exc, (ConnectionResetError, BrokenPipeError)):
+                return
+            super().handle_error(request, client_address)
 
     return Handler
 
@@ -1153,24 +1580,46 @@ def make_handler(sim, verbose):
 def main():
     p = argparse.ArgumentParser(description="PiAware/dump1090-fa VFR airport-to-airport simulator.")
     p.add_argument("--port", type=int, default=8080, help="HTTP port (default: 8080)")
-    p.add_argument("--vfr-per-minute", type=int, default=50,
-                   help="VFR flights launched per minute (default: 50)")
-    p.add_argument("--ifr-per-minute", type=int, default=10,
-                   help="IFR flights launched per minute (default: 10)")
+    p.add_argument("--vfr-per-minute", type=float, default=None,
+                   help="VFR flights launched per minute (overrides --vfr-per-hour)")
+    p.add_argument("--ifr-per-minute", type=float, default=None,
+                   help="IFR flights launched per minute (overrides --ifr-per-hour)")
+    p.add_argument("--vfr-per-hour", type=float, default=None,
+                   help="VFR flights launched per hour (default: 3000/hr = 50/min)")
+    p.add_argument("--ifr-per-hour", type=float, default=None,
+                   help="IFR flights launched per hour (default: 600/hr = 10/min)")
     p.add_argument("--max-vfr", type=int, default=None,
-                   help="Cap total airborne VFR flights (trims restored state; unlimited by default)")
+                   help="Cap total airborne VFR flights (unlimited by default)")
+    p.add_argument("--max-ifr", type=int, default=None,
+                   help="Cap total airborne IFR flights (unlimited by default)")
+    p.add_argument("--flush", action="store_true",
+                   help="Discard saved state and start with empty skies")
     p.add_argument("--lat", type=float, default=41.57, help="receiver latitude (default: 41.57)")
     p.add_argument("--lon", type=float, default=-86.73, help="receiver longitude (default: -86.73)")
     p.add_argument("--interval", type=float, default=1.0, help="simulation step seconds (default: 1.0)")
     p.add_argument("--verbose", action="store_true", help="log every HTTP request")
     args = p.parse_args()
 
+    # Resolve per-minute rates (explicit > per-hour > default)
+    vfr_pm = args.vfr_per_minute if args.vfr_per_minute is not None else \
+             (args.vfr_per_hour / 60.0 if args.vfr_per_hour is not None else 50.0)
+    ifr_pm = args.ifr_per_minute if args.ifr_per_minute is not None else \
+             (args.ifr_per_hour / 60.0 if args.ifr_per_hour is not None else 10.0)
+
+    if args.flush:
+        import os as _os
+        if _os.path.exists(STATE_PATH):
+            _os.remove(STATE_PATH)
+            print("[piaware-sim] --flush: cleared saved state, starting with empty skies")
+
     ga_fleet, airline_fleet = load_fleet()
     sim = Simulation(ga_fleet, airline_fleet, args.lat, args.lon,
-                     vfr_per_minute=args.vfr_per_minute,
-                     ifr_per_minute=args.ifr_per_minute,
-                     max_vfr=args.max_vfr)
-    sim.load_state()
+                     vfr_per_minute=vfr_pm,
+                     ifr_per_minute=ifr_pm,
+                     max_vfr=args.max_vfr,
+                     max_ifr=args.max_ifr)
+    if not args.flush:
+        sim.load_state()
 
     def loop():
         last = time.time()
@@ -1179,7 +1628,10 @@ def main():
             time.sleep(args.interval)
             now = time.time()
             try:
+                t0 = time.time()
                 sim.step(now - last)
+                proc_ms = (time.time() - t0) * 1000
+                print(f"[tick {time.strftime('%H:%M:%S')}] {proc_ms:.1f}ms", flush=True)
             except Exception as e:
                 import traceback
                 print(f"[piaware-sim] ERROR in loop: {e}", flush=True)
@@ -1190,6 +1642,7 @@ def main():
                 last_save = now
 
     threading.Thread(target=loop, daemon=True).start()
+    threading.Thread(target=sim._deconflict_loop, daemon=True).start()
 
     server = ThreadingHTTPServer(("0.0.0.0", args.port), make_handler(sim, args.verbose))
     print(f"[piaware-sim] serving http://localhost:{args.port}/data/aircraft.json")

@@ -354,7 +354,20 @@ async function lookup() {
     fillName(fp.dst, 'dst-name');
     fillAircraftInfo(fp.hex);
     if (window._liveInterval) clearInterval(window._liveInterval);
-    window._liveInterval = setInterval(() => fillAircraftInfo(fp.hex), 5000);
+    // Refresh flightplan (wpt_idx, rwy, phase) every 10s so next-fix stays current
+    const refreshFp = async () => {
+      try {
+        const r = await fetch(`/api/flightplan/hex/${encodeURIComponent(fp.hex)}`);
+        if (r.ok) {
+          const updated = await r.json();
+          fp.next_wpt_idx = updated.next_wpt_idx;
+          fp.last_wpt_idx = updated.last_wpt_idx;
+          fp.phase = updated.phase;
+          fp.rwy = updated.rwy;
+        }
+      } catch {}
+    };
+    window._liveInterval = setInterval(async () => { await refreshFp(); fillAircraftInfo(fp.hex); }, 5000);
   } catch (e) {
     result.innerHTML = `<div class="error-msg">Could not reach simulator.<br><small>${e.message}</small></div>`;
   } finally {
@@ -370,16 +383,133 @@ function renderFlightplan(fp) {
   const dist = haversinNm(fp.dep_lat, fp.dep_lon, fp.dst_lat, fp.dst_lon);
 
   let waypointHTML = '';
-  if (fp.waypoints && fp.waypoints.length > 0) {
-    const rows = fp.waypoints.map((w, i) =>
-      `<tr><td>${i + 1}</td><td>${w.id}</td><td>${w.lat.toFixed(4)}</td><td>${w.lon.toFixed(4)}</td></tr>`
-    ).join('');
+  const sidWpts = fp.sid_waypoints || [];
+  const enrouteWpts = fp.waypoints || [];
+  const starWpts = fp.star_waypoints || [];
+  if (sidWpts.length > 0 || enrouteWpts.length > 0 || starWpts.length > 0) {
+    const allWpts = [
+      ...sidWpts.map(w => ({...w, seg: 'sid'})),
+      ...enrouteWpts.map(w => ({...w, seg: 'enroute'})),
+      ...starWpts.map(w => ({...w, seg: 'star'}))
+    ];
+
+    // ETA: find nearest fix to aircraft, then accumulate distance forward
+    const acLat = fp.ac_lat, acLon = fp.ac_lon, acGs = fp.ac_gs || 0;
+    const hasEta = acLat != null && acGs > 50;
+    let closestIdx = 0, closestDist = Infinity;
+    if (hasEta) {
+      allWpts.forEach((w, i) => {
+        const d = haversinNm(acLat, acLon, w.lat, w.lon);
+        if (d < closestDist) { closestDist = d; closestIdx = i; }
+      });
+    }
+    // cumulative remaining nm from aircraft to each fix (null = already passed)
+    const cumDist = allWpts.map((w, i) => {
+      if (!hasEta || i < closestIdx) return null;
+      if (i === closestIdx) return haversinNm(acLat, acLon, w.lat, w.lon);
+      let d = haversinNm(acLat, acLon, allWpts[closestIdx].lat, allWpts[closestIdx].lon);
+      for (let j = closestIdx; j < i; j++)
+        d += haversinNm(allWpts[j].lat, allWpts[j].lon, allWpts[j+1].lat, allWpts[j+1].lon);
+      return d;
+    });
+
+    // Section divider rows
+    function segHeader(seg, name) {
+      if (seg === 'sid')
+        return `<tr><td colspan="8" style="padding:6px 4px 2px;font-size:0.75em;font-weight:700;letter-spacing:0.08em;color:#38bdf8;border-bottom:1px solid rgba(56,189,248,0.25);">▸ ${name} &nbsp;<span style="font-weight:400;opacity:0.6;">Standard Instrument Departure</span></td></tr>`;
+      if (seg === 'enroute')
+        return `<tr><td colspan="8" style="padding:6px 4px 2px;font-size:0.75em;font-weight:700;letter-spacing:0.08em;color:var(--muted);border-bottom:1px solid rgba(255,255,255,0.08);">▸ ENROUTE</td></tr>`;
+      if (seg === 'star')
+        return `<tr><td colspan="8" style="padding:6px 4px 2px;font-size:0.75em;font-weight:700;letter-spacing:0.08em;color:var(--yellow);border-bottom:1px solid rgba(210,153,34,0.25);">▸ ${name} &nbsp;<span style="font-weight:400;opacity:0.6;">Standard Terminal Arrival Route</span></td></tr>`;
+      return '';
+    }
+
+    const hasSidProc = !!fp.sid;
+    const hasStarProc = !!fp.star;
+    let lastSeg = null;
+    const rows = allWpts.map((w, i) => {
+      const prevLat = i === 0 ? fp.dep_lat : allWpts[i-1].lat;
+      const prevLon = i === 0 ? fp.dep_lon : allWpts[i-1].lon;
+      const legNm = haversinNm(prevLat, prevLon, w.lat, w.lon);
+      const legStr = legNm < 10 ? legNm.toFixed(1) : Math.round(legNm);
+      const φ1b = prevLat * Math.PI / 180, φ2b = w.lat * Math.PI / 180;
+      const dλb = (w.lon - prevLon) * Math.PI / 180;
+      const brgDeg = (Math.atan2(Math.sin(dλb) * Math.cos(φ2b),
+                      Math.cos(φ1b) * Math.sin(φ2b) - Math.sin(φ1b) * Math.cos(φ2b) * Math.cos(dλb))
+                     * 180 / Math.PI + 360) % 360;
+      const brgStr = Math.round(brgDeg) + '°';
+      const isSid = w.seg === 'sid';
+      const isStar = w.seg === 'star';
+      const isEnroute = w.seg === 'enroute';
+      const isPast = hasEta && i < closestIdx;
+      const color = isSid ? '#38bdf8' : isStar ? 'var(--yellow)' : '';
+      const bg = isSid ? 'background:rgba(56,189,248,0.07);' : isStar ? 'background:rgba(210,153,34,0.08);' : '';
+      const segColor = isSid ? '#38bdf8' : isStar ? 'var(--yellow)' : 'var(--muted)';
+      const opacity = isPast ? 'opacity:0.4;' : '';
+      let etaCell = `<td style="color:var(--muted);font-size:0.8em;text-align:right;">—</td>`;
+      if (hasEta && cumDist[i] != null) {
+        const hrs = cumDist[i] / acGs;
+        const mins = Math.round(hrs * 60);
+        const etaTime = new Date(Date.now() + hrs * 3600000);
+        const hh = etaTime.getUTCHours().toString().padStart(2,'0');
+        const mm = etaTime.getUTCMinutes().toString().padStart(2,'0');
+        const minStr = mins < 60 ? `${mins}m` : `${Math.floor(mins/60)}h${(mins%60).toString().padStart(2,'0')}m`;
+        etaCell = `<td style="font-size:0.8em;text-align:right;" title="${minStr} away">${hh}:${mm}z</td>`;
+      }
+      let header = '';
+      if (w.seg !== lastSeg) {
+        // If first segment is enroute and there's a SID with no common-route waypoints, show SID header first
+        if (isEnroute && lastSeg === null && hasSidProc && sidWpts.length === 0)
+          header += segHeader('sid', fp.sid);
+        header += segHeader(w.seg, isSid ? fp.sid : isStar ? fp.star : '');
+        lastSeg = w.seg;
+      }
+      return header + `<tr style="${bg}${opacity}">
+        <td>${i+1}</td>
+        <td style="${color?`color:${color};font-weight:600`:''}">${w.id}</td>
+        <td>${w.lat.toFixed(4)}</td>
+        <td>${w.lon.toFixed(4)}</td>
+        <td style="color:var(--muted);font-size:0.85em;text-align:right;">${legStr} nm</td>
+        <td style="color:var(--muted);font-size:0.85em;text-align:right;">${brgStr}</td>
+        ${etaCell}
+        <td style="color:${segColor};font-size:0.8em;">${isSid?(fp.sid||'SID'):isStar?(fp.star||'STAR'):'En Route'}</td>
+      </tr>`;
+    }).join('');
+    // Departure airport row (index 0)
+    const depRow = `<tr style="opacity:0.5;">
+      <td>0</td>
+      <td style="font-weight:700;">${fp.dep}</td>
+      <td>${(fp.dep_lat||0).toFixed(4)}</td>
+      <td>${(fp.dep_lon||0).toFixed(4)}</td>
+      <td style="color:var(--muted);font-size:0.85em;text-align:right;">—</td>
+      <td style="color:var(--muted);font-size:0.85em;text-align:right;">—</td>
+      <td style="color:var(--muted);font-size:0.8em;text-align:right;">—</td>
+      <td style="color:var(--muted);font-size:0.8em;">Origin</td>
+    </tr>`;
+    // Arrival airport row (last)
+    const lastWpt = allWpts[allWpts.length - 1];
+    const arrLeg = lastWpt ? Math.round(haversinNm(lastWpt.lat, lastWpt.lon, fp.dst_lat, fp.dst_lon)) : '—';
+    const arrRow = `<tr style="opacity:0.5;">
+      <td>${allWpts.length + 1}</td>
+      <td style="font-weight:700;">${fp.dst}</td>
+      <td>${(fp.dst_lat||0).toFixed(4)}</td>
+      <td>${(fp.dst_lon||0).toFixed(4)}</td>
+      <td style="color:var(--muted);font-size:0.85em;text-align:right;">${arrLeg} nm</td>
+      <td style="color:var(--muted);font-size:0.85em;text-align:right;">—</td>
+      <td style="color:var(--muted);font-size:0.8em;text-align:right;">—</td>
+      <td style="color:var(--muted);font-size:0.8em;">Destination</td>
+    </tr>`;
+    const total = allWpts.length;
+    const badges = [
+      sidWpts.length ? `<span style="color:#38bdf8">${sidWpts.length} departure</span>` : (hasSidProc ? `<span style="color:#38bdf8">${fp.sid}</span>` : ''),
+      starWpts.length ? `<span style="color:var(--yellow)">${starWpts.length} arrival</span>` : (hasStarProc ? `<span style="color:var(--yellow)">${fp.star}</span>` : '')
+    ].filter(Boolean).join(' · ');
     waypointHTML = `
       <div class="card wpt-section">
-        <h3>Waypoints (${fp.waypoints.length})</h3>
+        <h3>Waypoints (${total}${badges ? ` · ${badges}` : ''})</h3>
         <table class="wpt-table">
-          <thead><tr><th>#</th><th>Fix</th><th>Lat</th><th>Lon</th></tr></thead>
-          <tbody>${rows}</tbody>
+          <thead><tr><th>#</th><th>Fix</th><th>Lat</th><th>Lon</th><th style="text-align:right;">Leg</th><th style="text-align:right;">Brg</th><th style="text-align:right;">ETA (Z)</th><th>Segment</th></tr></thead>
+          <tbody>${depRow}${rows}${arrRow}</tbody>
         </table>
       </div>`;
   }
@@ -399,7 +529,7 @@ function renderFlightplan(fp) {
         </div>
         <div class="arrow">→</div>
         <div class="airport">
-          <div class="icao"><a href="arrival-sequence.html?airport=${fp.dst}" style="color:inherit;text-decoration:none;" title="Arrivals at ${fp.dst}">${fp.dst}</a></div>
+          <div class="icao"><a href="arrival-sequence.html?airport=${fp.dst}" style="color:inherit;text-decoration:none;" title="Arrivals at ${fp.dst}">${fp.dst}</a>${fp.rwy ? `<span style="font-size:0.65rem;margin-left:6px;color:var(--green);background:rgba(63,185,80,0.12);padding:2px 6px;border-radius:4px;font-weight:600;">RWY ${fp.rwy}</span>` : ''}</div>
           <div class="apt-name" id="dst-name" style="font-size:0.75em;color:#666;margin-top:2px;"></div>
           <div class="label">Destination</div>
         </div>
@@ -430,10 +560,12 @@ function renderFlightplan(fp) {
         ${fp.sid ? `<div class="meta-item"><div class="key">SID</div><div class="val proc-name">${fp.sid}${fp.sid_alt ? `<span class="proc-alt"> ↑ ${fp.sid_alt}</span>` : ''}</div></div>` : ''}
         ${fp.star ? `<div class="meta-item"><div class="key">STAR</div><div class="val proc-name">${fp.star}${fp.star_alt ? `<span class="proc-alt"> ↓ ${fp.star_alt}</span>` : ''}</div></div>` : ''}
         ${fp.msa ? `<div class="meta-item"><div class="key">MSA</div><div class="val" style="color:var(--yellow);font-family:monospace;">${fp.msa} ft</div></div>` : ''}
+        ${fp.dep_time ? `<div class="meta-item"><div class="key">Departed</div><div class="val" style="font-family:monospace;">${fmtUtc(fp.dep_time * 1000)}z</div></div>` : ''}
+        ${(fp.ac_lat != null && fp.ac_gs > 50) ? (() => { const remNm = haversinNm(fp.ac_lat, fp.ac_lon, fp.dst_lat, fp.dst_lon); const etaMs = Date.now() + remNm / fp.ac_gs * 3600000; return `<div class="meta-item"><div class="key">Arrival ETA</div><div class="val" style="font-family:monospace;color:var(--yellow);">${fmtUtc(etaMs)}z</div></div>`; })() : ''}
       </div>
 
       <div id="flight-info-block"></div>
-      <div class="route-string">${fp.route}</div>
+      <div class="route-string">${fp.route_block || fp.route}</div>
       <div style="margin-top:8px;display:flex;gap:16px;flex-wrap:wrap;">
         <a href="https://www.flightaware.com/analysis/route.rvt?origin=${fp.dep}&destination=${fp.dst}"
            target="_blank" rel="noopener"
@@ -441,7 +573,10 @@ function renderFlightplan(fp) {
            onmouseover="this.style.opacity='1'" onmouseout="this.style.opacity='0.8'">
           ↗ FlightAware routes ${fp.dep}→${fp.dst}
         </a>
-        <a href="https://skyvector.com/?fpl=${encodeURIComponent(fp.route)}"
+        <a href="https://skyvector.com/?fpl=${encodeURIComponent((() => {
+          const all = [fp.dep, ...(fp.sid_waypoints||[]).map(w=>w.id), ...(fp.waypoints||[]).map(w=>w.id), ...(fp.star_waypoints||[]).map(w=>w.id), fp.dst];
+          return all.filter((id, i) => i === 0 || id !== all[i-1]).join(' ');
+        })())}"
            target="_blank" rel="noopener"
            style="font-size:0.75rem;color:var(--accent);text-decoration:none;opacity:0.8;"
            onmouseover="this.style.opacity='1'" onmouseout="this.style.opacity='0.8'">
@@ -570,7 +705,12 @@ function wptInfo(ac, fp) {
   let next = null;
   if (nextTarget) {
     const dist = haversinNm(ac.lat, ac.lon, nextTarget.lat, nextTarget.lon);
-    next = { id: nextTarget.id, dist: Math.round(dist), eta: fmtEtaSecs(dist, ac.gs) };
+    const φ1 = ac.lat * Math.PI / 180, φ2 = nextTarget.lat * Math.PI / 180;
+    const dλ = (nextTarget.lon - ac.lon) * Math.PI / 180;
+    const brg = (Math.atan2(Math.sin(dλ) * Math.cos(φ2),
+                  Math.cos(φ1) * Math.sin(φ2) - Math.sin(φ1) * Math.cos(φ2) * Math.cos(dλ))
+                 * 180 / Math.PI + 360) % 360;
+    next = { id: nextTarget.id, dist: Math.round(dist), eta: fmtEtaSecs(dist, ac.gs), brg: Math.round(brg) };
   }
 
   return { last, lastAwy, next, nextAwy };
@@ -620,7 +760,7 @@ function renderFlightInfo(ac, fp) {
       <div class="fi-cell">
         <div class="fi-label">Next Fix</div>
         <div class="fi-value" style="font-size:0.9rem;color:var(--green)">${next ? next.id : '—'}${nextAwy ? `<span style="font-size:0.65rem;margin-left:4px;color:var(--accent);background:rgba(88,166,255,0.1);padding:1px 4px;border-radius:3px;">${nextAwy}</span>` : ''}</div>
-        <div class="fi-unit">${next ? next.dist + ' nm' : ''}</div>
+        <div class="fi-unit">${next ? next.dist + ' nm' : ''}${next && next.brg != null ? ` · ${next.brg}°` : ''}</div>
       </div>
       <div class="fi-cell" style="grid-column:span 3;">
         <div class="fi-label">ETA Next Fix</div>
@@ -632,6 +772,11 @@ function renderFlightInfo(ac, fp) {
 
 function toTitleCase(s) {
   return s.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+}
+
+function fmtUtc(ms) {
+  const d = new Date(ms);
+  return d.getUTCHours().toString().padStart(2,'0') + ':' + d.getUTCMinutes().toString().padStart(2,'0');
 }
 
 function haversinNm(lat1, lon1, lat2, lon2) {

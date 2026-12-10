@@ -1382,7 +1382,9 @@ const fetchData = async () => {
             let airlineLogo = null;
             if (airlineCode && airlineDb[airlineCode]) {
                 const airlineData = airlineDb[airlineCode];
-                airlineLogo = typeof airlineData === 'string' ? null : airlineData.logo;
+                airlineLogo = typeof airlineData === 'string'
+                    ? `/api/v2logos/${airlineCode}`
+                    : (airlineData.logo || `/api/v2logos/${airlineCode}`);
             }
 
             return {
@@ -1592,7 +1594,8 @@ async function initialize() {
         trackerStartTime,
         receiver_lat,
         receiver_lon,
-        sectorAltitudeRecords
+        sectorAltitudeRecords,
+        serverStart: trackerStartTime,
     });
     // Use BUCKET_NAME for read-only (historical) endpoints, WRITE_BUCKET_NAME for write endpoints
     setupApiRoutes(app, s3, BUCKET_NAME, WRITE_BUCKET_NAME, getInMemoryState, globalCache, positionCache); // Pass positionCache for fast position lookups

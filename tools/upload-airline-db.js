@@ -5,14 +5,14 @@ const s3 = new S3Client({
     endpoint: 'http://localhost:9000',
     region: 'us-east-1',
     credentials: {
-        accessKeyId: 'minioadmin',
-        secretAccessKey: 'minioadmin123',
+        accessKeyId: 'airsquawk-admin',
+        secretAccessKey: 'FN89Bw4u64b8eblfQ0Jw5mDwJW74qBok',
     },
     forcePathStyle: true,
 });
 
 const BUCKET_NAME = 'aircraft-data';
-const FILE_PATH = 'C:/Users/chris/aircraft-dashboard-new/airline_database.json';
+const FILE_PATH = require('path').join(__dirname, '..', 'airline_database.json');
 const OBJECT_KEY = 'airline_database.json';
 
 async function uploadFile() {

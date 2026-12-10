@@ -68,7 +68,7 @@ module.exports = {
 
     // --- Background Job Intervals (milliseconds) ---
     backgroundJobs: {
-        fetchDataInterval: 1000,                       // Fetch live aircraft data every 1 second
+        fetchDataInterval: 2000,                       // Fetch live aircraft data every 2 seconds
         saveStateInterval: 30 * 1000,                  // Save state every 30 seconds
         saveAircraftDataInterval: 60 * 1000,           // Save aircraft data to S3 every 1 minute
         buildFlightsInterval: 120 * 1000,              // Build flights from S3 every 2 minutes

@@ -1,0 +1,267 @@
+{
+  "_comment": "Airport networks per airline ICAO callsign prefix. Flights are constrained to pairs within the same airline's served airports.",
+  "AAL": {
+    "name": "American Airlines",
+    "airports": [
+      "KDFW","KCLT","KPHX","KMIA","KORD","KLAX","KPHL","KDCA","KJFK","KLGA",
+      "KBOS","KDEN","KDTW","KEWR","KFLL","KIAD","KIAH","KLAS","KMCO","KMSP",
+      "KMSY","KPDX","KRDU","KSAN","KSEA","KSFO","KSLC","KTPA","KATL","KBWI",
+      "KCLE","KCMH","KIND","KMDW","KMEM","KOAK","KPIT","KSJC","KSTL","KAUS",
+      "KBNA","KBUF","KCLT","KDAY","KELP","KGNV","KGRR","KHOU","KICT","KJAX",
+      "KJAN","KLBB","KLIT","KMCI","KMKE","KOKC","KOMA","KONT","KPBI","KPVD",
+      "KRSW","KSAT","KSDF","KTUL","KSMF","KSNA","KRNO","KABQ","KBHM","KCRP",
+      "KDSM","KFAT","KGSP","KHSV","KHPN","KLEX","KMOB","KMOD","KMSN","KORF",
+      "KPNS","KSAV","KSBN","KSGF","KTYS","KCOS","KBOI","KBUR","KHOB"
+    ]
+  },
+  "DAL": {
+    "name": "Delta Air Lines",
+    "airports": [
+      "KATL","KDTW","KMSP","KSLC","KSEA","KBOS","KJFK","KLAX","KLGA","KCVG",
+      "KORD","KEWR","KDEN","KIAH","KLAS","KMCO","KFLL","KPHL","KSAN","KSFO",
+      "KDCA","KIAD","KTPA","KMIA","KPHX","KMSY","KRDU","KCLT","KBWI","KAUS",
+      "KBNA","KBUF","KCLE","KCMH","KIND","KMEM","KOAK","KPIT","KSJC","KSTL",
+      "KBHM","KCMH","KELP","KGNV","KGRR","KHOU","KICT","KJAX","KJAN","KLIT",
+      "KMCI","KMKE","KOKC","KOMA","KONT","KPBI","KPVD","KRSW","KSAT","KSDF",
+      "KTUL","KSMF","KSNA","KRNO","KABQ","KDAY","KFAT","KGSP","KHSV","KLEX",
+      "KMOB","KMSN","KPNS","KSAV","KTYS","KCOS","KBOI","KPDX","KDAL","KMDW"
+    ]
+  },
+  "UAL": {
+    "name": "United Airlines",
+    "airports": [
+      "KORD","KDEN","KIAH","KEWR","KIAD","KSFO","KLAX","KATL","KDTW","KMSP",
+      "KJFK","KBOS","KSEA","KLAS","KMCO","KFLL","KPHL","KSAN","KSLC","KTPA",
+      "KMIA","KPHX","KMSY","KRDU","KCLT","KBWI","KAUS","KBNA","KBUF","KCLE",
+      "KCMH","KIND","KMEM","KOAK","KPIT","KSJC","KSTL","KDCA","KBHM","KELP",
+      "KGNV","KGRR","KHOU","KICT","KJAX","KJAN","KLIT","KMCI","KMKE","KOKC",
+      "KOMA","KONT","KPBI","KPVD","KRSW","KSAT","KSDF","KTUL","KSMF","KSNA",
+      "KRNO","KABQ","KDAY","KFAT","KGSP","KLEX","KMSN","KSAV","KTYS","KCOS",
+      "KBOI","KPDX","KDAL","KMDW","KLGB","KSJD","KBUR","KHOB"
+    ]
+  },
+  "SWA": {
+    "name": "Southwest Airlines",
+    "airports": [
+      "KATL","KAUS","KBDL","KBHM","KBNA","KBOI","KBUF","KBWI","KCAK","KCLE",
+      "KCLT","KCMH","KCOS","KCRP","KDAL","KDAY","KDEN","KDFW","KDSM","KELP",
+      "KEWR","KFLL","KGEG","KGNV","KGRR","KHOU","KIAD","KICT","KIND","KJAX",
+      "KJAN","KLAX","KLBB","KLIT","KLAS","KMCI","KMCO","KMEM","KMIA","KMKE",
+      "KMRY","KMSP","KMSY","KOKC","KOMA","KONT","KPBI","KPDX","KPHL","KPHX",
+      "KPIT","KPVD","KRDU","KRNO","KRSW","KSAN","KSAT","KSDF","KSEA","KSJC",
+      "KSLC","KSMF","KSNA","KSTL","KTPA","KTUL","KVPS","KMDW","KBUR","KFAT",
+      "KABE","KHOB"
+    ]
+  },
+  "ASA": {
+    "name": "Alaska Airlines",
+    "airports": [
+      "KSEA","KPDX","KSFO","KLAX","KSAN","KLAS","KPHX","KSLC","KDEN","KBOI",
+      "KGEG","KSNA","KSMF","KSJC","KOAK","KONT","KBUR","KFAT","KRNO","KORD",
+      "KJFK","KBOS","KEWR","KDCA","KIAD","KATL","KMDW","KPHX","KMCO","KFLL",
+      "KMIA","KTPA","KAUS","KHOU","KIAH","KDAL","KSAT","KDFW","KCOS","KPDX",
+      "KABQ","KBIL","KBZN","KELP","KFCA","KGEG","KHLN","KMSO","KPSC","KRDM",
+      "KSMF","KSJD","KYKM","PANC","PAJN","KBWI","KCLT","KRDU","KIND","KMSP",
+      "KMSY","KPVD","KRNO","KSDF","KSTL","KTUL"
+    ]
+  },
+  "JBU": {
+    "name": "JetBlue Airways",
+    "airports": [
+      "KJFK","KBOS","KFLL","KMCO","KLAX","KLGB","KEWR","KDCA","KIAD","KSFO",
+      "KAUS","KBWI","KDEN","KDTW","KLAS","KMDW","KMIA","KMSP","KORD","KPHX",
+      "KPIT","KRSW","KSAN","KSAT","KSEA","KSLC","KSTL","KTPA","KRDU","KPHL",
+      "KPVD","KBUF","KBDL","KCLE","KIND","KSMF","KSNA","KSJC","KOAK","KONT",
+      "KPDX","KGNV","KJAX","KPBI","KMSY","KABQ","KBUR","KFAT"
+    ]
+  },
+  "NKS": {
+    "name": "Spirit Airlines",
+    "airports": [
+      "KFLL","KMCO","KATL","KDFW","KLAX","KLAS","KORD","KEWR","KPHX","KDEN",
+      "KIAH","KBOS","KMIA","KDTW","KMSP","KSFO","KCLT","KBWI","KJFK","KTPA",
+      "KRSW","KPBI","KMSY","KAUS","KSAT","KRDU","KSAN","KPIT","KSEA","KSLC",
+      "KIND","KCMH","KBUF","KSTL","KMEM","KONT","KSMF","KSNA","KSJC","KOAK",
+      "KPDX","KABQ","KBNA","KCLE","KDAY","KHOU","KJAX","KMCI","KOKC","KPVD"
+    ]
+  },
+  "FFT": {
+    "name": "Frontier Airlines",
+    "airports": [
+      "KDEN","KATL","KAUS","KBNA","KBOS","KBUF","KBWI","KCLT","KCMH","KCLE",
+      "KDAL","KDAY","KDFW","KDTW","KEWR","KFLL","KGRR","KHOU","KIAD","KIND",
+      "KJAX","KJFK","KLAS","KLAX","KLIT","KMCI","KMCO","KMEM","KMIA","KMKE",
+      "KMDW","KMSP","KMSY","KOKC","KOMA","KONT","KPHX","KPHL","KPIT","KPVD",
+      "KRDU","KRNO","KRSW","KSAN","KSAT","KSDF","KSEA","KSJC","KSLC","KSMF",
+      "KSNA","KSTL","KTPA","KTUL","KABQ","KBHM","KBOI","KBUR","KCOS","KGNV"
+    ]
+  },
+  "SKW": {
+    "name": "SkyWest Airlines",
+    "airports": [
+      "KATL","KBOI","KBZN","KCOS","KDEN","KDFW","KDTW","KEUG","KFCA","KFSD",
+      "KGCC","KGEG","KGJT","KGRI","KHLN","KIAD","KIAH","KIND","KJAC","KJAC",
+      "KJLN","KLAX","KLEX","KLGB","KMCI","KMCO","KMFR","KMMH","KMSO","KMSP",
+      "KOAK","KORD","KPDX","KPIH","KPSM","KRDM","KRDD","KSBA","KSEA","KSFB",
+      "KSFO","KSGF","KSJC","KSLC","KSMF","KSNA","KSTL","KTUS","KTWF","KYKM",
+      "KABQ","KAST","KBIS","KBTM","KCOD","KELA","KFAR","KGFK","KGDV","KIDA",
+      "KILG","KIMM","KLND","KLSE","KLWB","KLWS","KMLF","KMQT","KPGA","KRKS",
+      "KSCK","KSUN","KTVL","KUIL","KVYS","KWYS"
+    ]
+  },
+  "RPA": {
+    "name": "Republic Airways",
+    "airports": [
+      "KATL","KBOS","KBWI","KCLT","KCMH","KCLE","KDCA","KDEN","KDTW","KEWR",
+      "KFLL","KIAD","KIAH","KIND","KJFK","KLAS","KLAX","KLGA","KMCI","KMCO",
+      "KMEM","KMIA","KMDW","KMSP","KORD","KPHL","KPHX","KPIT","KRDU","KSAN",
+      "KSAT","KSDF","KSEA","KSJC","KSLC","KSTL","KTPA","KAUS","KBNA","KBUF",
+      "KDAY","KGNV","KGRR","KHOU","KICT","KJAX","KMKE","KOKC","KPBI","KPVD",
+      "KRSW","KTUL","KSMF","KSNA","KRNO","KABQ"
+    ]
+  },
+  "ENY": {
+    "name": "Envoy Air",
+    "airports": [
+      "KDFW","KMIA","KORD","KPHX","KJFK","KLAX","KBOS","KEWR","KDCA","KIAD",
+      "KATL","KBWI","KCLT","KCMH","KCLE","KDEN","KDTW","KFLL","KIAH","KIND",
+      "KLAS","KMCO","KMEM","KMSP","KMSY","KPDX","KRDU","KSAN","KSAT","KSDF",
+      "KSEA","KSLC","KSTL","KTPA","KAUS","KBNA","KBUF","KDAY","KGNV","KGRR",
+      "KHOU","KICT","KJAX","KJAN","KLIT","KMCI","KMKE","KOKC","KOMA","KONT",
+      "KPBI","KPVD","KRSW","KTUL","KRNO","KABQ","KBHM","KCOS","KLEX","KMSN"
+    ]
+  },
+  "FDX": {
+    "name": "FedEx Express",
+    "airports": [
+      "KMEM","KOAK","KIND","KIAD","KJFK","KLAX","KORD","KATL","KDFW","KDEN",
+      "KSEA","KSFO","KBOS","KEWR","KMIA","KPHX","KPIT","KRDU","KSLC","KSTL",
+      "KTPA","KBWI","KCLT","KCMH","KCLE","KDTW","KMSP","KMSY","KSAN","KSAT",
+      "KAUS","KBNA","KHOU","KIAH","KJAX","KMCI","KMKE","KOKC","KPDX","KSJC",
+      "KSMF","KSNA","KABQ","KBHM","KBUF","KCOS","KDAY","KFAT","KGNV","KGRR",
+      "KICT","KJAN","KLEX","KLIT","KMOB","KMSN","KPBI","KPNS","KPVD","KRSW",
+      "KSAV","KSDF","KSGF","KTUL","KTYS","KVPS"
+    ]
+  },
+  "UPS": {
+    "name": "UPS Airlines",
+    "airports": [
+      "KSDF","KMIA","KATL","KORD","KDFW","KLAX","KEWR","KJFK","KBOS","KSEA",
+      "KSFO","KIAD","KPHX","KDEN","KDTW","KMSP","KCLT","KPIT","KBWI","KSLC",
+      "KRDU","KSTL","KTPA","KMCO","KFLL","KIND","KMEM","KMSY","KSAN","KSAT",
+      "KAUS","KBNA","KHOU","KIAH","KJAX","KMCI","KMKE","KOKC","KPDX","KSJC",
+      "KSMF","KSNA","KABQ","KBUF","KCOS","KDAY","KFAT","KGNV","KGRR","KICT",
+      "KLAN","KLEX","KLIT","KMOB","KMSN","KPBI","KPNS","KPVD","KRSW","KSAV",
+      "KSGF","KTUL","KTYS","KCMH","KCLE","KDAL","KMDW"
+    ]
+  },
+  "ACA": {
+    "name": "Air Canada",
+    "airports": [
+      "CYYZ","CYVR","CYYC","CYUL","CYEG","CYWG","CYOW","CYQB","CYXU","CYHZ",
+      "KJFK","KEWR","KBOS","KORD","KDEN","KLAX","KSFO","KLAS","KSEA","KATL",
+      "KDFW","KIAD","KPHX","KMCO","KFLL","KMIA","KSLC","KSAN","KPIT","KDTW",
+      "KMSP","KBWI","KDCA","KCLT","KRDU","KSTL","KTPA","KAUS","KHOU","KIAH",
+      "KMCI","KMKE","KPDX","KSJC","KSMF","KSNA","KBNA","KABQ","KCOS","KRNO"
+    ]
+  },
+  "RYR": {
+    "name": "Ryanair",
+    "airports": [
+      "EGSS","EIDW","EDDB","LEMD","LEBL","LFPN","LIRF","LSZH","EHAM","EKCH",
+      "EPWA","LKPR","LHBP","LROP","LGAV","LTBA","UKBB","LZIB","LDZA","LJLJ",
+      "LYBE","LWSK","BKPR","EYVI","EETN","EVRA","ELLX","EBCI","EBOS","LCPH",
+      "GCLP","GCFV","GCTS","GCXO","LPPT","LPPR","LPFR","LEAL","LEPA","LEMG",
+      "LEZL","LEBG","LEVD","LXGB","LGKO","LGRP","LGSK","LGKR","LGSM","LGHI"
+    ]
+  },
+  "HAL": {
+    "name": "Hawaiian Airlines",
+    "airports": [
+      "PHNL","PHOG","PHKO","PHLI","PHTO","PHJH","KLAX","KSFO","KSAN","KSEA",
+      "KPDX","KLAS","KPHX","KSLC","KDEN","KORD","KJFK","KEWR","KBOS","KATL",
+      "KDFW","KDTW","KMSP","KOAK","KSJC","KSNA","KSMF","KONT","KBUR","KRNO"
+    ]
+  },
+  "SUN": {
+    "name": "Sun Country Airlines",
+    "airports": [
+      "KMSP","KATL","KAUS","KBOS","KBWI","KCLT","KDEN","KDFW","KDTW","KEWR",
+      "KFLL","KIAH","KIND","KJAX","KJFK","KLAS","KLAX","KMCI","KMCO","KMEM",
+      "KMIA","KMSY","KORD","KPDX","KPHX","KPIT","KRDU","KSAN","KSAT","KSDF",
+      "KSEA","KSJC","KSLC","KSMF","KSNA","KSTL","KTPA","KPBI","KABQ","KCOS",
+      "KBNA","KBOI","KBUF","KCLE","KHOU","KMKE","KOKC","KPVD","KRSW","KTUL"
+    ]
+  },
+  "G4": {
+    "name": "Allegiant Air",
+    "airports": [
+      "KLAS","KSFB","KFLL","KPHX","KPIE","KMCO","KATL","KAAZ","KABE","KABQ",
+      "KACK","KAVL","KBGR","KBHM","KBIS","KBTV","KBWI","KCID","KCOS","KCVG",
+      "KDLH","KFNT","KFSD","KGNV","KGSO","KGRB","KGYY","KHTS","KHUF","KIND",
+      "KJAX","KJLN","KLAL","KLEX","KLIT","KLSE","KLTS","KMFR","KMHT","KMKG",
+      "KMQT","KMRY","KMSP","KMYR","KOMA","KPBG","KPGA","KPIT","KPVD","KRDD",
+      "KRKS","KSAV","KSBA","KSBY","KSCK","KSFB","KSGF","KSHV","KSIF","KSLC",
+      "KSLN","KSMF","KSSM","KSTL","KSTS","KSWF","KTOL","KTUP","KTYS","KVLD"
+    ]
+  },
+  "EDV": {
+    "name": "Endeavor Air",
+    "airports": [
+      "KATL","KBOS","KBWI","KCLT","KCMH","KCLE","KDCA","KDEN","KDTW","KEWR",
+      "KFLL","KIAD","KIND","KJFK","KLAS","KLAX","KLGA","KMCI","KMCO","KMEM",
+      "KMIA","KMSP","KORD","KPHX","KPIT","KRDU","KSAN","KSAT","KSDF","KSEA",
+      "KSJC","KSLC","KSTL","KTPA","KAUS","KBNA","KBUF","KDAY","KGRR","KHOU",
+      "KIAH","KICT","KJAX","KMKE","KOKC","KPDX","KPVD","KRSW","KTUL","KABQ"
+    ]
+  },
+  "WJA": {
+    "name": "WestJet",
+    "airports": [
+      "CYYC","CYVR","CYYZ","CYUL","CYEG","CYWG","CYQB","CYOW","CYHZ","CYXU",
+      "KJFK","KEWR","KBOS","KORD","KLAX","KSFO","KLAS","KPHX","KMCO","KFLL",
+      "KATL","KDFW","KSLC","KSAN","KPIT","KDTW","KMSP","KDCA","KCLT","KRDU",
+      "KAUS","KHOU","KIAH","KMCI","KPDX","KSJC","KSMF","KSNA","KBNA","KABQ"
+    ]
+  },
+  "PAL": {
+    "name": "Philippine Airlines",
+    "airports": [
+      "RPLL","RPMZ","RPMD","RPMC","RPLB","RPLC","RPLO","RPLM","RPLN","RPLP",
+      "RPMP","RPMR","RPMN","RPMO","RPMQ","RPLQ","RPLR","RPLS","RPLT","RPLU",
+      "KLAX","KSFO","KSEA","KJFK","KEWR","KORD","KATL","KLAS","KPHX","KDEN"
+    ]
+  },
+  "QFA": {
+    "name": "Qantas",
+    "airports": [
+      "YSSY","YMML","YBBN","YPPH","YPAD","YBCG","YWLM","YMEN","YMLT","YBTL",
+      "KLAX","KSFO","KDFW","KJFK","KEWR","KORD","KDEN","KLAS","KPHX","KATL"
+    ]
+  },
+  "BAW": {
+    "name": "British Airways",
+    "airports": [
+      "EGLL","EGKK","EGGD","EGCC","EGPH","EGPD","EGBB","EGHI","EGNT","EGNX",
+      "KJFK","KEWR","KBOS","KORD","KLAX","KSFO","KIAD","KDFW","KATL","KDEN",
+      "KLAS","KPHX","KMCO","KFLL","KMIA","KSLC","KSAN","KPIT","KDTW","KMSP"
+    ]
+  },
+  "DLH": {
+    "name": "Lufthansa",
+    "airports": [
+      "EDDF","EDDM","EDDB","EDDL","EDDH","EDDS","EDDN","EDDV","EDDC","EDDP",
+      "KJFK","KEWR","KBOS","KORD","KLAX","KSFO","KIAD","KDFW","KATL","KDEN",
+      "KLAS","KPHX","KMCO","KFLL","KMIA","KSLC","KSAN","KPIT","KDTW","KMSP",
+      "KMDW","KSTL","KSJC","KSNA","KSMF","KABQ","KCOS","KBNA","KMCI","KPDX"
+    ]
+  },
+  "AFR": {
+    "name": "Air France",
+    "airports": [
+      "LFPG","LFPO","LFML","LFLL","LFBO","LFMN","LFSB","LFRS","LFBD","LFRB",
+      "KJFK","KEWR","KBOS","KORD","KLAX","KSFO","KIAD","KDFW","KATL","KDEN",
+      "KLAS","KMCO","KMIA","KSLC","KSAN","KDTW","KMSP","KMDW","KSJC","KSNA"
+    ]
+  }
+}

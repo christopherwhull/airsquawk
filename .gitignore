@@ -6,6 +6,7 @@ node_modules/
 !config.example.json
 !aircraft_types.json
 !tools/aircraft_types.json
+!tools/airline-networks.json
 *.log
 *.ps1
 !tools/test_all.py

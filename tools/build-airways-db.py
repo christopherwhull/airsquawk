@@ -36,6 +36,7 @@ TOOLS_DIR       = os.path.dirname(os.path.abspath(__file__))
 OUT_PATH        = os.path.join(TOOLS_DIR, "ifr-routes.json")
 SIDS_STARS_PATH = os.path.join(TOOLS_DIR, "sids-stars.json")
 RUNWAYS_PATH    = os.path.join(TOOLS_DIR, "runways.json")
+AIRWAYS_PAIRS_PATH = os.path.join(TOOLS_DIR, "airways-pairs.json")
 ZIP_CACHE       = os.path.join(TOOLS_DIR, "cifp_current.zip")
 AIRPORTS_J      = os.path.join(TOOLS_DIR, "airports.json")
 
@@ -204,9 +205,13 @@ def parse_procedures(lines, waypoints: dict) -> dict:
     Returns: { icao: { "sids": [{name, transitions:[fix,...]}],
                         "stars": [{name, transitions:[fix,...]}] } }
     """
-    sids_trans   = {}   # [icao][proc] = set of enroute transition entry fixes
-    stars_trans  = {}   # [icao][proc] = set of enroute transition entry fixes
-    stars_common = {}   # [icao][proc] = [(seq, fix_id), ...] common-route waypoints
+    sids_trans        = {}   # [icao][proc] = set of enroute transition entry fixes
+    sids_common       = {}   # [icao][proc] = [(seq, fix_id), ...] common-route waypoints
+    sids_trans_routes = {}   # [icao][proc][trans_id] = [(seq, fix_id), ...] transition waypoints
+    stars_trans       = {}   # [icao][proc] = set of enroute transition entry fixes
+    stars_common      = {}   # [icao][proc] = [(seq, fix_id), ...] common-route waypoints
+    stars_trans_routes= {}   # [icao][proc][trans_id] = [(seq, fix_id), ...] transition waypoints
+    stars_rwy_routes  = {}   # [icao][proc][rwy_id]   = [(seq, fix_id), ...] runway transition waypoints
 
     for line in lines:
         if len(line) < 34 or line[4] != 'P' or line[5] != ' ':
@@ -225,12 +230,40 @@ def parse_procedures(lines, waypoints: dict) -> dict:
         if not icao or not proc:
             continue
 
-        if sub == 'D' and rtype in ('3', '6') and trans:
-            sids_trans.setdefault(icao, {}).setdefault(proc, set()).add(trans)
+        if sub == 'D':
+            if rtype in ('3', '6') and trans:
+                sids_trans.setdefault(icao, {}).setdefault(proc, set()).add(trans)
+                if fix and seq_s:
+                    try:
+                        seq = int(seq_s)
+                    except ValueError:
+                        pass
+                    else:
+                        sids_trans_routes.setdefault(icao, {}).setdefault(proc, {}).setdefault(trans, []).append((seq, fix))
+            elif rtype in ('2', '5') and fix and seq_s:   # common route segment
+                try:
+                    seq = int(seq_s)
+                except ValueError:
+                    continue
+                sids_common.setdefault(icao, {}).setdefault(proc, []).append((seq, fix))
         elif sub == 'E':
             if rtype in ('1', '4') and trans:
                 stars_trans.setdefault(icao, {}).setdefault(proc, set()).add(trans)
-            elif rtype == '5' and fix and seq_s:   # common route segment
+                if fix and seq_s:
+                    try:
+                        seq = int(seq_s)
+                    except ValueError:
+                        pass
+                    else:
+                        stars_trans_routes.setdefault(icao, {}).setdefault(proc, {}).setdefault(trans, []).append((seq, fix))
+            elif rtype in ('3', '6') and trans and fix and seq_s:  # runway transition
+                try:
+                    seq = int(seq_s)
+                except ValueError:
+                    pass
+                else:
+                    stars_rwy_routes.setdefault(icao, {}).setdefault(proc, {}).setdefault(trans, []).append((seq, fix))
+            elif rtype in ('2', '5') and fix and seq_s:   # common route segment
                 try:
                     seq = int(seq_s)
                 except ValueError:
@@ -238,13 +271,44 @@ def parse_procedures(lines, waypoints: dict) -> dict:
                 stars_common.setdefault(icao, {}).setdefault(proc, []).append((seq, fix))
 
     result = {}
-    all_airports = set(sids_trans) | set(stars_trans) | set(stars_common)
+    all_airports = set(sids_trans) | set(sids_common) | set(stars_trans) | set(stars_common) | set(stars_rwy_routes)
     for icao in sorted(all_airports):
         entry = {"sids": [], "stars": []}
+        def _build_trans_routes(trans_routes_dict, name, waypoints):
+            """Build transition_routes: {trans_id: [{id,lat,lon},...]} for a procedure."""
+            routes = {}
+            for tid, pts in trans_routes_dict.get(name, {}).items():
+                sorted_pts = sorted(pts, key=lambda x: x[0])
+                wpts = []
+                for _, fix_id in sorted_pts:
+                    if fix_id in waypoints:
+                        lat, lon = waypoints[fix_id]
+                        wpts.append({"id": fix_id, "lat": round(lat, 5), "lon": round(lon, 5)})
+                if wpts:
+                    routes[tid] = wpts
+            return routes
+
         for name, transitions in sorted(sids_trans.get(icao, {}).items()):
             valid = sorted(t for t in transitions if t in waypoints)
-            if valid:
-                entry["sids"].append({"name": name, "transitions": valid})
+            if not valid:
+                continue
+            common_pts = sorted(sids_common.get(icao, {}).get(name, []), key=lambda x: x[0])
+            wpts = []
+            for _, fix_id in common_pts:
+                if fix_id in waypoints:
+                    lat, lon = waypoints[fix_id]
+                    wpts.append({"id": fix_id, "lat": round(lat, 5), "lon": round(lon, 5)})
+            trans_wpts = [{"id": t, "lat": round(waypoints[t][0], 5), "lon": round(waypoints[t][1], 5)}
+                          for t in valid if t in waypoints]
+            trans_routes = _build_trans_routes(sids_trans_routes.get(icao, {}), name, waypoints)
+            rec = {"name": name, "transitions": valid}
+            if trans_wpts:
+                rec["trans_waypoints"] = trans_wpts
+            if wpts:
+                rec["waypoints"] = wpts
+            if trans_routes:
+                rec["transition_routes"] = trans_routes
+            entry["sids"].append(rec)
         for name, transitions in sorted(stars_trans.get(icao, {}).items()):
             valid = sorted(t for t in transitions if t in waypoints)
             if not valid:
@@ -255,9 +319,19 @@ def parse_procedures(lines, waypoints: dict) -> dict:
                 if fix_id in waypoints:
                     lat, lon = waypoints[fix_id]
                     wpts.append({"id": fix_id, "lat": round(lat, 5), "lon": round(lon, 5)})
+            trans_wpts = [{"id": t, "lat": round(waypoints[t][0], 5), "lon": round(waypoints[t][1], 5)}
+                          for t in valid if t in waypoints]
+            trans_routes = _build_trans_routes(stars_trans_routes.get(icao, {}), name, waypoints)
             rec = {"name": name, "transitions": valid}
+            if trans_wpts:
+                rec["trans_waypoints"] = trans_wpts
             if wpts:
                 rec["waypoints"] = wpts
+            if trans_routes:
+                rec["transition_routes"] = trans_routes
+            rwy_routes = _build_trans_routes(stars_rwy_routes.get(icao, {}), name, waypoints)
+            if rwy_routes:
+                rec["runway_routes"] = rwy_routes
             entry["stars"].append(rec)
         if entry["sids"] or entry["stars"]:
             result[icao] = entry
@@ -584,6 +658,19 @@ Please download the CIFP ZIP manually:
     with open(OUT_PATH, "w", encoding="utf-8") as fh:
         json.dump(routes, fh)
     print(f"[airways-db] Written {len(routes)} routes → {OUT_PATH}")
+
+    # --- build airway fix-pair lookup (bidirectional) ---
+    _, airways_data_full = build_graph(waypoints, airways_raw, hi_only=False)
+    pairs_lookup = {}
+    for awy_id, pts in airways_data_full.items():
+        for i in range(len(pts) - 1):
+            f1 = pts[i][1]
+            f2 = pts[i + 1][1]
+            pairs_lookup[f"{f1}:{f2}"] = awy_id
+            pairs_lookup[f"{f2}:{f1}"] = awy_id
+    with open(AIRWAYS_PAIRS_PATH, "w", encoding="utf-8") as fh:
+        json.dump(pairs_lookup, fh)
+    print(f"[airways-db] Written {len(pairs_lookup)} airway fix-pairs → {AIRWAYS_PAIRS_PATH}")
 
     # --- parse SIDs / STARs ---
     print("[airways-db] Parsing SID/STAR procedures …")
