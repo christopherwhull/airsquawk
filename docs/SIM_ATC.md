@@ -7,6 +7,9 @@ traffic is not sequenced and does not use these rules.
 The constants named below are defined in `tools/piaware-simulator.py`. Most sit on the
 `Simulation` class; the others are module-level.
 
+These rules are a simplification, not real ATC. For where they differ from real
+operations, see [How the simulator differs from real airspace operations](SIM_VS_NAS.md).
+
 ## Landing runways
 
 Each airport has a set of **landing runways**, the runway ends arrivals are assigned to.

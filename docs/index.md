@@ -13,5 +13,6 @@ This site contains the documentation and a copy of the wiki pages for the Aircra
 - [Reception Tab](./wiki/Reception.md)
 - [Cache Status Tab](./wiki/Cache-Status.md)
 - [Simulator ATC rules: runways, arrivals, departures](./SIM_ATC.md)
+- [How the simulator differs from real airspace operations](./SIM_VS_NAS.md)
 
 Screenshots are available under `docs/screenshots/`.

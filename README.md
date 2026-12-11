@@ -164,25 +164,26 @@ npm install
 npm run download:opensky
 ```
 
-5. No receiver? Start the PiAware simulator (dump1090-fa-compatible). By default it
-   flies 500 aircraft out to 500 statute miles, with realistic callsigns and flight
-   dynamics:
+5. No receiver? Start the PiAware simulator (dump1090-fa-compatible). It flies airline
+   and light-aircraft traffic between real US and Canadian airports, with airline
+   callsigns, published routes and procedures, and ATC sequencing. It reports every
+   aircraft it simulates, with no receiver range limit:
 ```bash
 npm run start:piaware-sim
 # then point the dashboard at it:
 #   PIAWARE_URL=http://localhost:8080/data/aircraft.json
 ```
    What it simulates:
-   - **Light aircraft altitudes** follow the hemispheric rules. VFR (squawk 1200) flies
-     local at 500–2,500 ft, or cruises at 3,500/5,500/7,500/9,500 ft eastbound
-     (course 0–179°) and 2,500/4,500/6,500/8,500 ft westbound. IFR light aircraft fly
-     odd thousands eastbound and even thousands westbound. They climb at 700 ft/min,
-     descend at 500 ft/min, and re-level after turning into the other hemisphere.
+   - **Light aircraft (VFR, squawk 1200)** fly 70–160 nm trips at 95–125 kt. Each
+     cruises at 2,500, 3,500, 4,500 or 5,500 ft, picked at random, or higher where
+     the minimum safe altitude needs it. They climb at 700 ft/min and descend at
+     500 ft/min. Altitudes don't follow the direction-of-flight rule.
+   - **Airliners (IFR)** fly 300–3,000 nm trips on their airline's network at FL280–FL400
+     (even thousands, picked at random whatever the direction), climbing at
+     2,000 ft/min and descending at 1,500 ft/min.
    - **Squawk codes**: every IFR aircraft gets its own discrete code; reserved codes
-     (1200, 7500, 7600, 7700, 0000, 7777 and others) are never assigned.
-   - **Emergencies**: one aircraft per minute squawks 7700 (70%), 7600 (20%) or 7500
-     (10%), with the matching `emergency` field, then resumes its normal code after a
-     random 20 s–4 min.
+     (1200, 7500, 7600, 7700, 0000, 7777 and others) are never assigned. The sim does
+     not generate emergencies: the `emergency` field is always `none`.
    - **ATC**: IFR arrivals are sequenced 90 s apart onto ILS approaches, slowed or held
      when early, and go around when the runway is busy. Departures wait for a clear
      runway. You can close and reopen runways and open or stop approaches while the sim
@@ -190,6 +191,10 @@ npm run start:piaware-sim
      or departing flights. See [docs/SIM_ATC.md](docs/SIM_ATC.md) for the full rules.
    - **Canada**: ten major Canadian airports, with generated SIDs and STARs. These are
      made up for the simulation, not the published procedures.
+
+   The sim is a simplification built to exercise the dashboard, not a model of real
+   ATC. [docs/SIM_VS_NAS.md](docs/SIM_VS_NAS.md) lists how it differs from real
+   airspace operations.
 
    Options (`python tools/piaware-simulator.py --help`):
 
