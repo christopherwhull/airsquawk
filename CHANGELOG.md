@@ -2,6 +2,29 @@
 
 All notable changes to the Aircraft Dashboard project will be documented in this file.
 
+## [Unreleased]
+
+Full rules: [docs/SIM_ATC.md](docs/SIM_ATC.md).
+
+### Added
+- **Go-around phase**: a go-around flies runway heading, climbs to at least 3,000 ft AGL and goes 5 nm, then rejoins from the least-loaded intercept fix at least 10 nm away. It shows as "Go Around" on every page
+- **Landing separation**: a landing 30–89 s behind the previous one on the same runway now lands and logs a `separation` incident. Under 30 s still goes around
+- **Departure rule**: a departure needs its runway to have had no landing for 60 s, as well as no departure for 60 s and no arrival due within 90 s
+- **Runway and approach commands**: `POST /api/sim/runways` with `close`, `open`, `approach_on`, `approach_off` or `approach_reset`, and `GET /api/sim/runways/:icao`.
+  - Closing a runway sends aircraft on its final around.
+  - Opening an approach reassigns arrivals across all open approaches.
+  - With every runway closed, arrivals hold and departures wait.
+  - Settings persist across sim restarts
+- **Insert flights page** (`/insert-flights`): add flights to any airport through `POST /api/sim/flights`. The page shows that airport's live arrival load, and has a Runways card with close, open and approach controls and a last-hour average landing gap for each runway. An airport diagram under the Flights card shows open, closed and landing runways
+- **Departure inserts**: `"phase": "departure"` in `POST /api/sim/flights` puts the flight on the ground at its departure airport. It takes off under the departure rules with a full SID/route/STAR plan
+- **Canadian airports**: CYYZ, CYVR, CYYC, CYUL, CYEG, CYWG, CYOW, CYQB, CYXU and CYHZ, from OurAirports data (`tools/build-canada-airports.py` → `tools/airports-canada.json`)
+- **Generated SIDs and STARs for the Canadian airports**: `SIMARR*` and `SIMDEP*`, one per compass quadrant, with 6-character `SIM`-style fix names. They are made up for the simulation, not the published procedures
+- **`--speed N`**: runs the sim clock N times faster with the same 1 s steps, so the ATC rules are unchanged. `aircraft.json` keeps wall-clock `now` and adds `sim_now` and `sim_speed`. The sim time is carried across restarts
+- **Tracker**: phase labels for every phase, Hold and Landed filters, holding position and release estimate, and next fix, departure and landing runways
+- **Incident log**: `tools/incidents.ndjson`, read with `/api/incidents`. It records go-arounds, separation, conflicts, off-airport landings, and runway and approach changes
+- **Arrivals board holding**: shows each holder's place in the queue, time held and release estimate
+- **Heatmap v2**: the "Headed to" next fix for the selected aircraft, and ILS feathers on active runways (`/api/ils`)
+
 ## [2.4.1] - 2026-12-10
 
 ### Fixed

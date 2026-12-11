@@ -58,6 +58,28 @@
   #panel .links a { color: #4a90d9; text-decoration: none; }
   #panel .links a:hover { text-decoration: underline; }
   #panel .note { color: #4a5a7a; padding: 0 12px 10px; font-size: 11px; }
+  #panel .fp { padding: 8px 12px; border-bottom: 1px solid #1a2640; }
+  #panel .fp .st { display: flex; align-items: center; gap: 8px; color: #c8dff5; }
+  #panel .fp .ph { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; padding: 2px 6px; border-radius: 4px; }
+  #panel .fp .ph-climb    { color: #3fb950; background: rgba(63,185,80,0.14); }
+  #panel .fp .ph-cruise   { color: #58a6ff; background: rgba(88,166,255,0.14); }
+  #panel .fp .ph-descend  { color: #d29922; background: rgba(210,153,34,0.14); }
+  #panel .fp .ph-approach { color: #f85149; background: rgba(248,81,73,0.14); }
+  #panel .fp .ph-go_around { color: #fb923c; background: rgba(251,146,60,0.16); }
+  #panel .fp .ph-landed   { color: #8fa3c0; background: rgba(143,163,192,0.14); }
+  #panel .fp .rt { margin-top: 6px; color: #8fa3c0; font-variant-numeric: tabular-nums; }
+  #panel .fp .rt b { color: #c8dff5; font-weight: 600; }
+  #panel .fp .rw { font-size: 10px; font-weight: 700; margin-left: 5px; padding: 1px 5px; border-radius: 4px; }
+  #panel .fp .rw.dep  { color: #58a6ff; background: rgba(88,166,255,0.14); }
+  #panel .fp .rw.land { color: #3fb950; background: rgba(63,185,80,0.14); }
+  .ils-lbl { transform: translate(-50%, -50%); white-space: nowrap; font: 700 11px/1.2 system-ui, sans-serif;
+             color: #f0abfc; background: rgba(20, 10, 30, 0.72); border: 1px solid rgba(232,121,249,0.5);
+             padding: 1px 5px; border-radius: 3px; pointer-events: none; }
+  .ils-lbl span { font-weight: 500; margin-left: 4px; color: #d8b4fe; }
+  .ils-lbl.fix { transform: translate(-50%, 6px); font-size: 10px; font-weight: 600; border: none; background: rgba(20,10,30,0.55); }
+  #panel .fp .nx { margin-top: 6px; color: #8fa3c0; font-variant-numeric: tabular-nums; }
+  #panel .fp .nx .k { margin-right: 4px; }
+  #panel .fp .nx b { color: #e3b341; font-weight: 700; letter-spacing: 0.02em; }
 
   .leaflet-container { background: #0a0e1a; }
   .leaflet-control-attribution { background: rgba(10,14,26,0.7) !important; color: #4a5a7a !important; }
@@ -85,6 +107,7 @@
   <label class="ctl"><input type="checkbox" id="show-ac" checked> Aircraft</label>
   <label class="ctl"><input type="checkbox" id="show-trails" checked> Trails</label>
   <label class="ctl"><input type="checkbox" id="show-labels"> Labels</label>
+  <label class="ctl" title="Localizer feathers on runways with ILS arrivals"><input type="checkbox" id="show-ils" checked> ILS</label>
   <input type="text" id="search" placeholder="Callsign, reg or hex" autocomplete="off">
   <div id="status">
     <span><span class="dot" id="conn-dot"></span><span id="conn-text">connecting…</span></span>
@@ -104,6 +127,12 @@
   <div id="tooltip"></div>
   <div id="panel">
     <div class="hd"><span class="cs" id="p-cs"></span><span class="al" id="p-al"></span><button id="p-close" title="Close">✕</button></div>
+    <div class="fp" id="p-fpbox" style="display:none">
+      <div class="st"><span class="ph" id="p-ph"></span><span id="p-status"></span></div>
+      <div class="rt"><b id="p-dep"></b><span class="rw dep" id="p-deprwy" title="Departure runway"></span>
+        &nbsp;→&nbsp; <b id="p-dst"></b><span class="rw land" id="p-dstrwy" title="Assigned landing runway"></span></div>
+      <div class="nx" id="p-nextrow"><span class="k">Headed to</span> <b id="p-next"></b> <span id="p-nextinfo"></span></div>
+    </div>
     <div class="grid">
       <div><div class="k">Altitude</div><div class="v" id="p-alt"></div></div>
       <div><div class="k">Ground speed</div><div class="v" id="p-gs"></div></div>
@@ -131,7 +160,7 @@
 // ---------------------------------------------------------------------------
 const SETTINGS_KEY = 'heatmapV2';
 const settings = Object.assign({
-    hours: 24, base: 'carto', heat: true, opacity: 0.75, ac: true, trails: true, labels: false, view: null
+    hours: 24, base: 'carto', heat: true, opacity: 0.75, ac: true, trails: true, labels: false, ils: true, view: null
 }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 
@@ -547,7 +576,12 @@ async function select(hex) {
     document.getElementById('p-fp').href = `/flightplan-lookup.html?hex=${encodeURIComponent(hex)}`;
     document.getElementById('p-trk-link').href = `/tracker#${encodeURIComponent(hex)}`;
     setText('p-note', 'Loading last hour of track…');
+    document.getElementById('p-fpbox').style.display = 'none';
     panel.style.display = 'block';
+    // Flight plan status / phase / runways, refreshed while selected
+    if (fpTimer) clearInterval(fpTimer);
+    loadFlightplan(hex);
+    fpTimer = setInterval(() => { if (selectedHex) loadFlightplan(selectedHex); }, 5000);
     try {
         const res = await fetch(`/api/v2/track/${encodeURIComponent(hex)}?minutes=60`);
         const data = await res.json();
@@ -558,7 +592,66 @@ async function select(hex) {
         if (selectedHex === hex) setText('p-note', 'Track unavailable');
     }
 }
-function deselect() { selectedHex = null; selectedTrack = null; panel.style.display = 'none'; }
+function deselect() {
+    selectedHex = null; selectedTrack = null; panel.style.display = 'none';
+    if (fpTimer) { clearInterval(fpTimer); fpTimer = null; }
+}
+
+// ---- Flight plan status (same wording as the flight plan page) ----
+let fpTimer = null;
+const PHASE_LABEL = { climb: 'Climb', cruise: 'Cruise', descend: 'Descend', approach: 'Approach', go_around: 'Go Around', landed: 'Landed' };
+function flightStatus(fp, altFt) {
+    const ph = fp.phase || '';
+    if (ph === 'approach') return `ILS approach to ${fp.dst || ''}`;
+    if (ph === 'go_around') return `Go around at ${fp.dst || ''}, climbing to 3,000 ft AGL`;
+    if (ph === 'climb') return fp.target_alt ? `Climbing to ${fmtAlt(fp.target_alt)}` : 'Climbing';
+    if (ph === 'cruise') {
+        const at = altFt != null ? altFt : fp.target_alt;
+        return at != null ? `Cruising at ${fmtAlt(at)}` : 'En route';
+    }
+    if (ph === 'descend') return fp.dst ? `Descending into ${fp.dst}` : 'Descending';
+    if (ph === 'landed') return fp.dst ? `On the ground at ${fp.dst}` : 'Landed';
+    return ph ? ph[0].toUpperCase() + ph.slice(1) : 'Unknown';
+}
+function showRwy(id, rwy) {
+    const el = document.getElementById(id);
+    el.textContent = rwy ? `RWY ${rwy}` : '';
+    el.style.display = rwy ? '' : 'none';
+}
+async function loadFlightplan(hex) {
+    try {
+        const res = await fetch(`/api/flightplan/hex/${encodeURIComponent(hex)}`);
+        if (selectedHex !== hex) return;
+        const box = document.getElementById('p-fpbox');
+        if (!res.ok) { box.style.display = 'none'; return; }
+        const fp = await res.json();
+        if (selectedHex !== hex) return;
+        const a = aircraft.get(hex);
+        const ph = (fp.phase || '').toLowerCase();
+        const phEl = document.getElementById('p-ph');
+        phEl.className = `ph ph-${ph}`;
+        phEl.textContent = PHASE_LABEL[ph] || ph || '?';
+        setText('p-status', flightStatus(fp, a ? a.rec.a : null));
+        setText('p-dep', fp.dep);
+        setText('p-dst', fp.dst);
+        showRwy('p-deprwy', fp.dep_rwy);
+        showRwy('p-dstrwy', fp.rwy);
+        // Fix the aircraft is headed to (ATC vector target or next route fix)
+        const nf = fp.next_fix;
+        const KIND = { intercept: 'intercept fix', orbit: 'intercept fix, orbiting to descend',
+                       runway: 'on the localizer', heading: 'climbing out', hold: 'holding',
+                       waypoint: 'route fix', airport: 'destination' };
+        document.getElementById('p-nextrow').style.display = nf ? '' : 'none';
+        if (nf) {
+            setText('p-next', nf.id);
+            const bits = [];
+            if (nf.dist_nm != null) bits.push(`${nf.dist_nm} nm`);
+            if (KIND[nf.kind]) bits.push(KIND[nf.kind]);
+            document.getElementById('p-nextinfo').textContent = bits.length ? `· ${bits.join(' · ')}` : '';
+        }
+        box.style.display = '';
+    } catch (e) { /* keep last shown status */ }
+}
 document.getElementById('p-close').onclick = deselect;
 
 document.getElementById('search').addEventListener('keydown', (e) => {
@@ -576,6 +669,77 @@ document.getElementById('search').addEventListener('keydown', (e) => {
     e.target.style.borderColor = '#f85149';
     setTimeout(() => { e.target.style.borderColor = ''; }, 1200);
 });
+
+// ---------------------------------------------------------------------------
+// ILS: localizer feathers on runways with active ILS arrivals
+// ---------------------------------------------------------------------------
+// Chart-style feather: a narrow wedge from the threshold out along the final
+// approach course, split on the centerline with one half shaded. Intercept
+// fixes are drawn as triangles. Feathers from zoom 6, labels and fixes from 8.
+const ILS_REFRESH_MS = 30000;
+const ILS_COLOR = '#e879f9';
+map.createPane('ilsPane').style.zIndex = 430;      // above the heat (410), below aircraft (450)
+const ilsLayer = L.layerGroup();
+let ilsData = [], ilsTimer = null;
+
+const fixIcon = L.divIcon({
+    className: '', iconSize: [14, 12], iconAnchor: [7, 8],
+    html: `<svg width="14" height="12" viewBox="0 0 14 12"><path d="M7 1 L13 11 L1 11 Z" fill="none" stroke="${ILS_COLOR}" stroke-width="1.6"/></svg>`
+});
+const ilsLabel = (text, cls = '') => L.divIcon({
+    className: '', iconSize: null,
+    html: `<div class="ils-lbl ${cls}">${text}</div>`
+});
+
+function drawIls() {
+    ilsLayer.clearLayers();
+    if (!settings.ils) return;
+    const z = map.getZoom();
+    if (z < 6) return;
+    const opt = { pane: 'ilsPane', interactive: true };
+    for (const a of ilsData) {
+        const thr = a.threshold, far = a.far, [lf, rf] = a.feather;
+        const tip = `<b>ILS ${a.airport} RWY ${a.rwy}</b><br>Final approach course ${a.crs.toFixed(0)}° true<br>` +
+                    `${a.inbound} assigned · ${a.approach} on the localizer` +
+                    (a.holding ? ` · ${a.holding} holding` : '');
+        // Unshaded half (outline) and shaded half, split on the centerline
+        L.polygon([thr, lf, far], Object.assign({ color: ILS_COLOR, weight: 1.2, fill: false }, opt))
+            .bindTooltip(tip, { sticky: true }).addTo(ilsLayer);
+        L.polygon([thr, far, rf], Object.assign({ color: ILS_COLOR, weight: 1.2, fillColor: ILS_COLOR,
+            fillOpacity: a.approach ? 0.45 : 0.22 }, opt))
+            .bindTooltip(tip, { sticky: true }).addTo(ilsLayer);
+        // Centerline
+        L.polyline([thr, far], Object.assign({ color: ILS_COLOR, weight: 1, dashArray: '4 4', opacity: 0.9 }, opt))
+            .addTo(ilsLayer);
+        if (z >= 8) {
+            // Label just past the far end; parallels pushed out to their own
+            // (outer) side so the two labels don't sit on top of each other
+            const ext = 0.08, lat = a.side ? 1.6 * a.side : 0;
+            const lblPos = [far[0] + (far[0] - thr[0]) * ext + (rf[0] - far[0]) * lat,
+                            far[1] + (far[1] - thr[1]) * ext + (rf[1] - far[1]) * lat];
+            L.marker(lblPos, { pane: 'ilsPane', icon: ilsLabel(`ILS ${a.rwy}<span>${a.crs.toFixed(0)}°</span>`), interactive: false })
+                .addTo(ilsLayer);
+            for (const fx of a.fixes) {
+                L.marker([fx.lat, fx.lon], { pane: 'ilsPane', icon: fixIcon })
+                    .bindTooltip(`<b>${fx.id}</b><br>Intercept fix for ILS ${a.airport} ${a.rwy}`).addTo(ilsLayer);
+                if (z >= 9) {
+                    L.marker([fx.lat, fx.lon], { pane: 'ilsPane', icon: ilsLabel(fx.id, 'fix'), interactive: false })
+                        .addTo(ilsLayer);
+                }
+            }
+        }
+    }
+}
+
+async function loadIls() {
+    try {
+        const r = await fetch('/api/ils');
+        if (!r.ok) throw new Error(r.status);
+        ilsData = (await r.json()).ils || [];
+        drawIls();
+    } catch (e) { /* keep the last drawing; retry on the next tick */ }
+}
+map.on('zoomend', drawIls);
 
 // ---------------------------------------------------------------------------
 // Controls
@@ -596,6 +760,7 @@ bindCheck('show-heat', 'heat', () => heatLayer.redraw());
 bindCheck('show-ac', 'ac', () => acLayer.redraw());
 bindCheck('show-trails', 'trails');
 bindCheck('show-labels', 'labels');
+bindCheck('show-ils', 'ils', drawIls);
 const op = document.getElementById('heat-opacity');
 op.value = settings.opacity;
 op.oninput = () => { settings.opacity = +op.value; saveSettings(); heatLayer.redraw(); };
@@ -618,6 +783,9 @@ map.on('moveend', () => { const c = map.getCenter(); settings.view = [c.lat, c.l
     setBase(settings.base);
     heatLayer.addTo(map);
     acLayer.addTo(map);
+    ilsLayer.addTo(map);
+    loadIls();
+    ilsTimer = setInterval(loadIls, ILS_REFRESH_MS);
     markWindow();
     scheduleHeat();
     requestAnimationFrame(frame);

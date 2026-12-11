@@ -7,6 +7,7 @@ node_modules/
 !aircraft_types.json
 !tools/aircraft_types.json
 !tools/airline-networks.json
+!tools/airports-canada.json
 *.log
 *.ps1
 !tools/test_all.py
@@ -18,6 +19,7 @@ node_modules/
 !tools/install-nodejs.py
 !tools/download_opensky_db.py
 !tools/piaware-simulator.py
+!tools/build-canada-airports.py
 !tools/build-airways-db.py
 !tools/start-all.py
 !config_reader.py

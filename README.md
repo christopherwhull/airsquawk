@@ -183,18 +183,26 @@ npm run start:piaware-sim
    - **Emergencies**: one aircraft per minute squawks 7700 (70%), 7600 (20%) or 7500
      (10%), with the matching `emergency` field, then resumes its normal code after a
      random 20 s–4 min.
+   - **ATC**: IFR arrivals are sequenced 90 s apart onto ILS approaches, slowed or held
+     when early, and go around when the runway is busy. Departures wait for a clear
+     runway. You can close and reopen runways and open or stop approaches while the sim
+     runs, at `/insert-flights` or through `POST /api/sim/runways`, and insert arriving
+     or departing flights. See [docs/SIM_ATC.md](docs/SIM_ATC.md) for the full rules.
+   - **Canada**: ten major Canadian airports, with generated SIDs and STARs. These are
+     made up for the simulation, not the published procedures.
 
    Options (`python tools/piaware-simulator.py --help`):
 
    | Option | Default | Meaning |
    |---|---|---|
-   | `--aircraft` | 500 | Aircraft in the air at once |
-   | `--radius-mi` | 500 | Coverage radius in statute miles |
-   | `--emergency-every` | 60 | Seconds between new emergencies (0 turns them off) |
-   | `--emergency-duration` | 240 | Longest an emergency lasts, in seconds |
-   | `--straight-frac` | 0.3 | Share of aircraft on straight overflights |
+   | `--vfr-per-minute` / `--ifr-per-minute` | 50 / 10 | New flights per minute (or `--vfr-per-hour` / `--ifr-per-hour`). 0 stops new flights |
+   | `--max-vfr` / `--max-ifr` / `--max-flights` | none | Caps on flights at once |
+   | `--speed` | 1 | Run the sim clock this many times faster, with the same 1 s steps (see [docs/SIM_ATC.md](docs/SIM_ATC.md#running-faster)) |
+   | `--interval` | 1.0 | Simulation step, in seconds |
+   | `--flush` | off | Start with empty skies instead of the saved state |
    | `--lat` / `--lon` | 41.57 / -86.73 | Simulated receiver location |
    | `--port` | 8080 | HTTP port |
+   | `--verbose` | off | Log every HTTP request |
 
    A real receiver reaches about 250 miles, so with the defaults the dashboard's range
    and coverage statistics reflect the simulator, not real-world reception.

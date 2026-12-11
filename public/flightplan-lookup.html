@@ -141,6 +141,7 @@
   .phase-cruise  { color: var(--accent); }
   .phase-descend { color: var(--yellow); }
   .phase-approach { color: var(--red); }
+  .phase-go_around { color: #fb923c; }
   .proc-name { font-family: monospace; color: var(--green); font-size: 0.95em; }
   .proc-alt { font-family: monospace; color: var(--yellow); font-size: 0.85em; opacity: 0.9; }
 
@@ -364,6 +365,11 @@ async function lookup() {
           fp.last_wpt_idx = updated.last_wpt_idx;
           fp.phase = updated.phase;
           fp.rwy = updated.rwy;
+          const badge = document.getElementById('rwy-badge');
+          if (badge) {
+            badge.textContent = fp.rwy ? `RWY ${fp.rwy}` : '';
+            badge.style.display = fp.rwy ? '' : 'none';
+          }
         }
       } catch {}
     };
@@ -523,13 +529,13 @@ function renderFlightplan(fp) {
 
       <div class="route-row">
         <div class="airport">
-          <div class="icao"><a href="arrival-sequence.html?airport=${fp.dep}" style="color:inherit;text-decoration:none;" title="Arrivals at ${fp.dep}">${fp.dep}</a></div>
+          <div class="icao"><a href="arrival-sequence.html?airport=${fp.dep}" style="color:inherit;text-decoration:none;" title="Arrivals at ${fp.dep}">${fp.dep}</a>${fp.dep_rwy ? `<span title="Departure runway" style="font-size:0.65rem;margin-left:6px;color:var(--accent);background:rgba(88,166,255,0.12);padding:2px 6px;border-radius:4px;font-weight:600;">RWY ${fp.dep_rwy}</span>` : ''}</div>
           <div class="apt-name" id="dep-name" style="font-size:0.75em;color:#666;margin-top:2px;"></div>
           <div class="label">Departure</div>
         </div>
         <div class="arrow">→</div>
         <div class="airport">
-          <div class="icao"><a href="arrival-sequence.html?airport=${fp.dst}" style="color:inherit;text-decoration:none;" title="Arrivals at ${fp.dst}">${fp.dst}</a>${fp.rwy ? `<span style="font-size:0.65rem;margin-left:6px;color:var(--green);background:rgba(63,185,80,0.12);padding:2px 6px;border-radius:4px;font-weight:600;">RWY ${fp.rwy}</span>` : ''}</div>
+          <div class="icao"><a href="arrival-sequence.html?airport=${fp.dst}" style="color:inherit;text-decoration:none;" title="Arrivals at ${fp.dst}">${fp.dst}</a><span id="rwy-badge" title="Assigned landing runway" style="font-size:0.65rem;margin-left:6px;color:var(--green);background:rgba(63,185,80,0.12);padding:2px 6px;border-radius:4px;font-weight:600;${fp.rwy ? '' : 'display:none;'}">RWY ${fp.rwy || ''}</span></div>
           <div class="apt-name" id="dst-name" style="font-size:0.75em;color:#666;margin-top:2px;"></div>
           <div class="label">Destination</div>
         </div>
@@ -543,7 +549,7 @@ function renderFlightplan(fp) {
       <div class="meta-grid">
         <div class="meta-item">
           <div class="key">Phase</div>
-          <div class="val ${phaseClass}">${phase.charAt(0).toUpperCase() + phase.slice(1)}</div>
+          <div class="val ${phaseClass}">${phase === 'go_around' ? 'Go Around' : phase.charAt(0).toUpperCase() + phase.slice(1)}</div>
         </div>
         <div class="meta-item">
           <div class="key">Distance</div>
@@ -635,6 +641,9 @@ function flightStep(fp, ac) {
 
   if (phase === 'approach') {
     return `ILS approach to ${fp.dst || ''}`;
+  }
+  if (phase === 'go_around') {
+    return `Go around at ${dst} — climbing to 3,000 ft AGL, then back to the approach`;
   }
   if (phase === 'climb') {
     return tgt ? `Climbing to ${fmtAlt(tgt)}` : 'Climbing';

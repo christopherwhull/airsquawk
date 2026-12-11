@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Insert Flights — AirSquawk</title>
+<style>
+  :root {
+    --bg: #0d1117; --surface: #161b22; --surface2: #1c2330; --border: #30363d;
+    --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+    --green: #3fb950; --yellow: #d29922; --red: #f85149; --purple: #c4b5fd; --orange: #fb923c;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; min-height: 100vh; font-size: 14px; }
+  header { height: 56px; display: flex; align-items: center; gap: 16px; padding: 0 20px;
+           border-bottom: 1px solid var(--border); background: var(--surface); position: sticky; top: 0; z-index: 10; }
+  header h1 { font-size: 1rem; font-weight: 600; color: var(--accent); letter-spacing: 0.03em; flex: 1; }
+  header a { color: var(--muted); font-size: 0.8rem; text-decoration: none; }
+  header a:hover { color: var(--accent); }
+
+  main { display: grid; grid-template-columns: minmax(460px, 1fr) minmax(380px, 1fr); gap: 20px; padding: 20px; align-items: start; }
+  @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px 18px; }
+  .card + .card { margin-top: 16px; }
+  .card h2 { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; margin-bottom: 12px; }
+
+  label.f { display: block; font-size: 0.72rem; color: var(--muted); margin-bottom: 4px; }
+  input, select { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text);
+                  padding: 6px 9px; font-size: 0.88rem; font-family: inherit; }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
+  input.code { text-transform: uppercase; letter-spacing: 0.06em; width: 90px; }
+  input.num { width: 72px; text-align: right; font-variant-numeric: tabular-nums; }
+  input.bad { border-color: var(--red); }
+  .dst-row { display: flex; gap: 12px; align-items: flex-end; }
+  #dst { width: 120px; font-size: 1.05rem; font-weight: 700; }
+  #dst-name { color: var(--muted); padding-bottom: 7px; font-size: 0.85rem; }
+  #dst-name b { color: var(--text); }
+
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted);
+       font-weight: 600; padding: 4px 6px 6px; white-space: nowrap; }
+  td { padding: 4px 6px; vertical-align: middle; }
+  th.r, td.r { text-align: right; }
+  .groups td { padding: 5px 4px; }
+  .rng { display: flex; align-items: center; gap: 4px; color: var(--muted); }
+  .x { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 1rem; padding: 2px 6px; }
+  .x:hover { color: var(--red); }
+  .row-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  button { font-family: inherit; cursor: pointer; border-radius: 6px; font-size: 0.85rem; font-weight: 600; padding: 7px 14px; }
+  .btn-ghost { background: transparent; color: var(--accent); border: 1px dashed var(--border); }
+  .btn-ghost:hover { border-color: var(--accent); }
+  .btn-main { background: var(--accent); color: #04111f; border: none; padding: 9px 18px; font-size: 0.92rem; }
+  .btn-main:disabled { opacity: 0.45; cursor: default; }
+  .submit-row { display: flex; align-items: center; gap: 14px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+  #total { color: var(--muted); font-size: 0.85rem; }
+  #total b { color: var(--text); font-variant-numeric: tabular-nums; }
+  .hint { color: var(--muted); font-size: 0.75rem; margin-top: 8px; line-height: 1.45; }
+
+  .msg { padding: 9px 12px; border-radius: 6px; font-size: 0.85rem; margin-top: 12px; }
+  .msg.ok { background: rgba(63,185,80,0.12); color: var(--green); }
+  .msg.err { background: rgba(248,81,73,0.12); color: var(--red); }
+  .log { max-height: 260px; overflow: auto; margin-top: 10px; font-size: 0.8rem; }
+  .log td { padding: 3px 6px; border-bottom: 1px solid rgba(48,54,61,0.5); font-variant-numeric: tabular-nums; }
+  .log a { color: var(--accent); text-decoration: none; font-weight: 600; }
+
+  /* Load panel */
+  .load-empty { color: var(--muted); padding: 28px 0; text-align: center; }
+  .load-hd { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 14px; }
+  .load-hd .ap { font-size: 1.25rem; font-weight: 700; letter-spacing: 0.04em; }
+  .load-hd .nm { color: var(--muted); font-size: 0.85rem; margin-left: 8px; }
+  .load-hd .upd { color: var(--muted); font-size: 0.72rem; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+  .stat { background: var(--surface2); border-radius: 6px; padding: 9px 10px; }
+  .stat .k { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .stat .v { font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .stat .s { font-size: 0.72rem; color: var(--muted); margin-top: 1px; }
+  .v.hold { color: var(--purple); }
+  .v.warn { color: var(--yellow); }
+  .v.bad { color: var(--red); }
+
+  .meter { margin-bottom: 16px; }
+  .meter .lbl { display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--muted); margin-bottom: 5px; }
+  .meter .lbl b { color: var(--text); font-variant-numeric: tabular-nums; }
+  .bar { position: relative; height: 10px; background: var(--surface2); border-radius: 5px; overflow: hidden; }
+  .bar .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 5px; }
+  .bar .add { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(45deg, rgba(88,166,255,0.55) 0 4px, rgba(88,166,255,0.25) 4px 8px); }
+  .bar .cap { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text); opacity: 0.7; }
+  .meter .note { font-size: 0.72rem; color: var(--muted); margin-top: 5px; }
+
+  .sub { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 14px 0 6px; font-weight: 600; }
+  .rw td { border-bottom: 1px solid rgba(48,54,61,0.5); font-variant-numeric: tabular-nums; }
+  .rwbadge { font-size: 0.75rem; color: var(--green); background: rgba(63,185,80,0.12); padding: 2px 6px; border-radius: 4px; font-weight: 700; }
+  .phases { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { font-size: 0.75rem; padding: 3px 8px; border-radius: 10px; background: var(--surface2); color: var(--muted); }
+  .chip b { color: var(--text); margin-left: 3px; }
+  .nx td { font-size: 0.8rem; border-bottom: 1px solid rgba(48,54,61,0.4); font-variant-numeric: tabular-nums; }
+  .nx .cs { font-weight: 700; }
+  .holdtag { color: var(--purple); font-weight: 600; font-size: 0.72rem; }
+  .inc { color: var(--orange); }
+  .rw-reason { margin-bottom: 12px; }
+  #diag-card { margin-top: 16px; }
+  #diag svg { width: 100%; height: auto; display: block; background: #0b0f14; border-radius: 6px; }
+  .diag-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; font-size: 0.75rem; color: var(--muted); }
+  .diag-legend i { display: inline-block; width: 12px; height: 4px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+  .gap { font-size: 0.7rem; padding: 1px 5px; border-radius: 4px; font-weight: 600; white-space: nowrap; cursor: help; }
+  .gap.ok { color: var(--green); background: rgba(63,185,80,0.12); }
+  .gap.warn { color: var(--orange); background: rgba(219,109,40,0.14); }
+  .gap.bad { color: var(--red); background: rgba(248,81,73,0.14); }
+  .rwt td { border-bottom: 1px solid rgba(48,54,61,0.5); padding: 7px 6px; }
+  .rwt .nm { font-weight: 700; letter-spacing: 0.04em; }
+  .st-open { color: var(--green); font-weight: 600; font-size: 0.8rem; }
+  .st-closed { color: var(--red); font-weight: 700; font-size: 0.8rem; }
+  .land-tag { font-size: 0.72rem; color: var(--green); background: rgba(63,185,80,0.12); padding: 2px 6px; border-radius: 4px; font-weight: 700; }
+  .land-tag.alt { color: var(--yellow); background: rgba(210,153,34,0.14); }
+  .why { color: var(--muted); font-size: 0.75rem; }
+  .btn-close { background: transparent; color: var(--red); border: 1px solid rgba(248,81,73,0.5); padding: 4px 12px; font-size: 0.78rem; }
+  .btn-close:hover { background: rgba(248,81,73,0.12); }
+  .btn-open { background: transparent; color: var(--green); border: 1px solid rgba(63,185,80,0.5); padding: 4px 12px; font-size: 0.78rem; }
+  .btn-open:hover { background: rgba(63,185,80,0.12); }
+  .rwt button:disabled { opacity: 0.4; cursor: default; }
+  .rwt .appr-row td { padding-top: 0; }
+  .btn-appr { background: transparent; color: #e879f9; border: 1px solid rgba(232,121,249,0.45); padding: 3px 10px; font-size: 0.75rem; margin: 0 4px 2px 0; }
+  .btn-appr:hover { background: rgba(232,121,249,0.12); }
+  .btn-appr.on { background: rgba(232,121,249,0.18); font-weight: 700; }
+  .appr-note { background: rgba(232,121,249,0.10); padding: 8px 10px; border-radius: 6px; font-size: 0.85rem; margin-bottom: 10px; }
+  .apt-closed { background: rgba(248,81,73,0.12); color: var(--red); padding: 8px 10px; border-radius: 6px; font-weight: 600; font-size: 0.85rem; margin-bottom: 10px; }
+</style>
+</head>
+<body>
+<div style="background:#7c5500;color:#ffd87a;text-align:center;padding:6px 12px;font-size:13px;font-weight:600;letter-spacing:.03em;position:sticky;top:0;z-index:20;border-bottom:1px solid #a06c00;">
+  ⚠️ SIMULATED DATA — All aircraft positions, flights and identifiers are computer-generated and do not represent real traffic.
+</div>
+<header>
+  <h1>✈ Insert Flights</h1>
+  <a id="lnk-arr" href="arrival-sequence.html" target="_blank">Arrivals board ↗</a>
+  <a href="/heatmap-v2" target="_blank">Heatmap ↗</a>
+</header>
+
+<main>
+  <section>
+    <div class="card">
+      <h2>Destination</h2>
+      <div class="dst-row">
+        <div>
+          <label class="f" for="dst">Airport</label>
+          <input id="dst" class="code" list="airports" placeholder="KMDW" maxlength="4" autocomplete="off" spellcheck="false">
+        </div>
+        <div id="dst-name">Pick any airport the simulator knows.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Flights</h2>
+      <table class="groups">
+        <thead><tr>
+          <th>From</th><th class="r">Count</th><th>Start distance (nm)</th><th>Altitude (ft)</th><th>Callsign</th><th></th>
+        </tr></thead>
+        <tbody id="groups"></tbody>
+      </table>
+      <div class="row-actions">
+        <button class="btn-ghost" id="add-row">+ Add origin</button>
+      </div>
+      <p class="hint">Each row starts its flights at random spots on the side of the destination facing the origin,
+        spread ±18° around that bearing, between the two distances. Leave <b>From</b> blank for random origins.
+        A callsign can only be given when the count is 1.</p>
+      <div class="submit-row">
+        <button class="btn-main" id="go" disabled>Insert flights</button>
+        <span id="total"></span>
+      </div>
+      <div id="msg"></div>
+      <div class="log" id="log"></div>
+    </div>
+    <div class="card" id="diag-card" style="display:none">
+      <h2>Airport diagram <span id="diag-apt" style="color:var(--muted);font-weight:400"></span></h2>
+      <div id="diag"></div>
+      <div class="diag-legend">
+        <span><i style="background:#3fb950"></i>Landing runway</span>
+        <span><i style="background:#e879f9"></i>Final approach</span>
+        <span><i style="background:#6e7681"></i>Open</span>
+        <span><i style="background:#f85149"></i>Closed</span>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="card" id="load">
+      <h2>Destination load</h2>
+      <div class="load-empty">Pick a destination to see its current arrival load.</div>
+    </div>
+    <div class="card" id="rw-card" style="display:none">
+      <h2>Runways</h2>
+      <div class="rw-reason"><label class="f" for="rw-reason">Reason for the next change (optional)</label>
+        <input id="rw-reason" maxlength="120" placeholder="e.g. snow removal, disabled aircraft" style="width:100%"></div>
+      <div id="rw-list"></div>
+      <div id="rw-msg"></div>
+      <p class="hint">▶ Approach opens an ILS approach to that runway end for arrivals (reopening the runway if it is
+        closed); ■ Stop takes it out of use. Aircraft already on that final finish their landing, and the rest move to
+        another open approach. Both ends of one runway can't be in use at once. Closing a runway closes both ends. Aircraft on its approach go around, and arrivals vectored
+        to it move to an open runway. If every landing runway is closed the airport lands on the best open runway
+        into the wind; with no runway open, arrivals hold and departures wait.</p>
+    </div>
+  </section>
+</main>
+
+<datalist id="airports"></datalist>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const PHASE = { climb: 'Climbing', cruise: 'Cruising', descend: 'Descending', approach: 'ILS approach', go_around: 'Go around' };
+const fmtEta = s => s == null ? '—' : s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m`
+                                  : s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`;
+
+let airports = {};        // icao -> {name, kind, landing_rwys, ...}
+let loadTimer = null, loadFor = null;
+
+// ---------------------------------------------------------------- airports
+async function loadAirports() {
+    try {
+        const d = await (await fetch('/api/sim/airports')).json();
+        const dl = $('airports');
+        for (const a of d.airports || []) {
+            airports[a.icao] = a;
+            const o = document.createElement('option');
+            o.value = a.icao;
+            o.label = (a.name || '') + (a.kind === 'ga' ? ' (GA)' : '');
+            dl.appendChild(o);
+        }
+    } catch (e) {
+        setMsg('err', 'Could not load the airport list from the simulator. Is it running?');
+    }
+    validate();
+}
+
+// ---------------------------------------------------------------- groups
+const DEFAULT_ROW = { dep: '', count: 10, min_nm: 35, max_nm: 120, alt_min: 6000, alt_max: 17000, flight: '' };
+function addRow(v = {}) {
+    v = Object.assign({}, DEFAULT_ROW, v);
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><input class="code dep" list="airports" maxlength="4" placeholder="random" value="${esc(v.dep)}"></td>
+      <td class="r"><input class="num count" type="number" min="1" max="500" value="${v.count}"></td>
+      <td><div class="rng"><input class="num min" type="number" min="0" max="400" value="${v.min_nm}"> – <input class="num max" type="number" min="1" max="400" value="${v.max_nm}"></div></td>
+      <td><div class="rng"><input class="num amin" type="number" min="1000" max="41000" step="1000" value="${v.alt_min}"> – <input class="num amax" type="number" min="1000" max="41000" step="1000" value="${v.alt_max}"></div></td>
+      <td><input class="code cs" maxlength="8" placeholder="auto" value="${esc(v.flight)}" style="width:96px"></td>
+      <td><button class="x" title="Remove">✕</button></td>`;
+    tr.querySelector('.x').onclick = () => { tr.remove(); if (!$('groups').children.length) addRow(); validate(); };
+    tr.querySelectorAll('input').forEach(i => i.addEventListener('input', validate));
+    $('groups').appendChild(tr);
+    validate();
+}
+
+function readRows() {
+    return [...$('groups').children].map(tr => {
+        const q = c => tr.querySelector(c);
+        return {
+            tr,
+            dep: q('.dep').value.trim().toUpperCase(),
+            count: parseInt(q('.count').value, 10),
+            min_nm: parseFloat(q('.min').value), max_nm: parseFloat(q('.max').value),
+            alt_min: parseInt(q('.amin').value, 10), alt_max: parseInt(q('.amax').value, 10),
+            flight: q('.cs').value.trim().toUpperCase(),
+        };
+    });
+}
+
+function validate() {
+    const dst = $('dst').value.trim().toUpperCase();
+    const dstOk = !!airports[dst];
+    $('dst').classList.toggle('bad', !!dst && !dstOk);
+    let ok = dstOk, total = 0;
+    for (const r of readRows()) {
+        const q = c => r.tr.querySelector(c);
+        const bad = {
+            '.dep': r.dep && (!airports[r.dep] || r.dep === dst),
+            '.count': !(r.count >= 1 && r.count <= 500) || (r.flight && r.count !== 1),
+            '.min': !(r.min_nm >= 0), '.max': !(r.max_nm >= r.min_nm && r.max_nm > 0),
+            '.amin': !(r.alt_min >= 1000), '.amax': !(r.alt_max >= r.alt_min && r.alt_max <= 41000),
+            '.cs': r.flight && !/^[A-Z0-9]{2,8}$/.test(r.flight),
+        };
+        for (const [c, b] of Object.entries(bad)) { q(c).classList.toggle('bad', !!b); if (b) ok = false; }
+        if (r.count > 0) total += r.count;
+    }
+    if (total > 1000) ok = false;
+    $('go').disabled = !ok;
+    $('total').innerHTML = total ? `<b>${total}</b> flight${total === 1 ? '' : 's'} to <b>${esc(dst || '—')}</b>` +
+        (total > 1000 ? ' <span style="color:var(--red)">· at most 1,000 per insert</span>' : '') : '';
+    pendingAdd = ok ? total : 0;
+    if (lastLoad) renderLoad(lastLoad);
+    return ok;
+}
+let pendingAdd = 0;
+
+// ---------------------------------------------------------------- insert
+function setMsg(kind, html) { $('msg').innerHTML = html ? `<div class="msg ${kind}">${html}</div>` : ''; }
+
+async function insert() {
+    if (!validate()) return;
+    const dst = $('dst').value.trim().toUpperCase();
+    const flights = readRows().map(r => {
+        const o = { dst, count: r.count, min_nm: r.min_nm, max_nm: r.max_nm, alt_min: r.alt_min, alt_max: r.alt_max };
+        if (r.dep) o.dep = r.dep;
+        if (r.flight) o.flight = r.flight;
+        return o;
+    });
+    $('go').disabled = true;
+    setMsg('', '');
+    try {
+        const res = await fetch('/api/sim/flights', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ flights })
+        });
+        const d = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+        if (d.error && !d.flights) throw new Error(d.detail || d.error);
+        const errs = (d.errors || []).map(e => `Row ${e.index == null ? '' : e.index + 1}: ${esc(e.error)}`);
+        if (d.inserted) {
+            setMsg(errs.length ? 'err' : 'ok', `Inserted <b>${d.inserted}</b> flight${d.inserted === 1 ? '' : 's'} to ${esc(dst)}.` +
+                   (errs.length ? '<br>' + errs.join('<br>') : ''));
+            const rows = d.flights.map(f => `<tr><td><a href="flightplan-lookup.html?hex=${esc(f.hex)}" target="_blank">${esc(f.flight)}</a></td>
+                <td>${esc(f.dep)} → ${esc(f.dst)}</td><td class="r">${f.dist_nm} nm</td>
+                <td class="r">${Number(f.alt).toLocaleString()} ft</td><td>${esc(PHASE[f.phase] || f.phase)}</td></tr>`).join('');
+            $('log').innerHTML = `<table>${rows}</table>`;
+        } else {
+            setMsg('err', errs.join('<br>') || 'Nothing was inserted.');
+        }
+        refreshLoad();
+    } catch (e) {
+        setMsg('err', `Insert failed: ${esc(e.message)}`);
+    } finally {
+        validate();
+    }
+}
+
+// ---------------------------------------------------------------- load panel
+let lastLoad = null;
+function pickDst() {
+    const dst = $('dst').value.trim().toUpperCase();
+    const a = airports[dst];
+    $('dst-name').innerHTML = a ? `<b>${esc(a.name || dst)}</b>` +
+        (a.landing_rwys.length ? ` · landing ${a.landing_rwys.map(esc).join(' / ')}` : ' · no runway data (lands direct)')
+        : (dst.length >= 3 ? 'Not a simulator airport.' : 'Pick any airport the simulator knows.');
+    $('lnk-arr').href = a ? `arrival-sequence.html?airport=${dst}` : 'arrival-sequence.html';
+    validate();
+    if (a && dst !== loadFor) {
+        loadFor = dst; lastLoad = null;
+        $('rw-card').style.display = 'none';
+        $('diag-card').style.display = 'none';
+        $('rw-msg').innerHTML = '';
+        $('load').innerHTML = '<h2>Destination load</h2><div class="load-empty">Loading…</div>';
+        refreshLoad();
+        clearInterval(loadTimer);
+        loadTimer = setInterval(refreshLoad, 5000);
+        history.replaceState(null, '', `?dst=${dst}`);
+    }
+}
+
+async function refreshLoad() {
+    if (!loadFor) return;
+    const want = loadFor;
+    try {
+        const r = await fetch(`/api/sim/airport/${want}/load`);
+        if (!r.ok) throw new Error(r.status === 404 ? 'unknown airport' : `HTTP ${r.status}`);
+        const d = await r.json();
+        if (want !== loadFor) return;
+        lastLoad = d;
+        renderLoad(d);
+        renderRunways(d);
+        renderDiagram(d);
+    } catch (e) {
+        if (want === loadFor && !lastLoad)
+            $('load').innerHTML = `<h2>Destination load</h2><div class="load-empty">Could not load: ${esc(e.message)}</div>`;
+    }
+}
+
+function meter(label, value, cap, add, note) {
+    const max = Math.max(cap || 0, value + add, 1) * 1.1;
+    const pct = v => Math.min(100, v / max * 100);
+    const ratio = cap ? value / cap : 0;
+    const color = !cap ? 'var(--accent)' : ratio > 1 ? 'var(--red)' : ratio > 0.8 ? 'var(--yellow)' : 'var(--green)';
+    return `<div class="meter">
+      <div class="lbl"><span>${label}</span><span><b>${value}</b>${add ? ` <span style="color:var(--accent)">+${add}</span>` : ''}${cap ? ` / ${cap}` : ''}</span></div>
+      <div class="bar"><div class="fill" style="width:${pct(value)}%;background:${color}"></div>
+        ${add ? `<div class="add" style="left:${pct(value)}%;width:${pct(add)}%"></div>` : ''}
+        ${cap ? `<div class="cap" style="left:${pct(cap)}%" title="Capacity"></div>` : ''}</div>
+      ${note ? `<div class="note">${note}</div>` : ''}</div>`;
+}
+
+function renderLoad(d) {
+    const cap = d.capacity_per_hr;
+    const w = d.arrivals_within;
+    const ph = d.by_phase || {};
+    const incTotal = Object.values(d.incidents_60m || {}).reduce((a, b) => a + b, 0);
+    const holdCls = d.holding ? 'hold' : '';
+    const demandCls = cap && d.demand_next_hr > cap ? 'bad' : cap && d.demand_next_hr > cap * 0.8 ? 'warn' : '';
+    const nRwy = d.runways.length;
+    const capNote = cap
+        ? `Capacity: ${nRwy} runway${nRwy === 1 ? '' : 's'} × ${Math.round(cap / nRwy)} landings/hr (90 s apart). ` +
+          (pendingAdd ? `Striped = the ${pendingAdd} you're about to add (if they all arrive inside the hour).` : '')
+        : 'No runway data: arrivals descend straight to the field with no spacing.';
+    const phases = ['approach', 'descend', 'go_around', 'cruise', 'climb'].filter(p => ph[p])
+        .map(p => `<span class="chip">${PHASE[p]}<b>${ph[p]}</b></span>`).join('');
+    const rw = d.runways.map(r => `<tr><td><span class="rwbadge">${esc(r.rwy)}</span> <span style="color:var(--muted)">${r.crs.toFixed(0)}°</span> ${gapTag(r.gap_60m)}</td>
+        <td class="r">${r.inbound}</td><td class="r">${r.approach}</td>
+        <td class="r" style="color:${r.holding ? 'var(--purple)' : 'inherit'}">${r.holding}</td>
+        <td class="r">${r.landed_15m}</td><td class="r">${r.landed_60m}</td></tr>`).join('');
+    const nx = d.next_arrivals.map(a => `<tr><td class="cs">${esc(a.flight)}</td><td style="color:var(--muted)">${esc(a.dep)}</td>
+        <td>${a.holding ? '<span class="holdtag">Holding</span>' : esc(PHASE[a.phase] || a.phase)}</td>
+        <td>${a.rwy ? `<span class="rwbadge">${esc(a.rwy)}</span>` : ''}</td>
+        <td class="r">${a.dist_nm} nm</td><td class="r">${a.holding ? '≈ ' : ''}${fmtEta(a.eta_s)}</td></tr>`).join('');
+    const inc = Object.entries(d.incidents_60m || {}).map(([k, v]) => `${v} ${k.replace(/_/g, ' ')}`).join(' · ');
+
+    $('load').innerHTML = `
+      <div class="load-hd"><div><span class="ap">${esc(d.icao)}</span><span class="nm">${esc(d.name || '')}</span></div>
+        <span class="upd">updated ${new Date(d.now * 1000).toLocaleTimeString()}</span></div>
+      <div class="stats">
+        <div class="stat"><div class="k">Inbound IFR</div><div class="v">${d.inbound}</div><div class="s">${d.vfr_inbound} VFR too</div></div>
+        <div class="stat"><div class="k">Holding</div><div class="v ${holdCls}">${d.holding}</div><div class="s">${d.slowed} slowed for spacing</div></div>
+        <div class="stat"><div class="k">Landed 60 min</div><div class="v">${d.landed_60m}</div><div class="s">${d.landed_15m} in last 15 min</div></div>
+        <div class="stat"><div class="k">Due next hour</div><div class="v ${demandCls}">${d.demand_next_hr}</div><div class="s">${cap ? `capacity ${cap}/hr` : 'no runway limit'}</div></div>
+      </div>
+      ${meter('Arrivals due in the next hour vs capacity', d.demand_next_hr, cap, pendingAdd, capNote)}
+      <div class="sub">Arrivals due</div>
+      <div class="phases">
+        <span class="chip">≤ 15 min<b>${w['15m']}</b></span><span class="chip">15–30 min<b>${w['30m']}</b></span>
+        <span class="chip">30–60 min<b>${w['60m']}</b></span><span class="chip">later<b>${w.later}</b></span>
+      </div>
+      ${phases ? `<div class="sub">By phase</div><div class="phases">${phases}</div>` : ''}
+      ${rw ? `<div class="sub">Landing runways</div><table class="rw"><thead><tr><th>Runway</th><th class="r">Assigned</th><th class="r">On ILS</th><th class="r">Holding</th><th class="r">Landed 15m</th><th class="r">60m</th></tr></thead><tbody>${rw}</tbody></table>` : ''}
+      <div class="sub">Incidents, last hour</div>
+      <div class="${incTotal ? 'inc' : ''}" style="font-size:0.82rem;${incTotal ? '' : 'color:var(--muted)'}">${incTotal ? esc(inc) : 'None'}${d.departures_queued ? ` <span style="color:var(--muted)">· ${d.departures_queued} departures waiting for a runway</span>` : ''}</div>
+      ${nx ? `<div class="sub">Next arrivals</div><table class="nx"><tbody>${nx}</tbody></table>` : ''}`;
+}
+
+// ---------------------------------------------------------------- airport diagram
+// Runways drawn to scale from their threshold positions (north up). Landing
+// ends are green with a magenta final-approach line leading in; closed
+// runways are red with crosses.
+function renderDiagram(d) {
+    const st = d.runway_status;
+    const card = $('diag-card');
+    const rws = st ? st.runways.filter(r => r.end_pos && r.ends.every(e => r.end_pos[e])) : [];
+    if (!rws.length) { card.style.display = 'none'; return; }
+    card.style.display = '';
+    $('diag-apt').textContent = st.icao;
+    const pts = rws.flatMap(r => r.ends.map(e => r.end_pos[e]));
+    const lat0 = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+    const lon0 = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+    const kx = Math.cos(lat0 * Math.PI / 180) * 60, ky = 60;          // nm per degree
+    const xy = p => [(p[1] - lon0) * kx, -(p[0] - lat0) * ky];          // nm, y down
+    const FINAL_NM = 1.6;                                                // drawn final length
+    const segs = rws.map(r => {
+        const [a, b] = r.ends, A = xy(r.end_pos[a]), B = r.ends.length > 1 ? xy(r.end_pos[b]) : A;
+        return { r, a, b, A, B };
+    });
+    // Fit runways plus the drawn finals into the box
+    const ext = [];
+    for (const s of segs) {
+        ext.push(s.A, s.B);
+        for (const [e, T, O] of [[s.a, s.A, s.B], [s.b, s.B, s.A]]) {
+            if (s.r.landing_end !== e) continue;
+            const len = Math.hypot(T[0] - O[0], T[1] - O[1]) || 1;
+            ext.push([T[0] + (T[0] - O[0]) / len * FINAL_NM, T[1] + (T[1] - O[1]) / len * FINAL_NM]);
+        }
+    }
+    const xs = ext.map(p => p[0]), ys = ext.map(p => p[1]);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    const W = 520, H = 340, pad = 34;
+    const sc = Math.min((W - 2 * pad) / Math.max(maxX - minX, 0.5), (H - 2 * pad) / Math.max(maxY - minY, 0.5));
+    const ox = (W - (maxX - minX) * sc) / 2 - minX * sc, oy = (H - (maxY - minY) * sc) / 2 - minY * sc;
+    const P = p => [p[0] * sc + ox, p[1] * sc + oy];
+    const f = n => n.toFixed(1);
+    let finals = '', strips = '', labels = '';
+    for (const s of segs) {
+        const [x1, y1] = P(s.A), [x2, y2] = P(s.B);
+        const len = Math.hypot(x2 - x1, y2 - y1) || 1, ux = (x2 - x1) / len, uy = (y2 - y1) / len;
+        const landing = !!s.r.landing_end, closed = s.r.closed;
+        const col = closed ? '#f85149' : landing ? '#3fb950' : '#6e7681';
+        strips += `<line x1="${f(x1)}" y1="${f(y1)}" x2="${f(x2)}" y2="${f(y2)}" stroke="${col}" stroke-width="7" stroke-linecap="butt"${closed ? ' stroke-opacity="0.55"' : ''}>
+            <title>${esc(s.r.runway)}${closed ? ' — closed' + (s.r.reason ? ': ' + esc(s.r.reason) : '') : landing ? ' — landing ' + esc(s.r.landing_end) : ' — open'}</title></line>`;
+        strips += `<line x1="${f(x1 + ux * 6)}" y1="${f(y1 + uy * 6)}" x2="${f(x2 - ux * 6)}" y2="${f(y2 - uy * 6)}" stroke="#0b0f14" stroke-width="1" stroke-dasharray="5 5"/>`;
+        if (closed) {
+            for (const t of [0.3, 0.7]) {
+                const cx = x1 + (x2 - x1) * t, cy = y1 + (y2 - y1) * t;
+                strips += `<path d="M${f(cx - 6)} ${f(cy - 6)}L${f(cx + 6)} ${f(cy + 6)}M${f(cx + 6)} ${f(cy - 6)}L${f(cx - 6)} ${f(cy + 6)}" stroke="#f85149" stroke-width="2.2"/>`;
+            }
+        }
+        // End labels just beyond each threshold; the landing end gets a final
+        for (const [e, x, y, dx, dy] of [[s.a, x1, y1, -ux, -uy], [s.b, x2, y2, ux, uy]]) {
+            if (!e) continue;
+            const isLand = s.r.landing_end === e;
+            if (isLand) {
+                const fx = x + dx * FINAL_NM * sc, fy = y + dy * FINAL_NM * sc;
+                finals += `<line x1="${f(fx)}" y1="${f(fy)}" x2="${f(x + dx * 4)}" y2="${f(y + dy * 4)}" stroke="#e879f9" stroke-width="1.6" stroke-dasharray="6 4"/>
+                    <path d="M${f(x + dx * 4)} ${f(y + dy * 4)} l${f(dx * 9 - dy * 5)} ${f(dy * 9 + dx * 5)} l${f(dy * 10)} ${f(-dx * 10)}z" fill="#e879f9"/>`;
+            }
+            const lx = x + dx * (isLand ? 14 : 13) + (isLand ? -dy * 12 : 0), ly = y + dy * (isLand ? 14 : 13) + (isLand ? dx * 12 : 0);
+            labels += `<text x="${f(lx)}" y="${f(ly + 4)}" text-anchor="middle" font-size="11" font-weight="${isLand ? 700 : 500}"
+                fill="${isLand ? '#3fb950' : closed ? '#f85149' : '#c9d1d9'}">${esc(e)}</text>`;
+        }
+    }
+    // 1 nm scale bar and north arrow
+    const bar = sc;
+    const scale = bar > 20 && bar < W / 2
+        ? `<line x1="${W - pad - bar}" y1="${H - 14}" x2="${W - pad}" y2="${H - 14}" stroke="#8b949e" stroke-width="2"/>
+           <text x="${W - pad - bar / 2}" y="${H - 19}" text-anchor="middle" font-size="10" fill="#8b949e">1 nm</text>` : '';
+    $('diag').innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Runway diagram of ${esc(st.icao)}">
+        <g font-family="inherit">${finals}${strips}${labels}${scale}
+        <text x="16" y="22" font-size="12" font-weight="700" fill="#8b949e">N</text>
+        <path d="M20 26 l-5 12 h10z" fill="#8b949e"/>
+        ${st.airport_closed ? `<text x="${W / 2}" y="22" text-anchor="middle" font-size="12" font-weight="700" fill="#f85149">ALL RUNWAYS CLOSED</text>` : ''}
+        </g></svg>`;
+}
+
+// ---------------------------------------------------------------- runways
+// Small "avg gap" chip: last hour's mean time between landings on a runway.
+// Green at or above the 90 s standard, orange 60-89 s, red under 60 s.
+function gapTag(g) {
+    if (!g) return '';
+    const cls = g.avg_s >= 90 ? 'ok' : g.avg_s >= 60 ? 'warn' : 'bad';
+    const m = Math.floor(g.avg_s / 60), s = g.avg_s % 60;
+    const txt = m ? `${m}m${String(s).padStart(2, '0')}s` : `${s}s`;
+    return `<span class="gap ${cls}" title="Average gap between landings, last hour: ${g.avg_s} s over ${g.n} gaps. ` +
+        `Shortest ${g.min_s} s; ${g.under_90} under 90 s.">⏱ ${txt}</span>`;
+}
+let rwBusy = false;
+function renderRunways(d) {
+    const st = d.runway_status;
+    $('rw-card').style.display = st ? '' : 'none';
+    if (!st || rwBusy) return;
+    const rows = st.runways.map(r => {
+        let land = '';
+        if (r.landing_end) {
+            const alt = r.landing_end !== r.normal_landing_end;
+            land = `<span class="land-tag${alt ? ' alt' : ''}" title="${alt ? 'In use instead of the normal landing runway' : 'Landing runway'}">landing ${esc(r.landing_end)}</span>`;
+        } else if (r.normal_landing_end) {
+            land = `<span class="why">normally landing ${esc(r.normal_landing_end)}</span>`;
+        }
+        const since = r.since ? new Date(r.since * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+        const status = r.closed
+            ? `<span class="st-closed">CLOSED</span> <span class="why">since ${esc(since)}${r.reason ? ' · ' + esc(r.reason) : ''}</span>`
+            : '<span class="st-open">Open</span>';
+        const btn = r.closed
+            ? `<button class="btn-open" data-rw="${esc(r.ends[0])}" data-act="open">Open runway</button>`
+            : `<button class="btn-close" data-rw="${esc(r.ends[0])}" data-act="close">Close runway</button>`;
+        const appr = r.ends.map(e => {
+            const crs = r.end_crs && r.end_crs[e] != null ? ` <span class="why">${r.end_crs[e]}°</span>` : '';
+            if (r.landing_end === e)
+                return `<button class="btn-appr on" data-rw="${esc(e)}" data-act="approach_off" title="Stop arrivals to ${esc(e)}">■ Stop ${esc(e)}${crs}</button>`;
+            const blocked = r.landing_end && r.landing_end !== e;
+            return `<button class="btn-appr" data-rw="${esc(e)}" data-act="approach_on" ${blocked ? 'disabled' : ''}
+                title="${blocked ? 'Stop the ' + esc(r.landing_end) + ' approach first (same runway, opposite direction)' : 'Open an ILS approach to ' + esc(e) + (r.closed ? ' (also opens the runway)' : '')}">▶ Approach ${esc(e)}${crs}</button>`;
+        }).join(' ');
+        const gaps = r.ends.map(e => gapTag((lastLoad && lastLoad.gaps_60m || {})[e]) ? `<span class="why">${esc(e)}</span> ${gapTag(lastLoad.gaps_60m[e])}` : '').filter(Boolean).join(' ');
+        return `<tr><td class="nm">${esc(r.runway)}${gaps ? '<div style="font-weight:400;letter-spacing:0">' + gaps + '</div>' : ''}</td><td>${status}</td><td>${land}</td><td class="r">${btn}</td></tr>
+            <tr class="appr-row"><td></td><td colspan="3">${appr}</td></tr>`;
+    }).join('');
+    const custom = st.approaches_set_by_command
+        ? `<div class="appr-note">Approaches set by command: arrivals to <b>${esc(st.landing_rwys.join(', ') || 'none')}</b>
+            (normally ${esc((st.normal_landing_rwys || []).join(', ') || '—')}).
+            <button class="btn-appr" data-rw="" data-act="approach_reset">Reset to normal</button></div>` : '';
+    $('rw-list').innerHTML = (st.airport_closed ? '<div class="apt-closed">All runways closed: arrivals are holding and departures are waiting.</div>' : '') +
+        custom + `<table class="rwt"><tbody>${rows}</tbody></table>`;
+}
+
+async function runwayCommand(rw, action) {
+    if (!loadFor) return;
+    rwBusy = true;
+    $('rw-list').querySelectorAll('button').forEach(b => b.disabled = true);
+    $('rw-msg').innerHTML = '';
+    try {
+        const res = await fetch('/api/sim/runways', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ airport: loadFor, runway: rw, action, reason: $('rw-reason').value.trim() })
+        });
+        const d = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+        if (!res.ok || d.error) throw new Error(d.detail || d.error || `HTTP ${res.status}`);
+        const lr = d.landing_rwys.length ? d.landing_rwys.join(', ') : 'none (airport closed)';
+        const verb = { close: `Closed ${rw}`, open: `Opened ${rw}`, approach_on: `Opened the ${rw} approach`,
+                       approach_off: `Stopped the ${rw} approach`, approach_reset: 'Approaches reset to normal' }[action];
+        $('rw-msg').innerHTML = `<div class="msg ok">${esc(verb)}. Landing on ${esc(lr)}.` +
+            (d.affected && d.affected.length ? ` ${d.affected.length} aircraft ${action === 'close' ? 'sent around or re-routed' : 're-sequenced across the open approaches'}: ` +
+                d.affected.slice(0, 8).map(esc).join(', ') + (d.affected.length > 8 ? ` and ${d.affected.length - 8} more` : '') + '.' : '') +
+            (d.changed ? '' : ' (No change.)') + '</div>';
+        $('rw-reason').value = '';
+    } catch (e) {
+        $('rw-msg').innerHTML = `<div class="msg err">Runway command failed: ${esc(e.message)}</div>`;
+    } finally {
+        rwBusy = false;
+        refreshLoad();
+    }
+}
+$('rw-list').addEventListener('click', e => {
+    const b = e.target.closest('button[data-act]');
+    if (b && !b.disabled) runwayCommand(b.dataset.rw, b.dataset.act);
+});
+
+// ---------------------------------------------------------------- start
+$('dst').addEventListener('input', pickDst);
+$('dst').addEventListener('change', pickDst);
+$('add-row').onclick = () => addRow({ count: 10 });
+$('go').onclick = insert;
+addRow({ dep: '', count: 10 });
+loadAirports().then(() => {
+    const q = new URLSearchParams(location.search).get('dst');
+    if (q) { $('dst').value = q.toUpperCase(); pickDst(); }
+});
+</script>
+</body>
+</html>

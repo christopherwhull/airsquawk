@@ -23,6 +23,7 @@ Point the dashboard at it with:
 """
 
 import argparse
+import collections
 import io
 import json
 import math
@@ -31,8 +32,47 @@ import random
 import re
 import sys
 import threading
-import time
+import time as _real_time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class _SimClock:
+    """Stands in for the time module everywhere in this file (it is bound to
+    the name `time`), so the whole sim runs on one clock that --speed can
+    make faster than real time. time() is sim time; sleep() waits sim seconds
+    (real seconds / speed); strftime/localtime with no time given show sim
+    time. Sim time may run ahead of the wall clock after a fast run; the saved
+    state carries it (sim_clock) so a restart carries on from there."""
+
+    def __init__(self):
+        self.speed = 1.0
+        self._real0 = _real_time.time()
+        self._sim0 = self._real0
+
+    def time(self):
+        return self._sim0 + (_real_time.time() - self._real0) * self.speed
+
+    def set(self, sim_now=None, speed=None):
+        now = self.time()
+        self._real0 = _real_time.time()
+        self._sim0 = max(now, sim_now) if sim_now is not None else now
+        if speed is not None:
+            self.speed = max(0.1, float(speed))
+
+    def sleep(self, s):
+        _real_time.sleep(max(0.0, s) / self.speed)
+
+    def localtime(self, t=None):
+        return _real_time.localtime(self.time() if t is None else t)
+
+    def strftime(self, fmt, t=None):
+        return _real_time.strftime(fmt, self.localtime() if t is None else t)
+
+    def __getattr__(self, name):          # gmtime, monotonic, perf_counter, ...
+        return getattr(_real_time, name)
+
+
+time = _SimClock()
 
 # Ensure UTF-8 output on Windows so non-ASCII log characters don't crash the loop thread.
 if hasattr(sys.stdout, "reconfigure"):
@@ -68,6 +108,65 @@ def _route_narrative(route: str) -> str:
 CACHE_PATH  = os.path.join(os.path.dirname(__file__), "..", "opensky_aircraft_cache.json")
 STATE_PATH  = os.path.join(os.path.dirname(__file__), "sim_state.json")
 LANDINGS_LOG = os.path.join(os.path.dirname(__file__), "landings.ndjson")
+INCIDENTS_LOG = os.path.join(os.path.dirname(__file__), "incidents.ndjson")
+_INCIDENTS = collections.deque(maxlen=5000)   # recent incidents, newest last
+_INCIDENTS_LOCK = threading.Lock()
+
+
+_RECENT_LANDINGS = collections.deque(maxlen=20000)   # (ts, dst, rwy), for airport load
+
+
+def _load_recent_landings():
+    """Prime recent landings (last 2 h) from the landings log for /data/airport/<icao>/load."""
+    cutoff = time.time() - 7200
+    try:
+        with open(LANDINGS_LOG, encoding="utf-8") as fh:
+            for line in collections.deque(fh, maxlen=_RECENT_LANDINGS.maxlen):
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if r.get("ts", 0) >= cutoff:
+                    _RECENT_LANDINGS.append((r["ts"], r.get("dst"), r.get("rwy")))
+    except FileNotFoundError:
+        pass
+
+
+def _load_recent_incidents():
+    """Prime the in-memory list from the tail of the log so /data/incidents
+    survives a sim restart."""
+    try:
+        with open(INCIDENTS_LOG, encoding="utf-8") as fh:
+            for line in collections.deque(fh, maxlen=_INCIDENTS.maxlen):
+                try:
+                    _INCIDENTS.append(json.loads(line))
+                except ValueError:
+                    pass
+    except FileNotFoundError:
+        pass
+
+
+def _log_incident(_kind, flight=None, **fields):
+    """Record one incident: appended to incidents.ndjson and kept in memory
+    for the /data/incidents endpoint. kind: off_airport_landing, conflict,
+    go_around, separation (landed 30-89 s behind the previous landing)."""
+    rec = {"ts": round(time.time(), 1), "type": _kind}
+    if flight is not None:
+        rec.update({
+            "flight": flight.flight.strip(), "hex": flight.hex,
+            "flight_type": "VFR" if isinstance(flight, VFRFlight) else "IFR",
+            "dep": flight.dep_name, "dst": flight.dst_name,
+            "lat": round(flight.lat, 4), "lon": round(flight.lon, 4),
+            "alt": round(flight.alt), "phase": flight.phase,
+        })
+    rec.update(fields)
+    with _INCIDENTS_LOCK:
+        _INCIDENTS.append(rec)
+        try:
+            with open(INCIDENTS_LOG, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec) + "\n")
+        except OSError as e:
+            print(f"[piaware-sim] incident log write failed: {e}")
 
 # Fallback GA fleet if OpenSky cache is unavailable.
 FALLBACK_GA = [
@@ -200,6 +299,284 @@ def _pick_runway(icao: str, ac_lat: float, ac_lon: float, dst_lat: float, dst_lo
     facing = [r for r in rwys if inbound_diff(r) <= 90]
     candidates = facing if facing else rwys  # fall back to all if none qualify
     return min(candidates, key=wind_diff)
+
+# ---------------------------------------------------------------------------
+# ILS geometry. Each airport lands on one primary runway (best aligned into
+# the prevailing wind), so every IFR arrival flies the same final approach.
+# ---------------------------------------------------------------------------
+ILS_FIX_NM       = 16.0   # intercept fix: this far out on the extended centerline...
+ILS_FIX_OFFSET   = 3.0    # ...and this far to the side the aircraft comes from
+ILS_MAX_INTCPT   = 30.0   # max intercept angle onto the localizer, degrees
+ILS_GS_FT_PER_NM = math.tan(math.radians(3.0)) * 6076.0   # 3° glideslope ≈ 318 ft/nm
+_PRIMARY_RWY = {}
+
+def _reciprocal_rwy_id(rid: str) -> str:
+    num = "".join(ch for ch in rid if ch.isdigit())
+    side = rid[len(num):]
+    if not num:
+        return ""
+    recip = (int(num) + 18 - 1) % 36 + 1
+    side = {"L": "R", "R": "L"}.get(side, side)
+    return f"{recip:02d}{side}"
+
+def _primary_runway(icao: str):
+    """The airport's landing runway, with its true final approach course
+    ('crs', from the threshold toward the far end). None if no runway data."""
+    if icao in _PRIMARY_RWY:
+        return _PRIMARY_RWY[icao]
+    rwys = RUNWAYS.get(icao, [])
+    rwy = None
+    if rwys:
+        r0 = rwys[0]
+        wind_from = _prevailing_wind(r0["lat"], r0["lon"])
+        best = min(rwys, key=lambda r: (min(abs(r["hdg"] - wind_from), 360 - abs(r["hdg"] - wind_from)), r["id"]))
+        rwy = dict(best)
+        opp = next((r for r in rwys if r["id"] == _reciprocal_rwy_id(best["id"])), None)
+        if opp is not None and _distance_nm(best["lat"], best["lon"], opp["lat"], opp["lon"]) > 0.2:
+            rwy["crs"] = round(_bearing(best["lat"], best["lon"], opp["lat"], opp["lon"]), 1)
+        else:
+            rwy["crs"] = float(best["hdg"])
+    _PRIMARY_RWY[icao] = rwy
+    return rwy
+
+# Airports landing on two parallel runways. Arrivals are split between them
+# (least loaded first), each runway keeps its own landing spacing, and each
+# intercept fix sits on that runway's outer side so the approaches never cross.
+PARALLEL_LANDING_RWYS = {
+    "KORD": ("27L", "27R"),
+    "KLAX": ("24R", "25L"),
+}
+_LANDING_RWYS = {}
+_RWY_LOAD = {}   # (airport, runway id) -> arrivals currently assigned
+
+def _rwy_with_course(icao: str, rid: str):
+    rwys = RUNWAYS.get(icao, [])
+    best = next((r for r in rwys if r["id"] == rid), None)
+    if best is None:
+        return None
+    rwy = dict(best)
+    opp = next((r for r in rwys if r["id"] == _reciprocal_rwy_id(rid)), None)
+    if opp is not None and _distance_nm(best["lat"], best["lon"], opp["lat"], opp["lon"]) > 0.2:
+        rwy["crs"] = round(_bearing(best["lat"], best["lon"], opp["lat"], opp["lon"]), 1)
+    else:
+        rwy["crs"] = float(best["hdg"])
+    return rwy
+
+# ---------------------------------------------------------------------------
+# Runway closures. A closure covers the whole physical runway (both ends:
+# closing 27L also closes 09R). Arrivals and departures only use open
+# runways; if every configured landing runway is closed the airport falls
+# back to the best open runway into the wind, and if no runway is open the
+# airport is closed: arrivals hold, departures wait.
+# ---------------------------------------------------------------------------
+_RWY_CLOSED = {}          # icao -> {runway id (both ends): {"since", "reason"}}
+_RWY_CLOSURE_VER = [0]    # bumped on every change; invalidates _OPEN_RWY_CACHE
+_OPEN_RWY_CACHE = {}      # icao -> (version, [runways])
+
+
+def _rwy_closed(icao: str, rid: str) -> bool:
+    return rid in _RWY_CLOSED.get(icao, {})
+
+
+def _airport_closed(icao: str) -> bool:
+    """Has runway data, but no runway is open."""
+    rwys = RUNWAYS.get(icao, [])
+    return bool(rwys) and all(_rwy_closed(icao, r["id"]) for r in rwys)
+
+
+def _physical_runways(icao: str):
+    """Runways as physical strips: [(id, reciprocal id or None)], each once."""
+    seen, out = set(), []
+    ids = {r["id"] for r in RUNWAYS.get(icao, [])}
+    for r in sorted(RUNWAYS.get(icao, []), key=lambda r: r["id"]):
+        if r["id"] in seen:
+            continue
+        rec = _reciprocal_rwy_id(r["id"])
+        rec = rec if rec in ids else None
+        seen.update({r["id"], rec} - {None})
+        out.append((r["id"], rec))
+    return out
+
+
+def set_runway_closed(icao: str, rid: str, closed: bool, reason: str = ""):
+    """Open or close a physical runway. Returns the ids affected (both ends);
+    raises ValueError for an unknown airport or runway."""
+    icao, rid = icao.upper(), rid.upper()
+    ids = {r["id"] for r in RUNWAYS.get(icao, [])}
+    if not ids:
+        raise ValueError(f"no runway data for {icao}")
+    if rid not in ids:
+        raise ValueError(f"{icao} has no runway {rid} (has {', '.join(sorted(ids))})")
+    ends = [rid] + ([_reciprocal_rwy_id(rid)] if _reciprocal_rwy_id(rid) in ids else [])
+    cur = _RWY_CLOSED.setdefault(icao, {})
+    for e in ends:
+        if closed:
+            cur.setdefault(e, {"since": round(time.time()), "reason": reason or ""})
+        else:
+            cur.pop(e, None)
+    if not cur:
+        _RWY_CLOSED.pop(icao, None)
+    _RWY_CLOSURE_VER[0] += 1
+    return ends
+
+
+def _norm_rwy_id(icao: str, rid) -> str:
+    """'4l' -> '04L' when the airport names it that way."""
+    rid = str(rid or "").strip().upper()
+    ids = {r["id"] for r in RUNWAYS.get(str(icao or "").upper(), [])}
+    if rid and rid not in ids and ("0" + rid) in ids:
+        return "0" + rid
+    return rid
+
+
+def set_approach(icao: str, rid: str, action: str):
+    """Open ('approach_on') or stop ('approach_off') arrivals to one runway
+    end, or go back to the airport's normal runways ('approach_reset').
+    Returns the active approach ids; raises ValueError if refused."""
+    icao, rid = icao.upper(), (rid or "").upper()
+    ids = {r["id"] for r in RUNWAYS.get(icao, [])}
+    if not ids:
+        raise ValueError(f"no runway data for {icao}")
+    if action == "approach_reset":
+        _LANDING_OVERRIDE.pop(icao, None)
+        _RWY_CLOSURE_VER[0] += 1
+        return [r["id"] for r in _landing_runways(icao)]
+    if rid not in ids:
+        raise ValueError(f"{icao} has no runway {rid} (has {', '.join(sorted(ids))})")
+    active = list(_LANDING_OVERRIDE.get(icao) or [r["id"] for r in _configured_landing_runways(icao)])
+    if action == "approach_on":
+        recip = _reciprocal_rwy_id(rid)
+        if recip in active:
+            raise ValueError(f"{recip} is in use for arrivals on the same runway; stop the {recip} approach first")
+        if _rwy_closed(icao, rid):
+            set_runway_closed(icao, rid, False)        # opening the approach opens the runway
+        if rid not in active:
+            active.append(rid)
+    elif action == "approach_off":
+        if rid not in active:
+            raise ValueError(f"{rid} is not in use for arrivals")
+        rest = [i for i in active if i != rid and not _rwy_closed(icao, i)]
+        if not rest:
+            raise ValueError(f"{rid} is the only open approach; open another first, or close the runway")
+        active.remove(rid)
+    else:
+        raise ValueError("unknown approach action")
+    _LANDING_OVERRIDE[icao] = active
+    _RWY_CLOSURE_VER[0] += 1
+    return [r["id"] for r in _landing_runways(icao)]
+
+
+def _configured_landing_runways(icao: str):
+    """The airport's normal landing runways (ignores closures)."""
+    if icao in _LANDING_RWYS:
+        return _LANDING_RWYS[icao]
+    out = []
+    pair = PARALLEL_LANDING_RWYS.get(icao)
+    if pair:
+        a, b = (_rwy_with_course(icao, rid) for rid in pair)
+        if a and b:
+            # side = which side of the other runway's centerline this one is on
+            _, xa = _ils_geom(b, a["lat"], a["lon"])
+            a["side"] = 1.0 if xa >= 0 else -1.0
+            b["side"] = -a["side"]
+            out = [a, b]
+    if not out:
+        p = _primary_runway(icao)
+        out = [p] if p else []
+    _LANDING_RWYS[icao] = out
+    return out
+
+
+# Approaches opened by command: icao -> [runway end ids used for arrivals],
+# replacing the airport's configured landing runways until reset.
+_LANDING_OVERRIDE = {}
+
+
+def _build_landing_set(icao: str, ids):
+    """Runway dicts (with course) for these ends. Parallel ends (courses
+    within 15°) get intercept fixes on their outer sides so their
+    approaches never cross; a runway with no parallel uses both sides."""
+    rws = [r for r in (_rwy_with_course(icao, i) for i in ids) if r]
+    groups = []
+    for r in rws:
+        for g in groups:
+            d = abs((r["crs"] - g[0]["crs"] + 540) % 360 - 180)
+            if d <= 15.0:
+                g.append(r)
+                break
+        else:
+            groups.append([r])
+    for g in groups:
+        if len(g) < 2:
+            continue
+        ref = g[0]
+        g.sort(key=lambda r: _ils_geom(ref, r["lat"], r["lon"])[1])   # left to right
+        g[0]["side"] = -1.0            # outermost left / right take the outer fixes
+        g[-1]["side"] = 1.0            # (any middle runway keeps both sides)
+    return rws
+
+
+def _landing_runways(icao: str):
+    """Runways arrivals may be assigned right now: the open approaches set
+    by command, else the configured landing runways that are open; if none
+    are, the open runway best aligned into the wind. Empty if no runway
+    data or every runway is closed."""
+    configured = _configured_landing_runways(icao)
+    if icao not in _RWY_CLOSED and icao not in _LANDING_OVERRIDE:
+        return configured
+    hit = _OPEN_RWY_CACHE.get(icao)
+    if hit and hit[0] == _RWY_CLOSURE_VER[0]:
+        return hit[1]
+    if icao in _LANDING_OVERRIDE:
+        open_cfg = _build_landing_set(icao, [i for i in _LANDING_OVERRIDE[icao] if not _rwy_closed(icao, i)])
+    else:
+        open_cfg = [r for r in configured if not _rwy_closed(icao, r["id"])]
+        if len(open_cfg) == 1 and open_cfg[0].get("side") is not None:
+            # One of a parallel pair left: it takes both sides' traffic
+            open_cfg = [{k: v for k, v in open_cfg[0].items() if k != "side"}]
+    out = open_cfg
+    if not out:
+        cand = [r for r in RUNWAYS.get(icao, []) if not _rwy_closed(icao, r["id"])]
+        if cand:
+            wind_from = _prevailing_wind(cand[0]["lat"], cand[0]["lon"])
+            best = min(cand, key=lambda r: (min(abs(r["hdg"] - wind_from), 360 - abs(r["hdg"] - wind_from)), r["id"]))
+            out = [_rwy_with_course(icao, best["id"])]
+    _OPEN_RWY_CACHE[icao] = (_RWY_CLOSURE_VER[0], out)
+    return out
+
+def _assign_landing_runway(f):
+    """Least-loaded landing runway; ties go to the centerline nearest the aircraft."""
+    rwys = _landing_runways(f.dst_name)
+    if not rwys:
+        return None
+    def key(r):
+        _, xte = _ils_geom(r, f.lat, f.lon)
+        return (_RWY_LOAD.get((f.dst_name, r["id"]), 0), abs(xte))
+    r = min(rwys, key=key)
+    _RWY_LOAD[(f.dst_name, r["id"])] = _RWY_LOAD.get((f.dst_name, r["id"]), 0) + 1
+    return r
+
+def _ils_geom(rwy, lat: float, lon: float):
+    """(along, xte) in nm: along = distance before the threshold measured along
+    the final approach course (positive on final); xte = signed offset from
+    the centerline, positive = right of course when facing the runway."""
+    crs = math.radians(rwy.get("crs", rwy["hdg"]))
+    dx = (lon - rwy["lon"]) * 60.0 * math.cos(math.radians(rwy["lat"]))
+    dy = (lat - rwy["lat"]) * 60.0
+    ux, uy = math.sin(crs), math.cos(crs)      # landing direction
+    along = -(dx * ux + dy * uy)
+    xte = dx * uy - dy * ux                     # right vector = (cos, -sin)
+    return along, xte
+
+def _ils_point(rwy, along: float, xte: float):
+    """lat/lon of a point given in (along, xte) runway coordinates."""
+    crs = math.radians(rwy.get("crs", rwy["hdg"]))
+    ux, uy = math.sin(crs), math.cos(crs)
+    dx = -along * ux + xte * uy
+    dy = -along * uy - xte * ux
+    lat = rwy["lat"] + dy / 60.0
+    lon = rwy["lon"] + dx / (60.0 * math.cos(math.radians(rwy["lat"])))
+    return lat, lon
 
 def _load_msa_grid():
     try:
@@ -459,6 +836,97 @@ def _load_airports():
 
 IFR_AIRPORTS, GA_AIRPORTS = _load_airports()
 
+# Canada's major airports (tools/airports-canada.json, built from OurAirports by
+# tools/build-canada-airports.py): FAA data has no Canadian runways, so these
+# are merged into the airport, runway, elevation and parallel-runway tables.
+AIRPORTS_CANADA_JSON = os.path.join(os.path.dirname(__file__), "airports-canada.json")
+
+def _merge_extra_airports(path: str) -> int:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            extra = json.load(fh).get("airports", {})
+    except (OSError, ValueError):
+        return 0
+    have = {a[0] for a in IFR_AIRPORTS}
+    for icao, a in extra.items():
+        if icao not in have:
+            IFR_AIRPORTS.append((icao, a["lat"], a["lon"]))
+        if a.get("runways"):
+            RUNWAYS[icao] = a["runways"]
+        if a.get("elev") is not None:
+            AIRPORT_ELEV[icao] = a["elev"]
+        if a.get("parallel_landing"):
+            PARALLEL_LANDING_RWYS[icao] = tuple(a["parallel_landing"])
+    return len(extra)
+
+_n_canada = _merge_extra_airports(AIRPORTS_CANADA_JSON)
+if _n_canada:
+    print(f"[piaware-sim] {_n_canada} Canadian airports added from airports-canada.json")
+
+
+# ---------------------------------------------------------------------------
+# Generated (simulated, NOT published) SIDs and STARs, for airports that have
+# no procedure data (the Canadian airports: FAA CIFP has none for them).
+# One STAR and one SID per compass quadrant. Names start with SIM and fix
+# idents have 6 characters (AAAQnn), so they can never match a real fix
+# (real idents are at most 5). Procedures carry "generated": True.
+#   STAR SIMARR<Q>: entry fixes AAAQ01-03 at 80 nm (quadrant bearing -30/0/+30),
+#                   then AAAQ04 at 40 nm and AAAQ05 at 25 nm on the bearing.
+#   SID  SIMDEP<Q>: climb fix AAAD00 6 nm out on the departure course, then
+#                   AAAQ11 at 20 nm and exit fixes AAAQ12-14 at 40 nm.
+# ---------------------------------------------------------------------------
+_QUADS = (("N", 0.0), ("E", 90.0), ("S", 180.0), ("W", 270.0))
+
+
+def _dest_point(lat, lon, brg, nm):
+    R = 3440.065
+    d = nm / R
+    p1, l1, b = math.radians(lat), math.radians(lon), math.radians(brg)
+    p2 = math.asin(math.sin(p1) * math.cos(d) + math.cos(p1) * math.sin(d) * math.cos(b))
+    l2 = l1 + math.atan2(math.sin(b) * math.sin(d) * math.cos(p1), math.cos(d) - math.sin(p1) * math.sin(p2))
+    return round(math.degrees(p2), 5), round((math.degrees(l2) + 540) % 360 - 180, 5)
+
+
+def _generate_procedures(icao: str, lat: float, lon: float):
+    tag = icao[1:] if len(icao) == 4 else icao
+    rw = _configured_landing_runways(icao)
+    dep_crs = float(rw[0]["crs"]) if rw else 270.0
+    def fix(ident, brg, nm):
+        la, lo = _dest_point(lat, lon, brg, nm)
+        return {"id": ident, "lat": la, "lon": lo}
+    climb = fix(f"{tag}D00", dep_crs, 6.0)
+    stars, sids = [], []
+    for q, c in _QUADS:
+        entries = [fix(f"{tag}{q}0{i + 1}", c + off, 80.0) for i, off in enumerate((-30.0, 0.0, 30.0))]
+        common = [fix(f"{tag}{q}04", c, 40.0), fix(f"{tag}{q}05", c, 25.0)]
+        stars.append({"name": f"SIMARR{q}", "generated": True,
+                      "transitions": [e["id"] for e in entries], "trans_waypoints": entries,
+                      "waypoints": common, "transition_routes": {e["id"]: [e] for e in entries}})
+        exits = [fix(f"{tag}{q}1{i + 2}", c + off, 40.0) for i, off in enumerate((-30.0, 0.0, 30.0))]
+        mid = fix(f"{tag}{q}11", c, 20.0)
+        sids.append({"name": f"SIMDEP{q}", "generated": True,
+                     "transitions": [e["id"] for e in exits], "trans_waypoints": exits,
+                     "waypoints": [climb],
+                     "transition_routes": {e["id"]: [mid, e] for e in exits}})
+    return {"sids": sids, "stars": stars, "generated": True}
+
+
+def _has_generated_procs(icao: str) -> bool:
+    return bool(SIDS_STARS.get(icao, {}).get("generated"))
+
+
+def _pick_generated_star(icao: str, from_lat: float, from_lon: float):
+    """(STAR, entry fix) whose entry is nearest the point the flight comes from."""
+    best = (None, None, float("inf"))
+    for p in SIDS_STARS.get(icao, {}).get("stars", []):
+        for tw in p.get("trans_waypoints", []):
+            d = _haversine_nm(from_lat, from_lon, tw["lat"], tw["lon"])
+            if d < best[2]:
+                best = (p["name"], tw["id"], d)
+    return best[0], best[1]
+
+
+
 VFR_CRUISE_KT   = 110.0
 VFR_MIN_NM      = 70
 VFR_MAX_NM      = 160
@@ -533,6 +1001,20 @@ def _distance_nm(lat1, lon1, lat2, lon2):
     return R * 2 * math.asin(math.sqrt(max(0.0, a)))
 
 
+# Simulated SIDs/STARs (see _generate_procedures) for airports outside FAA
+# coverage that have runway data but no procedures. Runs here because the
+# runway helpers it uses need _bearing / _distance_nm.
+_n_gen = 0
+for _icao, _lat, _lon in [a for a in IFR_AIRPORTS if a[0] in RUNWAYS]:
+    if not _icao.startswith("C"):
+        continue
+    if not (SIDS_STARS.get(_icao, {}).get("sids") or SIDS_STARS.get(_icao, {}).get("stars")):
+        SIDS_STARS[_icao] = _generate_procedures(_icao, float(_lat), float(_lon))
+        _n_gen += 1
+if _n_gen:
+    print(f"[piaware-sim] generated simulated SIDs/STARs for {_n_gen} airports (not published procedures)")
+
+
 # Precompute eligible airport pairs (within 1-hour VFR flying distance).
 AIRPORT_PAIRS = [
     (dep, dst)
@@ -565,6 +1047,21 @@ def _build_airline_pair_pools(ifr_pairs: list, networks: dict) -> dict:
 AIRLINE_PAIR_POOLS = _build_airline_pair_pools(IFR_PAIRS, _AIRLINE_NETWORKS_RAW)
 
 _CLIMB, _CRUISE, _DESCEND, _APPROACH, _LANDED = "climb", "cruise", "descend", "approach", "landed"
+
+_GO_AROUND = "go_around"
+# Go-around: runway heading until at least GA_MIN_AGL and GA_LEG_NM from the
+# go-around point, then to the least-loaded outer fix >= GA_FIX_MIN_NM away.
+GA_MIN_AGL    = 3000.0
+GA_LEG_NM     = 5.0
+GA_FIX_MIN_NM = 10.0
+GA_GS         = 210.0
+_FIX_LOAD = {}   # (airport, runway id, side) -> aircraft headed to that intercept fix
+
+# Minimum time between IFR landings at one airport, enforced at touchdown.
+RUNWAY_SEP_S = 90.0
+RUNWAY_GA_S  = 30.0   # closer than this behind the last landing: go around;
+                      # 30-89 s: land and log a separation incident
+_RUNWAY_LAST_LANDING = {}   # airport -> time of last IFR touchdown
 
 
 def load_fleet():
@@ -662,6 +1159,8 @@ class VFRFlight:
                     ts = time.strftime('%H:%M:%S')
                     print(f"[INCIDENT {ts}] {self.flight.strip()} {self.dep_name}->{self.dst_name} "
                           f"landed {dist_to_dst_vfr:.1f}nm from airport (VFR)")
+                    _log_incident("off_airport_landing", self,
+                                  dist_from_airport_nm=round(dist_to_dst_vfr, 1))
                 return
 
         # Steer continuously toward destination.
@@ -827,6 +1326,10 @@ class IFRFlight:
         # Derive star_trans: first enroute wpt that is a STAR transition
         star_trans_list = _proc_transitions(self.dst_name, self.star, "stars") if self.star else []
         self.star_trans = next((f for f in wpt_ids if f in star_trans_list), None)
+        if _has_generated_procs(self.dst_name):
+            # Simulated STARs: the one whose entry faces where the flight comes from
+            last = self.waypoints[-1] if self.waypoints else (self.dep_lat, self.dep_lon)
+            self.star, self.star_trans = _pick_generated_star(self.dst_name, last[0], last[1])
 
         # Append full STAR (transition + common + runway transition) waypoints.
         full_star_wpts = _star_waypoints_full(self.dst_name, self.star,
@@ -878,6 +1381,8 @@ class IFRFlight:
         first = self.waypoints[0] if self.waypoints else (self.dst_lat, self.dst_lon)
         self.track = _bearing(self.lat, self.lon, first[0], first[1])
         self.rwy = None   # picked ILS runway (set when transitioning to _APPROACH)
+        self.dep_rwy = None      # departure runway id (set by take_off_from)
+        self._dep_crs = None     # runway heading flown until 1000 ft AGL
         self._on_centerline = False
         self._prev_desired = None
         self._fp_cache = None
@@ -887,6 +1392,12 @@ class IFRFlight:
         """Re-apply STAR and waypoint sanity fixes to a flight loaded from state."""
         # Re-assign STAR by wind if not already set or if no STAR waypoints follow
         new_star = _pick_star_for_wind(self.dst_name, self.dst_lat, self.dst_lon)
+        if _has_generated_procs(self.dst_name):
+            names = {p["name"] for p in SIDS_STARS[self.dst_name].get("stars", [])}
+            if getattr(self, "star", None) in names and getattr(self, "star_trans", None):
+                new_star = self.star
+            else:
+                new_star, self.star_trans = _pick_generated_star(self.dst_name, self.lat, self.lon)
         full_sw = _star_waypoints_full(self.dst_name, new_star,
                                        getattr(self, 'star_trans', None),
                                        self.dst_lat, self.dst_lon) if new_star else []
@@ -958,6 +1469,140 @@ class IFRFlight:
         dist = _distance_nm(self.lat, self.lon, self.dst_lat, self.dst_lon)
         return self.dst_lat, self.dst_lon, dist
 
+    def take_off_from(self, rwy):
+        """Start the takeoff roll at the runway threshold, on runway heading."""
+        elev = AIRPORT_ELEV.get(self.dep_name, 0)
+        self.dep_rwy = rwy["id"]
+        self._dep_crs = float(rwy.get("crs", rwy["hdg"]))
+        self.lat, self.lon = rwy["lat"], rwy["lon"]
+        self.alt = float(elev)
+        self.track = self._dep_crs
+        self.phase = _CLIMB
+        self.baro_rate = IFR_CLIMB_FPM
+        self._current_gs = 150.0          # rotate speed; accelerates from here
+        self._effective_gs = 150.0
+        self.dep_time = time.time()
+
+    def _claim_runway(self):
+        """Touchdown check against the last landing on this runway:
+          >= RUNWAY_SEP_S          land normally
+          RUNWAY_GA_S .. SEP_S     land, but log a loss-of-separation incident
+          < RUNWAY_GA_S            go around (runway still occupied)
+        Returns True and books the runway, or False after a missed approach."""
+        now = time.time()
+        if self.rwy is not None and _rwy_closed(self.dst_name, self.rwy["id"]):
+            self._missed_approach(f"runway {self.rwy['id']} closed")
+            return False
+        key = (self.dst_name, self.rwy["id"] if self.rwy else None)   # spacing is per runway
+        last = _RUNWAY_LAST_LANDING.get(key, 0.0)
+        gap = now - last
+        if gap >= RUNWAY_SEP_S:
+            _RUNWAY_LAST_LANDING[key] = now
+            return True
+        if gap >= RUNWAY_GA_S:
+            _RUNWAY_LAST_LANDING[key] = now
+            rid = self.rwy["id"] if self.rwy else None
+            print(f"[INCIDENT {time.strftime('%H:%M:%S')}] {self.flight.strip()} {self.dst_name} "
+                  f"rwy {rid or '-'}: landed {gap:.0f}s after the previous landing "
+                  f"(minimum {RUNWAY_SEP_S:.0f}s)")
+            _log_incident("separation", self, rwy=rid, gap_s=round(gap),
+                          min_s=round(RUNWAY_SEP_S),
+                          reason=f"landed {gap:.0f}s after previous landing")
+            return True
+        self._missed_approach(f"runway busy ({gap:.0f}s after last landing)")
+        return False
+
+    def _missed_approach(self, reason):
+        """Enter the GO AROUND phase: climb on runway heading to at least
+        GA_MIN_AGL (and at least GA_LEG_NM out), then fly to the least-loaded
+        outer intercept fix GA_FIX_MIN_NM or more away and rejoin from there."""
+        elev = AIRPORT_ELEV.get(self.dst_name, 0)
+        self.alt = max(self.alt, elev + 50.0)
+        self.phase = _GO_AROUND
+        self.target_alt = max(self.alt, elev + GA_MIN_AGL)
+        self.baro_rate = IFR_CLIMB_FPM
+        self._on_centerline = False
+        self._fix_orbit = False
+        self._holding = False
+        self._ga_from = (self.lat, self.lon)
+        self._ga_crs = (float(self.rwy.get("crs", self.rwy["hdg"])) if self.rwy is not None
+                        else self.track)
+        self._ga_fix = None
+        rid = self.rwy["id"] if self.rwy else "-"
+        print(f"[GO-AROUND {time.strftime('%H:%M:%S')}] {self.flight.strip()} "
+              f"{self.dst_name} rwy {rid}: {reason}")
+        _log_incident("go_around", self, rwy=None if rid == "-" else rid, reason=reason)
+
+    def _ga_choose_fix(self):
+        """Least-loaded outer intercept fix at least GA_FIX_MIN_NM away.
+        Sets the runway and side that fix belongs to."""
+        cands = []
+        for r in _landing_runways(self.dst_name):
+            sides = [r["side"]] if r.get("side") is not None else [1.0, -1.0]
+            for s in sides:
+                flat, flon = _ils_point(r, ILS_FIX_NM, s * ILS_FIX_OFFSET)
+                d = _distance_nm(self.lat, self.lon, flat, flon)
+                load = _FIX_LOAD.get((self.dst_name, r["id"], s), 0)
+                cands.append((d >= GA_FIX_MIN_NM, load, d, r, s, (flat, flon)))
+        if not cands:
+            return None
+        far = [c for c in cands if c[0]] or cands
+        _, load, d, r, s, fix = min(far, key=lambda c: (c[1], c[2]))
+        self.rwy = r
+        self._ils_side = s
+        _FIX_LOAD[(self.dst_name, r["id"], s)] = load + 1
+        print(f"[GO-AROUND {time.strftime('%H:%M:%S')}] {self.flight.strip()} "
+              f"{self.dst_name}: to rwy {r['id']} fix ({'right' if s > 0 else 'left'} side), "
+              f"{d:.0f}nm, {load} already inbound to it")
+        return fix
+
+    # ---- ILS vectoring -------------------------------------------------
+    def _ils_fix(self):
+        """Intercept fix on the side of the centerline the aircraft is on."""
+        if self.rwy.get("side") is not None:
+            self._ils_side = self.rwy["side"]   # parallel runway: its outer side only
+        elif getattr(self, "_ils_side", None) is None:
+            _, xte = _ils_geom(self.rwy, self.lat, self.lon)
+            self._ils_side = 1.0 if xte >= 0 else -1.0
+        return _ils_point(self.rwy, ILS_FIX_NM, self._ils_side * ILS_FIX_OFFSET)
+
+    def _fix_max_alt(self):
+        """Highest altitude from which the localizer may be joined at the fix."""
+        return AIRPORT_ELEV.get(self.dst_name, 0) + ILS_FIX_NM * ILS_GS_FT_PER_NM + 1000.0
+
+    def _localizer_heading(self):
+        """Heading that joins the localizer at no more than ILS_MAX_INTCPT
+        degrees, shallowing as the centerline is reached."""
+        _, xte = _ils_geom(self.rwy, self.lat, self.lon)
+        crs = float(self.rwy.get("crs", self.rwy["hdg"]))
+        cut = min(ILS_MAX_INTCPT, abs(xte) * 20.0)
+        return (crs - math.copysign(cut, xte)) % 360
+
+    def _ils_try_capture(self):
+        """Switch to _APPROACH once the aircraft can join the localizer within
+        the intercept limit: at the fix, or already pointing within 15° of
+        the intercept heading while in the capture window."""
+        along, xte = _ils_geom(self.rwy, self.lat, self.lon)
+        if not (4.0 <= along <= 22.0 and abs(xte) <= 4.0):
+            return False
+        fix_lat, fix_lon = self._ils_fix()
+        at_fix = _distance_nm(self.lat, self.lon, fix_lat, fix_lon) <= 1.5
+        elev = AIRPORT_ELEV.get(self.dst_name, 0)
+        too_high = self.alt > elev + along * ILS_GS_FT_PER_NM + 1000.0
+        if too_high:
+            if at_fix and not getattr(self, "_fix_orbit", False):
+                self._fix_orbit = True      # lose height in an orbit over the fix
+                print(f"[FIX-ORBIT {time.strftime('%H:%M:%S')}] {self.flight.strip()} "
+                      f"{self.dst_name}: {self.alt - elev:.0f}ft AGL at intercept fix, descending in orbit")
+            return False
+        hdg_err = abs((self.track - self._localizer_heading() + 540) % 360 - 180)
+        if at_fix or hdg_err <= 15.0:
+            self._fix_orbit = False
+            self.phase = _APPROACH
+            self._holding = False
+            return True
+        return False
+
     def step(self, dt):
         tgt_lat, tgt_lon, dist_to_tgt = self._current_target()
         dist_to_dst = _distance_nm(self.lat, self.lon, self.dst_lat, self.dst_lon)
@@ -979,17 +1624,61 @@ class IFRFlight:
             elif dist_to_dst <= IFR_TOD_NM:
                 self.phase = _DESCEND
 
+        elif self.phase == _GO_AROUND:
+            elev = AIRPORT_ELEV.get(self.dst_name, 0)
+            # Climb to at least 3000 ft AGL
+            if self.alt < self.target_alt:
+                self.baro_rate = IFR_CLIMB_FPM
+                self.alt = min(self.target_alt, self.alt + IFR_CLIMB_FPM * dt / 60.0)
+            else:
+                self.baro_rate = 0
+            if getattr(self, "_ga_fix", None) is None:
+                ga_from = getattr(self, "_ga_from", None)
+                leg_nm = (_distance_nm(self.lat, self.lon, ga_from[0], ga_from[1])
+                          if ga_from else GA_LEG_NM)
+                if self.alt >= elev + GA_MIN_AGL - 1.0 and leg_nm >= GA_LEG_NM:
+                    self._ga_fix = self._ga_choose_fix()
+                    if self._ga_fix is None:            # no runway data: just descend
+                        self.phase = _DESCEND
+                        self._ga_from = None
+            if getattr(self, "_ga_fix", None) is not None:
+                tgt_lat, tgt_lon = self._ga_fix
+                if _distance_nm(self.lat, self.lon, tgt_lat, tgt_lon) <= 2.0:
+                    # At the outer fix: rejoin the normal arrival from here
+                    self.phase = _DESCEND
+                    self._ga_fix = None
+                    self._ga_from = None
+
         elif self.phase == _DESCEND:
             dst_elev_descend = AIRPORT_ELEV.get(self.dst_name, 0)
-            # 3000 ft AGL floor until within 12 nm; always at least airport elevation
-            if dist_to_dst > 12.0:
+            # Assigned the airport's primary runway on arrival
+            if self.rwy is None and dist_to_dst <= 40.0:
+                self.rwy = _assign_landing_runway(self)
+            near_field = self.rwy is not None and dist_to_dst <= 30.0
+            if near_field:
+                # Vector to the intercept fix; capture the localizer from there
+                # (capture switches to _APPROACH from the next tick). Not while
+                # holding or still on the go-around runway-heading leg.
+                if not getattr(self, "_holding", False) and not getattr(self, "_ga_from", None):
+                    self._ils_try_capture()
+                tgt_lat, tgt_lon = self._ils_fix()
+            # 3000 ft AGL floor until within 12 nm; always at least airport elevation.
+            # With a runway assigned, never below 2500 ft AGL before the ILS.
+            apt_closed = self.rwy is None and _airport_closed(self.dst_name)
+            if self.rwy is not None:
+                min_alt = dst_elev_descend + (3000.0 if dist_to_dst > 12.0 else 2500.0)
+            elif dist_to_dst > 12.0 or apt_closed:
+                # (all runways closed: stay at holding altitude)
                 min_alt = dst_elev_descend + 3000.0
             else:
                 min_alt = dst_elev_descend  # still never go underground
             # Recovery: too far from STAR entry to be descending — go back to cruise
             _selat = getattr(self, 'star_entry_lat', None)
             _selon = getattr(self, 'star_entry_lon', None)
-            if _selat is not None and _distance_nm(self.lat, self.lon, _selat, _selon) > 200.0:
+            # (never near the destination: that flip-flopped arrivals between
+            #  cruise and descent and left them circling high over the field)
+            if (_selat is not None and dist_to_dst > 40.0
+                    and _distance_nm(self.lat, self.lon, _selat, _selon) > 200.0):
                 self.phase = _CRUISE
                 self.baro_rate = 0
                 return
@@ -1002,7 +1691,9 @@ class IFRFlight:
                 self.track = _bearing(self.lat, self.lon, self.dst_lat, self.dst_lon)
                 return
             # Overhead airport but too high — descend aggressively and redirect outbound
-            if dist_to_dst < 3.0 and (self.alt - dst_elev_descend) > 2000:
+            # (only without a runway: assigned aircraft are vectored to the ILS)
+            if (not apt_closed and self.rwy is None and dist_to_dst < 3.0
+                    and (self.alt - dst_elev_descend) > 2000):
                 self.baro_rate = -3000
                 self.alt = max(dst_elev_descend, self.alt - 3000 * dt / 60.0)
                 if not getattr(self, '_go_around_until', 0):
@@ -1012,109 +1703,108 @@ class IFRFlight:
                     tgt_lat, tgt_lon = out_lat, out_lon
                     self._go_around_until = 15.0
             elif self.alt > min_alt:
-                self.baro_rate = -IFR_DESCENT_FPM
-                self.alt = max(min_alt, self.alt - IFR_DESCENT_FPM * dt / 60.0)
+                # Near the field (or orbiting the fix to lose height) descend
+                # faster so arrivals reach the intercept fix low enough.
+                rate = 2500 if (near_field or getattr(self, "_fix_orbit", False)) else IFR_DESCENT_FPM
+                self.baro_rate = -rate
+                self.alt = max(min_alt, self.alt - rate * dt / 60.0)
             else:
                 self.baro_rate = 0
+            # Too high at the intercept fix: orbit there until low enough
+            if getattr(self, "_fix_orbit", False):
+                if self.rwy is None or self.alt <= self._fix_max_alt() - 400.0:
+                    self._fix_orbit = False
             # Clear go-around suppression once we've gotten back to 15 nm out
             if getattr(self, '_go_around_until', 0) and dist_to_dst >= self._go_around_until:
                 self._go_around_until = 0
-            # Intercept ILS between 3-12 nm and below 6000 ft AGL;
-            # inside 5 nm commit regardless of heading (too close to go around)
-            if 3.0 <= dist_to_dst <= 12.0 and (self.alt - dst_elev_descend) <= 6000 and not getattr(self, '_go_around_until', 0):
-                bearing_to_dst = _bearing(self.lat, self.lon, self.dst_lat, self.dst_lon)
-                hdg_to_dst = abs((bearing_to_dst - self.track + 540) % 360 - 180)
-                if hdg_to_dst <= 90 or dist_to_dst < 5.0:
-                    rwy = _pick_runway(self.dst_name, self.lat, self.lon,
-                                       self.dst_lat, self.dst_lon)
-                    if rwy:
-                        self.rwy = rwy
-                        self.phase = _APPROACH
-                    else:
-                        self.phase = _APPROACH
-                        self.rwy = None
-            if self.alt <= dst_elev_descend:  # touched down (AGL ≤ 0)
+            # Airports without runway data: land on the airport point
+            if self.rwy is None and not apt_closed and self.alt <= dst_elev_descend:  # touched down
+                if not self._claim_runway():
+                    return              # runway busy: went around
                 self.phase = _LANDED
                 if dist_to_dst > 2.0:
                     ts = time.strftime('%H:%M:%S')
                     print(f"[INCIDENT {ts}] {self.flight.strip()} {self.dep_name}->{self.dst_name} "
                           f"landed {dist_to_dst:.1f}nm from airport alt={self.alt:.0f}ft")
+                    _log_incident("off_airport_landing", self,
+                                  dist_from_airport_nm=round(dist_to_dst, 1))
                 return
 
         elif self.phase == _APPROACH:
             rwy = self.rwy
             dst_elev_agl = AIRPORT_ELEV.get(self.dst_name, 0)
-            # Also fall back if threshold is behind us (overflew the runway)
-            _thr_behind = False
-            if rwy is not None:
-                _brg_to_thr = _bearing(self.lat, self.lon, rwy["lat"], rwy["lon"])
-                _thr_behind = abs((_brg_to_thr - self.track + 540) % 360 - 180) > 100
-            if rwy is None or dist_to_dst > 15.0 or (self.alt - dst_elev_agl) > 6000 or _thr_behind:
-                # Bad approach state — fall back to descent
-                self.phase = _DESCEND
-                self.rwy = None
-                if _thr_behind:
-                    # Overflew runway — extend 15 nm outbound to set up new approach
-                    out_lat = self.lat + (15.0 / 60.0) * math.cos(math.radians(self.track))
-                    out_lon = self.lon + (15.0 / 60.0) * math.sin(math.radians(self.track)) / max(0.2, math.cos(math.radians(self.lat)))
-                    tgt_lat, tgt_lon = out_lat, out_lon
-                    self._go_around_until = 15.0  # suppress ILS intercept until back at 15 nm
-                else:
-                    tgt_lat, tgt_lon = self.dst_lat, self.dst_lon
+            if rwy is None:
+                self.phase = _DESCEND           # no runway: descend to the airport
             else:
-                thr_lat, thr_lon = rwy["lat"], rwy["lon"]
-                dist_thr = _distance_nm(self.lat, self.lon, thr_lat, thr_lon)
-                if dist_thr < 0.5:   # within 0.5 nm of threshold → touchdown
+                along, xte = _ils_geom(rwy, self.lat, self.lon)
+                tgt_lat, tgt_lon = rwy["lat"], rwy["lon"]
+                if along <= 0.3 and abs(xte) <= 0.5:     # over the threshold → touchdown
+                    if self.alt > dst_elev_agl + 400:
+                        self._missed_approach(f"too high at threshold ({self.alt - dst_elev_agl:.0f}ft AGL)")
+                        return
+                    if not self._claim_runway():
+                        return          # runway busy: went around
+                    self.alt = float(dst_elev_agl)
                     self.phase = _LANDED
                     ts = time.strftime('%H:%M:%S')
                     dur = int(time.time() - getattr(self, 'dep_time', time.time()))
                     h, m, s = dur // 3600, (dur % 3600) // 60, dur % 60
                     print(f"[LAND {ts}] {self.flight.strip()} {self.dep_name}->{self.dst_name} "
-                          f"rwy={rwy['id']} hdg={rwy['hdg']}° dur={h}h{m:02d}m{s:02d}s")
+                          f"rwy={rwy['id']} crs={rwy.get('crs', rwy['hdg'])}° dur={h}h{m:02d}m{s:02d}s")
                     return
-                rwy_hdg = float(rwy["hdg"])
-                # Always steer toward the threshold — turn rate applies, no instant snap.
-                # Once heading difference from runway heading drops below 15°, we're on
-                # final and can track the glideslope.
-                tgt_lat, tgt_lon = thr_lat, thr_lon
-                hdg_diff = abs((self.track - rwy_hdg + 540) % 360 - 180)
-                self._on_centerline = hdg_diff <= 15.0
-                gs_alt = min(dist_thr * math.tan(math.radians(3.0)) * 6076.0, 15000.0)
-                if self._on_centerline:
-                    # On final: follow glideslope
-                    if self.alt > gs_alt + 100:
-                        self.baro_rate = -IFR_DESCENT_FPM
-                        self.alt = max(gs_alt, self.alt - IFR_DESCENT_FPM * dt / 60.0)
-                    else:
-                        self.baro_rate = -int((self.alt - gs_alt) * 60.0 / max(dt, 0.1))
-                        self.alt = gs_alt
+                if along < 0.3 or along > 25.0 or abs(xte) > 6.0:
+                    # Lost the localizer (passed the runway or drifted off): missed approach
+                    self._missed_approach(f"lost ILS along={along:.1f}nm xte={xte:+.1f}nm")
+                    return
+                crs = float(rwy.get("crs", rwy["hdg"]))
+                hdg_err = abs((self.track - crs + 540) % 360 - 180)
+                self._on_centerline = abs(xte) <= 0.3 and hdg_err <= 10.0
+                # Glideslope: capture from below, then follow it down
+                gs_alt = dst_elev_agl + along * ILS_GS_FT_PER_NM
+                if self.alt > gs_alt + 50:
+                    self.baro_rate = -IFR_DESCENT_FPM
+                    self.alt = max(gs_alt, self.alt - IFR_DESCENT_FPM * dt / 60.0)
+                elif self.alt > gs_alt - 50 or self._on_centerline:
+                    new_alt = min(self.alt, gs_alt)
+                    self.baro_rate = int((new_alt - self.alt) * 60.0 / max(dt, 0.1))
+                    self.alt = new_alt
                 else:
-                    # Intercepting: descend gently toward glideslope intercept altitude
-                    if self.alt > gs_alt + 100:
-                        self.baro_rate = -IFR_DESCENT_FPM
-                        self.alt = max(gs_alt, self.alt - IFR_DESCENT_FPM * dt / 60.0)
+                    self.baro_rate = 0          # level until the glideslope comes down to us
 
         # Below 2000 ft AGL: 7°/s for quick maneuvering; above: 7°/s intercept, 3°/s final
         dst_elev = AIRPORT_ELEV.get(self.dst_name, 0)
         agl = self.alt - dst_elev
-        intercepting = (self.phase == _APPROACH and not getattr(self, '_on_centerline', False))
         low_alt = (self.phase == _APPROACH and agl < 2000)
-        MAX_TURN_RATE = 7.0 if (intercepting or low_alt) else 3.0
-        # During approach steer to runway heading (stable constant, no oscillation).
-        # Exception: when close to threshold and already pointed at it, steer direct
-        # to threshold so we don't turn away from the airport on short final.
+        MAX_TURN_RATE = 7.0 if low_alt else 3.0
         if self.phase == _APPROACH and self.rwy is not None:
-            rwy_hdg_f = float(self.rwy["hdg"])
-            thr_lat_f, thr_lon_f = self.rwy["lat"], self.rwy["lon"]
-            dist_thr_f = _distance_nm(self.lat, self.lon, thr_lat_f, thr_lon_f)
-            brg_to_thr = _bearing(self.lat, self.lon, thr_lat_f, thr_lon_f)
-            thr_angle = abs((brg_to_thr - self.track + 540) % 360 - 180)
-            if dist_thr_f < 5.0 and thr_angle < 30.0:
-                desired = brg_to_thr  # close + pointed at airport — fly direct
-            else:
-                desired = rwy_hdg_f   # intercepting — align with runway heading
+            desired = self._localizer_heading()
         else:
             desired = _bearing(self.lat, self.lon, tgt_lat, tgt_lon)
+        if getattr(self, "_dep_crs", None) is not None and self.phase == _CLIMB:
+            # Departure: fly runway heading until 1000 ft AGL, then join the SID
+            if self.alt - AIRPORT_ELEV.get(self.dep_name, 0) < 1000.0:
+                desired = self._dep_crs
+                self._prev_desired = desired
+            else:
+                self._dep_crs = None
+        if self.phase == _GO_AROUND and getattr(self, "_ga_fix", None) is None:
+            # Go-around leg: runway heading until 3000 ft AGL and 5 nm out
+            desired = getattr(self, "_ga_crs", self.track)
+            self._prev_desired = desired
+        if self.rwy is not None and self.phase in (_CLIMB, _CRUISE, _DESCEND):
+            if dist_to_dst <= 30.0:
+                if getattr(self, "_fix_orbit", False) and self.phase == _DESCEND:
+                    desired = (self.track + 90.0) % 360      # orbit over the fix
+                    self._prev_desired = desired
+                elif self.phase != _DESCEND:
+                    # Climbing/cruising near the field (e.g. after a go-around):
+                    # head out to the approach's first fix, not the airport
+                    fix_lat, fix_lon = self._ils_fix()
+                    desired = _bearing(self.lat, self.lon, fix_lat, fix_lon)
+        if getattr(self, "_holding", False) and self.phase in (_CRUISE, _DESCEND):
+            # ATC hold: standard-rate right-hand orbit (~2 min per turn)
+            desired = (self.track + 90.0) % 360
+            self._prev_desired = desired
         diff = (desired - self.track + 540) % 360 - 180   # signed -180..180
         max_turn = MAX_TURN_RATE * dt
         # Log when desired course jumps more than 7°/s between ticks
@@ -1135,11 +1825,14 @@ class IFRFlight:
         self.track = (self.track + math.copysign(min(abs(diff), max_turn), diff)) % 360
         gs_target = self.gs * (0.6 + 0.4 * min(1.0, dist_to_dst / 30.0)) if self.phase == _DESCEND else self.gs
         if self.phase == _APPROACH:
-            # Below 2000 ft AGL: 160 kt; above: 180 kt intercepting, 160 kt on final
-            if agl < 2000 or getattr(self, '_on_centerline', False):
-                gs_target = min(160.0, gs_target)
+            # Up to 200 kt on the approach until 3 nm from the threshold, then 160 kt
+            if self.rwy is not None:
+                along_thr, _ = _ils_geom(self.rwy, self.lat, self.lon)
             else:
-                gs_target = min(180.0, gs_target)
+                along_thr = dist_to_dst
+            gs_target = min(200.0 if along_thr > 3.0 else 160.0, gs_target)
+        if self.phase == _GO_AROUND:
+            gs_target = min(gs_target, GA_GS)
         # Arrival spacing cap (set by Simulation.step spacing pre-pass)
         cap = getattr(self, "gs_cap", None)
         if cap is not None:
@@ -1198,6 +1891,7 @@ class IFRFlight:
             "sid": self.sid, "sid_trans": getattr(self, "sid_trans", None),
             "star": self.star, "star_trans": getattr(self, "star_trans", None),
             "rwy": self.rwy,
+            "dep_rwy": getattr(self, "dep_rwy", None),
             "dep_time": getattr(self, "dep_time", None),
         }
 
@@ -1229,12 +1923,16 @@ class IFRFlight:
         obj.sid_trans = d.get("sid_trans") or _sid_trans
         obj.star      = d.get("star") or _pick_star_for_wind(obj.dst_name, obj.dst_lat, obj.dst_lon)
         obj.star_trans= d.get("star_trans")
+        if _has_generated_procs(obj.dst_name) and not (d.get("star") and d.get("star_trans")):
+            obj.star, obj.star_trans = _pick_generated_star(obj.dst_name, obj.dep_lat, obj.dep_lon)
         # Append STAR waypoints if they haven't already been baked in
         # (old state files have waypoints without STAR appended)
         star_wpts = _star_waypoints(obj.dst_name, obj.star)
         if star_wpts:
             obj.waypoints.extend(star_wpts)
         obj.rwy = d.get("rwy")
+        obj.dep_rwy = d.get("dep_rwy")
+        obj._dep_crs = None
         obj.dep_time = d.get("dep_time") or time.time()
         obj._on_centerline = False
         obj._prev_desired = None
@@ -1305,6 +2003,55 @@ class IFRFlight:
             ),
         }
 
+    def _intercept_fix_info(self, side=None):
+        """Name and position of the intercept fix this aircraft is vectored to,
+        e.g. IF27L-S (runway 27L, south side of the extended centerline)."""
+        r = self.rwy
+        if side is None:
+            side = r.get("side") if r.get("side") is not None else getattr(self, "_ils_side", None)
+        if side is None:
+            _, xte = _ils_geom(r, self.lat, self.lon)
+            side = 1.0 if xte >= 0 else -1.0
+        lat, lon = _ils_point(r, ILS_FIX_NM, side * ILS_FIX_OFFSET)
+        brg = (float(r.get("crs", r["hdg"])) + 90.0 * side) % 360
+        compass = "NESW"[int(((brg + 45) % 360) // 90)]
+        return f"IF{r['id']}-{compass}", lat, lon
+
+    def next_fix(self):
+        """What the aircraft is actually flying to right now (ATC vector
+        targets first, then the filed route): {id, kind, lat, lon, dist_nm}."""
+        def mk(fid, kind, lat=None, lon=None):
+            d = round(_distance_nm(self.lat, self.lon, lat, lon), 1) if lat is not None else None
+            return {"id": fid, "kind": kind, "lat": lat, "lon": lon, "dist_nm": d}
+        if self.phase == _LANDED:
+            return None
+        if getattr(self, "_holding", False):
+            return mk("HOLD", "hold")
+        if self.phase == _GO_AROUND:
+            if getattr(self, "_ga_fix", None) is None:
+                return mk(f"RWY HDG {getattr(self, '_ga_crs', self.track):03.0f}°", "heading")
+            fid, lat, lon = self._intercept_fix_info()
+            return mk(fid, "intercept", lat, lon)
+        if self.phase == _APPROACH and self.rwy is not None:
+            return mk(f"RWY {self.rwy['id']}", "runway", self.rwy["lat"], self.rwy["lon"])
+        if self.phase == _CLIMB and getattr(self, "_dep_crs", None) is not None:
+            return mk(f"RWY HDG {self._dep_crs:03.0f}°", "heading")
+        if (self.rwy is not None and self.phase in (_DESCEND, _CRUISE, _CLIMB)
+                and _distance_nm(self.lat, self.lon, self.dst_lat, self.dst_lon) <= 30.0):
+            fid, lat, lon = self._intercept_fix_info()
+            return mk(fid, "orbit" if getattr(self, "_fix_orbit", False) else "intercept", lat, lon)
+        # Filed route: current waypoint, named from the flight plan's fix lists
+        if self.wpt_idx < len(self.waypoints):
+            wlat, wlon = self.waypoints[self.wpt_idx]
+            if self._fp_cache is None:
+                self._build_fp_static_cache()
+            c = self._fp_cache or {}
+            for w in (c.get("sid_waypoints", []) + c.get("waypoints", []) + c.get("star_waypoints", [])):
+                if abs(w["lat"] - wlat) < 0.01 and abs(w["lon"] - wlon) < 0.01:
+                    return mk(w["id"], "waypoint", wlat, wlon)
+            return mk(f"{wlat:.2f},{wlon:.2f}", "waypoint", wlat, wlon)
+        return mk(self.dst_name, "airport", self.dst_lat, self.dst_lon)
+
     def flightplan_json(self):
         if self._fp_cache is None:
             self._build_fp_static_cache()
@@ -1322,9 +2069,33 @@ class IFRFlight:
             "next_wpt_idx": self.wpt_idx,
             "last_wpt_idx": self.wpt_idx - 1,
             "rwy": self.rwy.get("id") if self.rwy else None,
+            "dep_rwy": getattr(self, "dep_rwy", None),
+            "next_fix": self.next_fix(),
+            "atc": self._atc_status(),
             "clearance": c["_clearance_tmpl"].format(alt_str=alt_str),
         })
         return result
+
+    def _atc_status(self):
+        """Spacing instructions in force, for the arrivals board:
+        holding (with queue position and estimated release) or a speed cap."""
+        cap = getattr(self, "gs_cap", None)
+        if getattr(self, "_holding", False):
+            start = getattr(self, "_hold_start", time.time())
+            rel = getattr(self, "_hold_release_s", None)
+            return {
+                "status": "holding",
+                "held_s": round(time.time() - start),
+                "hold_pos": getattr(self, "_hold_pos", None),
+                "hold_of": getattr(self, "_hold_of", None),
+                "release_in_s": round(rel) if rel is not None else None,
+                "max_hold_s": Simulation.HOLD_MAX_S,
+                "delay_needed_s": round(getattr(self, "_hold_delay_s", 0) or 0),
+                "speed_kt": round(cap) if cap else None,
+            }
+        if cap is not None and cap < self.gs - 1:
+            return {"status": "slowed", "speed_kt": round(cap)}
+        return None
 
     def to_json(self):
         dist = max(1.0, self.distance_nm())
@@ -1378,6 +2149,9 @@ def _log_landings(flights):
                 'sid':        getattr(f, 'sid', None),
                 'star':       getattr(f, 'star', None),
                 'rwy':        f.rwy.get('id') if getattr(f, 'rwy', None) else None,
+                # 'ils' = landed off a runway approach; 'direct' = descended onto
+                # the airport point (no runway data, or approach abandoned)
+                'landed_via': 'ils' if getattr(f, 'rwy', None) else 'direct',
                 'sid_waypoints':  [{'id': w['id'], 'lat': w['lat'], 'lon': w['lon']}
                                    for w in _sid_waypoints_full(f.dep_name, getattr(f, 'sid', None), getattr(f, 'sid_trans', None))],
                 'star_waypoints': [{'id': w['id'], 'lat': w['lat'], 'lon': w['lon']}
@@ -1386,6 +2160,7 @@ def _log_landings(flights):
                                    for w in IFR_ROUTES.get(f.dep_name + ':' + f.dst_name, {}).get('waypoints', []) if 'id' in w],
             }
             fh.write(json.dumps(rec) + '\n')
+            _RECENT_LANDINGS.append((rec['ts'], rec['dst'], rec['rwy']))
             ts = time.strftime('%H:%M:%S')
             print(f'[LANDED {ts}] {rec["flight"]} {rec["dep"]}->{rec["dst"]}'
                   + (f' rwy={rec["rwy"]}' if rec['rwy'] else '')
@@ -1411,6 +2186,8 @@ class Simulation:
         self.total_messages = 0
         self.vfr_flights = []
         self.ifr_flights = []
+        self._dep_queue = []      # IFR departures waiting for a clear runway
+        self._last_dep = {}       # (airport, runway id) -> time of last takeoff
         self._active_hexes = set()
         self._vfr_acc = 0.0
         self._ifr_acc = 0.0
@@ -1427,7 +2204,215 @@ class Simulation:
 
     def _at_total_cap(self):
         return (self.max_flights is not None and
-                len(self.vfr_flights) + len(self.ifr_flights) >= self.max_flights)
+                len(self.vfr_flights) + len(self.ifr_flights)
+                + len(getattr(self, "_dep_queue", [])) >= self.max_flights)
+
+    # ------------------------------------------------------------------
+    # Departures: each IFR departure is given a runway (the airport's landing
+    # runways, same flow) and starts its takeoff roll at that threshold, but
+    # only when no arrival on that runway is due within DEP_ARR_CLEAR_S and
+    # the last takeoff from it was at least DEP_SPACING_S ago.
+    # ------------------------------------------------------------------
+    DEP_ARR_CLEAR_S = 90.0   # no arrival on final due within this
+    DEP_SPACING_S   = 60.0   # since the last departure on the runway
+    DEP_AFTER_LAND_S = 60.0  # since the last landing on the runway
+
+    def _arrivals_clear(self, icao, rid):
+        for g in self.ifr_flights:
+            if (g.dst_name == icao and g.phase == _APPROACH and g.rwy is not None
+                    and g.rwy["id"] == rid):
+                along, _ = _ils_geom(g.rwy, g.lat, g.lon)
+                gs = max(getattr(g, "_effective_gs", g.gs), 120.0)
+                if max(along, 0.0) / gs * 3600.0 < self.DEP_ARR_CLEAR_S:
+                    return False
+        return True
+
+    def _release_departures(self):
+        now = time.time()
+        waiting = []
+        for f in self._dep_queue:
+            rwys = _landing_runways(f.dep_name)
+            if not rwys and _airport_closed(f.dep_name):
+                waiting.append(f)             # every runway closed: wait
+                continue
+            if not rwys:                      # no runway data: depart as before
+                f.dep_time = now
+                self.ifr_flights.append(f)
+                continue
+            ready = [r for r in rwys
+                     if now - self._last_dep.get((f.dep_name, r["id"]), 0.0) >= self.DEP_SPACING_S
+                     and now - _RUNWAY_LAST_LANDING.get((f.dep_name, r["id"]), 0.0) >= self.DEP_AFTER_LAND_S
+                     and self._arrivals_clear(f.dep_name, r["id"])]
+            if not ready:
+                if not getattr(f, "_dep_hold_logged", False):
+                    f._dep_hold_logged = True
+                    print(f"[DEP-HOLD {time.strftime('%H:%M:%S')}] {f.flight.strip()} "
+                          f"{f.dep_name}: holding short, arrival due within "
+                          f"{self.DEP_ARR_CLEAR_S:.0f}s, landing in the last "
+                          f"{self.DEP_AFTER_LAND_S:.0f}s, or departure in the last "
+                          f"{self.DEP_SPACING_S:.0f}s")
+                waiting.append(f)
+                continue
+            r = min(ready, key=lambda r: self._last_dep.get((f.dep_name, r["id"]), 0.0))
+            f.take_off_from(r)
+            self._last_dep[(f.dep_name, r["id"])] = now
+            self.ifr_flights.append(f)
+            waited = now - getattr(f, "_queued_at", now)
+            print(f"[DEP {time.strftime('%H:%M:%S')}] {f.flight.strip()} {f.dep_name}->{f.dst_name} "
+                  f"rwy {r['id']} crs {r['crs']}°" + (f" (waited {waited:.0f}s)" if waited >= 1 else ""))
+        self._dep_queue = waiting
+
+    # ------------------------------------------------------------------
+    # Arrival spacing: keep >= SEP_S between landings at each airport.
+    # Every inbound IFR flight within ARR_ZONE_NM (approach phase included)
+    # gets a landing slot in ETA order. A trailer that can't reach its slot
+    # by slowing (floor MIN_GS) is sent into a holding orbit until it can.
+    # ------------------------------------------------------------------
+    SEP_S        = RUNWAY_SEP_S  # minimum landing separation, seconds
+    ARR_ZONE_NM  = 60.0    # sequence aircraft within this path distance
+    MIN_GS       = 160.0   # slowest speed ATC will assign
+    HOLD_MIN_NM  = 15.0    # never start a hold closer than this
+    HOLD_MAX_S   = 900.0   # give up holding after 15 min
+    HOLD_GS      = 210.0   # holding speed
+
+    @staticmethod
+    def _path_nm(f):
+        """Distance left to fly: approach -> threshold, else via remaining waypoints."""
+        if f.phase == _APPROACH and f.rwy is not None:
+            along, _ = _ils_geom(f.rwy, f.lat, f.lon)
+            return max(along, 0.0)
+        if f.rwy is not None and _distance_nm(f.lat, f.lon, f.dst_lat, f.dst_lon) <= 30.0:
+            fix_lat, fix_lon = f._ils_fix()
+            return _distance_nm(f.lat, f.lon, fix_lat, fix_lon) + ILS_FIX_NM
+        lat, lon, total = f.lat, f.lon, 0.0
+        for wlat, wlon in f.waypoints[f.wpt_idx:]:
+            total += _distance_nm(lat, lon, wlat, wlon)
+            lat, lon = wlat, wlon
+        return total + _distance_nm(lat, lon, f.dst_lat, f.dst_lon)
+
+    def _arrival_spacing(self):
+        now = time.time()
+        # Current load per landing runway, rebuilt each tick
+        _RWY_LOAD.clear()
+        _FIX_LOAD.clear()
+        for f in self.ifr_flights:
+            if f.rwy is not None:
+                k = (f.dst_name, f.rwy["id"])
+                _RWY_LOAD[k] = _RWY_LOAD.get(k, 0) + 1
+                # Load on each intercept fix: aircraft still to fly it
+                if f.phase in (_DESCEND, _GO_AROUND):
+                    side = f.rwy.get("side")
+                    if side is None:
+                        side = getattr(f, "_ils_side", None)
+                    if side is not None:
+                        fk = (f.dst_name, f.rwy["id"], side)
+                        _FIX_LOAD[fk] = _FIX_LOAD.get(fk, 0) + 1
+        by_dst = {}
+        for f in self.ifr_flights:
+            if f.phase not in (_CRUISE, _DESCEND, _APPROACH):
+                continue
+            # Cheap straight-line pre-filter before walking the route
+            if _distance_nm(f.lat, f.lon, f.dst_lat, f.dst_lon) > self.ARR_ZONE_NM:
+                f.gs_cap = None
+                f._holding = False
+                continue
+            # Landing runway is assigned on entering the arrival zone, so each
+            # runway is sequenced on its own.
+            if f.rwy is not None and f.phase != _APPROACH:
+                # Drop a stale assignment (e.g. from an older saved state)
+                current = {r["id"]: r for r in _landing_runways(f.dst_name)}
+                if f.rwy["id"] not in current:
+                    f.rwy = None
+                else:
+                    f.rwy = current[f.rwy["id"]]
+            if f.rwy is None:
+                f.rwy = _assign_landing_runway(f)
+            if f.rwy is None and _airport_closed(f.dst_name):
+                # Every runway closed: hold until one reopens
+                if not getattr(f, "_holding", False):
+                    f._holding = True
+                    f._hold_start = now
+                    f._hold_pos = None
+                    f._hold_release_s = None
+                    print(f"[ATC-HOLD {time.strftime('%H:%M:%S')}] {f.flight.strip()} "
+                          f"holding: {f.dst_name} has no open runway")
+                f.gs_cap = self.HOLD_GS
+                continue
+            path = self._path_nm(f)
+            if path > self.ARR_ZONE_NM and f.phase != _APPROACH:
+                f.gs_cap = None
+                f._holding = False
+                continue
+            gs = max(getattr(f, "_effective_gs", f.gs), 120.0)
+            key = (f.dst_name, f.rwy["id"] if f.rwy else None)
+            by_dst.setdefault(key, []).append([path / gs * 3600.0, path, f])
+
+        if not hasattr(self, "_hold_released"):
+            self._hold_released = {}    # (dst, rwy) -> time the last holder was released
+
+        for dst, group in by_dst.items():
+            holders = sorted((x for x in group if getattr(x[2], "_holding", False)),
+                             key=lambda x: getattr(x[2], "_hold_start", now))
+            seq = [x for x in group if not getattr(x[2], "_holding", False)]
+
+            # 1. Release at most one holder (first in, first out) per SEP_S,
+            #    and only if it fits behind the traffic already sequenced.
+            if holders and now - self._hold_released.get(dst, 0.0) >= self.SEP_S:
+                eta, path, f = holders[0]
+                eta_slow = path / self.MIN_GS * 3600.0
+                ahead = [x[0] for x in seq if x[0] <= eta_slow]
+                fits = not ahead or eta_slow >= max(ahead) + self.SEP_S
+                held_for = now - getattr(f, "_hold_start", now)
+                if fits or held_for > self.HOLD_MAX_S:
+                    f._holding = False
+                    f._no_hold_until = now + 180.0  # don't put it straight back in
+                    self._hold_released[dst] = now
+                    holders.pop(0)
+                    seq.append([eta, path, f])
+            # Queue position for display: 1 = next to be released. Releases go
+            # one per SEP_S, so a holder's earliest release is roughly
+            # (time until the next release slot) + SEP_S per holder ahead of it.
+            next_slot = max(0.0, self.SEP_S - (now - self._hold_released.get(dst, 0.0)))
+            for pos, (_, _, f) in enumerate(holders, start=1):
+                f.gs_cap = self.HOLD_GS
+                f._hold_pos = pos
+                f._hold_of = len(holders)
+                # ...but nobody holds past HOLD_MAX_S: it is let out then regardless
+                held = now - getattr(f, "_hold_start", now)
+                f._hold_release_s = min(next_slot + (pos - 1) * self.SEP_S,
+                                        max(0.0, self.HOLD_MAX_S - held))
+                if f.phase == _APPROACH:            # never hold on approach
+                    f._holding = False
+
+            # 2. Sequence everyone else; aircraft on approach keep the front.
+            seq.sort(key=lambda x: (x[2].phase != _APPROACH, x[0]))
+            slot_prev = None
+            for eta, path, f in seq:
+                slot = eta if slot_prev is None else max(eta, slot_prev + self.SEP_S)
+                # Latest arrival this aircraft can make by slowing to MIN_GS
+                eta_slow = path / self.MIN_GS * 3600.0
+                can_hold = (f.phase != _APPROACH and path >= self.HOLD_MIN_NM
+                            and now >= getattr(f, "_no_hold_until", 0.0))
+                if can_hold and eta_slow < slot - 20.0:
+                    # Can't absorb the delay by slowing: hold. A holder takes no
+                    # slot, so the traffic behind it may pass.
+                    f._holding = True
+                    f._hold_start = now
+                    f._hold_delay_s = slot - eta_slow
+                    f._hold_pos = None              # numbered on the next tick
+                    f.gs_cap = self.HOLD_GS
+                    print(f"[ATC-HOLD {time.strftime('%H:%M:%S')}] {f.flight.strip()} "
+                          f"holding {path:.0f}nm from {dst[0]} rwy {dst[1] or '-'}, needs "
+                          f"{slot - eta_slow:.0f}s delay")
+                    continue
+                if slot_prev is None or slot <= eta:
+                    f.gs_cap = None                 # leader, or gap already enough
+                else:
+                    required = path / slot * 3600.0
+                    f.gs_cap = max(self.MIN_GS, min(f.gs, required))
+                    # If even MIN_GS can't make it, the slot is wherever we land
+                    slot = max(slot, path / f.gs_cap * 3600.0)
+                slot_prev = slot
 
     def _spawn_vfr(self):
         if self.max_vfr is not None and len(self.vfr_flights) >= self.max_vfr:
@@ -1445,7 +2430,7 @@ class Simulation:
     def _spawn_ifr(self):
         if not IFR_PAIRS:
             return
-        if self.max_ifr is not None and len(self.ifr_flights) >= self.max_ifr:
+        if self.max_ifr is not None and len(self.ifr_flights) + len(self._dep_queue) >= self.max_ifr:
             return
         if self._at_total_cap():
             return
@@ -1470,8 +2455,11 @@ class Simulation:
         self._ifr_spawned += 1
         if f.sid and f.star:
             self._ifr_pub_proc += 1
-        self.ifr_flights.append(f)
+        # Wait at the departure airport until a runway is clear (see _release_departures)
+        f._queued_at = time.time()
+        self._dep_queue.append(f)
         self._active_hexes.add(f.hex)
+        self._release_departures()
 
     def step(self, dt):
         with self.lock:
@@ -1484,42 +2472,9 @@ class Simulation:
                     landed.add(f.hex)
             self.vfr_flights = [f for f in self.vfr_flights if not f.landed]
 
-            # Arrival spacing: prevent two aircraft landing within 90 seconds.
-            # Group inbound IFR by destination, sort by ETA, cap speed of trailers.
-            SEP_S   = 90.0   # minimum separation in seconds
-            SEP_NM  = 30.0   # start applying speed control within this range
-            by_dst = {}
-            for f in self.ifr_flights:
-                if f.phase in (_CRUISE, _DESCEND):
-                    dist = _distance_nm(f.lat, f.lon, f.dst_lat, f.dst_lon)
-                    eta  = dist / max(f.gs, 1.0) * 3600.0  # seconds
-                    by_dst.setdefault(f.dst_name, []).append((eta, dist, f))
-            for dst, group in by_dst.items():
-                group.sort(key=lambda x: x[0])   # ascending ETA = leader first
-                for i in range(1, len(group)):
-                    eta_leader, _, _ = group[i - 1]
-                    eta_self, dist, f = group[i]
-                    gap = eta_self - eta_leader
-                    if dist <= SEP_NM:
-                        leader_f = group[i - 1][2]
-                        if gap < SEP_S:
-                            # Too close — slow down to open the gap
-                            target_eta = eta_leader + SEP_S
-                            required_gs = dist / target_eta * 3600.0
-                            new_cap = max(160.0, min(f.gs, required_gs))
-                            verb = "slow"
-                        else:
-                            # Gap at or beyond target — match leader speed to hold spacing
-                            new_cap = max(160.0, min(f.gs, getattr(leader_f, "_effective_gs", leader_f.gs)))
-                            verb = "hold"
-                        if getattr(f, "gs_cap", None) != new_cap:
-                            leader_call = leader_f.flight.strip()
-                            ts = time.strftime("%H:%M:%S")
-                            eta_m, eta_s = divmod(int(eta_self), 60)
-                            pass  # [ATC-ARR] spacing log inhibited
-                        f.gs_cap = new_cap
-                    else:
-                        f.gs_cap = None   # outside zone
+            self._arrival_spacing()
+            if self._dep_queue:
+                self._release_departures()
 
             ifr_just_landed = []
             for f in self.ifr_flights:
@@ -1546,6 +2501,15 @@ class Simulation:
                 fixed = 0
                 for f in self.ifr_flights:
                     if f.phase in (_LANDED,):
+                        continue
+                    # Leave arrivals under ATC control alone: vectors to the
+                    # intercept fix, holds, fix orbits and go-arounds all point
+                    # away from the airport on purpose.
+                    if (f.rwy is not None or getattr(f, "_holding", False)
+                            or getattr(f, "_ga_from", None)
+                            or getattr(f, "_dep_crs", None) is not None
+                            or _distance_nm(f.lat, f.lon, f.dep_lat, f.dep_lon) <= 30.0
+                            or _distance_nm(f.lat, f.lon, f.dst_lat, f.dst_lon) <= self.ARR_ZONE_NM):
                         continue
                     dist = _distance_nm(f.lat, f.lon, f.dst_lat, f.dst_lon)
                     brg_to_dst = _bearing(f.lat, f.lon, f.dst_lat, f.dst_lon)
@@ -1635,13 +2599,20 @@ class Simulation:
                     log = (f'[ATC-CONF {ts}] {kind} CONFLICT {lower_f.flight.strip()} / {t2[0].flight.strip() if lower_t is t1 else t1[0].flight.strip()}: '
                            f'sep={sep_nm:.1f}nm  dalt={abs(alt1-alt2):.0f}ft  '
                            f'-> CLIMB {lower_f.flight.strip()} {lower_alt:.0f}ft -> {new_alt}ft')
-                    resolutions.append((lower_f, new_alt, log))
+                    other_f = upper_t[0]
+                    detail = {"conflict_kind": kind, "other_flight": other_f.flight.strip(),
+                              "other_hex": other_f.hex,
+                              "other_alt": round(upper_alt),
+                              "sep_nm": round(sep_nm, 2), "dalt_ft": round(abs(alt1 - alt2)),
+                              "resolution": f"climb {lower_f.flight.strip()} to {new_alt} ft"}
+                    resolutions.append((lower_f, new_alt, log, detail))
             # Apply resolutions under lock
             if resolutions:
                 with self.lock:
-                    for lower_f, new_alt, log in resolutions:
+                    for lower_f, new_alt, log, detail in resolutions:
                         if lower_f.target_alt < new_alt:
                             print(log)
+                            _log_incident("conflict", lower_f, **detail)
                             lower_f.target_alt = float(new_alt)
                             lower_f.phase = _CLIMB
 
@@ -1650,7 +2621,9 @@ class Simulation:
             all_ac = [f.to_json() for f in self.vfr_flights] + \
                      [f.to_json() for f in self.ifr_flights]
             return json.dumps({
-                "now": round(time.time(), 1),
+                "now": round(_real_time.time(), 1),   # feed stays on wall time for the server's records
+                "sim_now": round(time.time(), 1),
+                "sim_speed": time.speed,
                 "messages": self.total_messages,
                 "aircraft": all_ac,
             })
@@ -1684,9 +2657,13 @@ class Simulation:
                       [f.to_state() for f in self.ifr_flights]
         state = {
             "saved_at": time.time(),
+            "sim_clock": time.time(),
+            "wall_clock": _real_time.time(),
             "total_messages": self.total_messages,
             "vfr_acc": self._vfr_acc,
             "ifr_acc": self._ifr_acc,
+            "runway_closures": _RWY_CLOSED,
+            "approach_overrides": _LANDING_OVERRIDE,
             "flights": flights,
         }
         # Write to a temp file and atomically swap it in, so a kill mid-write
@@ -1717,6 +2694,15 @@ class Simulation:
             print(f"[piaware-sim] WARNING: could not read saved state ({e}); "
                   f"starting empty. Bad file kept as {bad}", flush=True)
             return
+        # Carry on from the saved sim time if it is ahead of the wall clock
+        # (a --speed run), plus the real time since the save.
+        if state.get("sim_clock") and state.get("wall_clock"):
+            ahead = float(state["sim_clock"]) - float(state["wall_clock"])
+            if ahead > 1.0:
+                time.set(sim_now=_real_time.time() + ahead)
+                print(f"[piaware-sim] sim clock is {ahead / 60:.0f} min ahead of the wall clock "
+                      f"(from an earlier --speed run); carrying on from "
+                      f"{time.strftime('%H:%M:%S')}", flush=True)
         loaded = 0
         for d in state.get("flights", []):
             try:
@@ -1739,6 +2725,22 @@ class Simulation:
                 pass
         self._vfr_acc = state.get("vfr_acc", 0.0)
         self._ifr_acc = state.get("ifr_acc", 0.0)
+        closures = state.get("runway_closures") or {}
+        if isinstance(closures, dict):
+            _RWY_CLOSED.clear()
+            _RWY_CLOSED.update({k: dict(v) for k, v in closures.items() if isinstance(v, dict) and v})
+            _RWY_CLOSURE_VER[0] += 1
+            if _RWY_CLOSED:
+                print(f"[piaware-sim] runway closures restored: "
+                      + "; ".join(f"{a} {', '.join(sorted(v))}" for a, v in _RWY_CLOSED.items()))
+        ovr = state.get("approach_overrides") or {}
+        if isinstance(ovr, dict):
+            _LANDING_OVERRIDE.clear()
+            _LANDING_OVERRIDE.update({k: [str(i) for i in v] for k, v in ovr.items() if isinstance(v, list) and v})
+            _RWY_CLOSURE_VER[0] += 1
+            if _LANDING_OVERRIDE:
+                print(f"[piaware-sim] approaches restored: "
+                      + "; ".join(f"{a} {', '.join(v)}" for a, v in _LANDING_OVERRIDE.items()))
         self.total_messages = state.get("total_messages", 0)
         if loaded:
             print(f"[piaware-sim] restored {loaded} flights from {path}")
@@ -1748,6 +2750,450 @@ class Simulation:
             for f in excess:
                 self._active_hexes.discard(f.hex)
             print(f"[piaware-sim] trimmed VFR to {self.max_vfr} (removed {len(excess)})")
+
+    # ---- Flight insertion API ---------------------------------------------
+    INSERT_MAX = 1000                    # flights per request
+    INSERT_AIRLINES = ["AAL", "UAL", "DAL", "SKW", "SWA", "JBU", "ASA", "ENY", "RPA", "FFT"]
+
+    @staticmethod
+    def _airport_pos(icao):
+        icao = (icao or "").upper()
+        for a in IFR_AIRPORTS + GA_AIRPORTS:
+            if a[0] == icao:
+                return float(a[1]), float(a[2])
+        return None
+
+    def insert_flights(self, spec):
+        """Insert IFR flights on demand (POST /data/flights).
+
+        spec is one flight, a list of flights, or {"flights": [...]}. Each item:
+          dst      destination ICAO (required, must be a sim airport)
+          dep      departure ICAO (default: random other airport)
+          count    how many to make from this item (default 1)
+          lat, lon position; if omitted, a random spot on the dep->dst line
+                   between min_nm and max_nm from dst (default 35-120 nm),
+                   within ±spread_deg of that bearing (default 18)
+          alt      feet (default: random 6000-17000; 5000-10000 inside 50 nm),
+                   or alt_min / alt_max
+          gs       knots (default 300); phase: descend|cruise (default descend
+                   within 200 nm of dst, else cruise), or "departure": on the
+                   ground at dep, queued for takeoff under the departure rules
+                   with a filed SID/route/STAR (position, alt and gs ignored)
+          flight, hex, squawk  optional; generated if missing (count must be 1
+                   to give flight or hex)
+        Returns (inserted, errors): summaries of the new flights, and
+        {"index", "error"} for items that were rejected."""
+        items = spec.get("flights", spec) if isinstance(spec, dict) else spec
+        if isinstance(items, dict):
+            items = [items]
+        if not isinstance(items, list):
+            return [], [{"index": None, "error": "body must be a flight, a list, or {\"flights\": [...]}"}]
+        total = 0
+        for it in items:
+            if isinstance(it, dict):
+                try:
+                    total += max(1, int(it.get("count", 1)))
+                except (TypeError, ValueError):
+                    pass
+        if total > self.INSERT_MAX:
+            return [], [{"index": None, "error": f"at most {self.INSERT_MAX} flights per request ({total} asked)"}]
+
+        inserted, errors, new = [], [], []
+        now = time.time()
+        with self.lock:
+            used = set(self._active_hexes) | {f.hex for f in self.ifr_flights} | {f.hex for f in self.vfr_flights}
+            for i, it in enumerate(items):
+                item_new, item_out = [], []
+                try:
+                    if not isinstance(it, dict):
+                        raise ValueError("each flight must be an object")
+                    dst = str(it.get("dst", "")).upper()
+                    dpos = self._airport_pos(dst)
+                    if not dpos:
+                        raise ValueError(f"unknown destination airport {dst!r}")
+                    count = int(it.get("count", 1))
+                    if count < 1:
+                        raise ValueError("count must be 1 or more")
+                    if count > 1 and (it.get("hex") or it.get("flight")):
+                        raise ValueError("flight and hex can only be given when count is 1")
+                    min_nm = float(it.get("min_nm", 35.0)); max_nm = float(it.get("max_nm", 120.0))
+                    spread = float(it.get("spread_deg", 18.0))
+                    if not (0 <= min_nm <= max_nm):
+                        raise ValueError("need 0 <= min_nm <= max_nm")
+                    phase = it.get("phase")
+                    if phase not in (None, _DESCEND, _CRUISE, "departure"):
+                        raise ValueError("phase must be 'descend', 'cruise' or 'departure'")
+                    for _ in range(count):          # an item goes in whole or not at all
+                        dep = str(it.get("dep") or "").upper()
+                        if not dep:
+                            dep = random.choice([a[0] for a in IFR_AIRPORTS if a[0] != dst])
+                        ppos = self._airport_pos(dep)
+                        if not ppos:
+                            raise ValueError(f"unknown departure airport {dep!r}")
+                        if phase == "departure":
+                            # On the ground at dep, queued for takeoff like a spawned flight
+                            if dep == dst:
+                                raise ValueError("dep and dst must differ")
+                            while True:
+                                hx = f"{random.randint(0xA00000, 0xAFFFFF):06x}"
+                                if hx not in used:
+                                    break
+                            used.add(hx)
+                            pair = ((dep, ppos[0], ppos[1]), (dst, dpos[0], dpos[1]))
+                            f = IFRFlight(hx, random.choice(self.INSERT_AIRLINES),
+                                          self.lat, self.lon, pair_pool=[pair])
+                            f._queued_at = now
+                            f._inserted_dep = True
+                            item_new.append(f)
+                            item_out.append({"hex": hx, "flight": f.flight.strip(), "dep": dep, "dst": dst,
+                                             "lat": round(ppos[0], 4), "lon": round(ppos[1], 4), "alt": 0,
+                                             "dist_nm": round(_distance_nm(ppos[0], ppos[1], dpos[0], dpos[1]), 1),
+                                             "phase": "departure_queue", "sid": f.sid, "star": f.star})
+                            continue
+                        if "lat" in it and "lon" in it:
+                            lat, lon = float(it["lat"]), float(it["lon"])
+                            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                                raise ValueError("lat/lon out of range")
+                        else:
+                            brg = _bearing(dpos[0], dpos[1], ppos[0], ppos[1]) + random.uniform(-spread, spread)
+                            nm = random.uniform(min_nm, max_nm)
+                            lat = dpos[0] + nm / 60.0 * math.cos(math.radians(brg))
+                            lon = dpos[1] + nm / 60.0 * math.sin(math.radians(brg)) / math.cos(math.radians(dpos[0]))
+                        dist = _distance_nm(lat, lon, dpos[0], dpos[1])
+                        if "alt" in it:
+                            alt = float(it["alt"])
+                        elif "alt_min" in it or "alt_max" in it:
+                            alt = float(random.randint(int(it.get("alt_min", 6000)) // 1000,
+                                                       int(it.get("alt_max", 17000)) // 1000) * 1000)
+                        else:
+                            alt = float(random.choice(range(6000, 17001, 1000)) if dist > 50
+                                        else random.choice(range(5000, 10001, 1000)))
+                        if not (0 <= alt <= IFR_ALT_CEILING):
+                            raise ValueError(f"alt must be 0-{IFR_ALT_CEILING}")
+                        hx = str(it.get("hex") or "").lower()
+                        if hx:
+                            if not re.fullmatch(r"[0-9a-f]{6}", hx):
+                                raise ValueError("hex must be 6 hex digits")
+                            if hx in used:
+                                raise ValueError(f"hex {hx} is already in use")
+                        else:
+                            while True:
+                                hx = f"{random.randint(0xA00000, 0xAFFFFF):06x}"
+                                if hx not in used:
+                                    break
+                        used.add(hx)
+                        flight = str(it.get("flight") or
+                                     f"{random.choice(self.INSERT_AIRLINES)}{random.randint(100, 4999)}").upper()[:8]
+                        squawk = str(it.get("squawk") or allocate_squawk())
+                        _assigned_squawks.add(squawk)
+                        d = {
+                            "type": "IFR", "hex": hx, "flight": flight, "squawk": squawk,
+                            "emergency": "none", "category": "A3", "messages": 0,
+                            "center_lat": self.lat, "center_lon": self.lon,
+                            "dep_name": dep, "dst_name": dst,
+                            "dep_lat": ppos[0], "dep_lon": ppos[1], "dst_lat": dpos[0], "dst_lon": dpos[1],
+                            "lat": lat, "lon": lon, "alt": alt, "target_alt": alt,
+                            "gs": float(it.get("gs", 300.0)),
+                            "track": _bearing(lat, lon, dpos[0], dpos[1]), "baro_rate": 0,
+                            "phase": phase or (_DESCEND if dist <= 200 else _CRUISE),
+                            "wpt_idx": 999, "rwy": None, "dep_rwy": None,
+                            "dep_time": now - float(it.get("airborne_s", 2400)),
+                        }
+                        f = IFRFlight.from_state(d)
+                        f.repair_flightplan()
+                        item_new.append(f)
+                        item_out.append({"hex": hx, "flight": flight, "dep": dep, "dst": dst,
+                                         "lat": round(lat, 4), "lon": round(lon, 4), "alt": round(alt),
+                                         "dist_nm": round(dist, 1), "phase": f.phase})
+                    new.extend(item_new)
+                    inserted.extend(item_out)
+                except (ValueError, TypeError, KeyError) as e:
+                    for f in item_new:
+                        release_squawk(f.squawk)
+                    errors.append({"index": i, "error": str(e)})
+            for f in new:
+                if getattr(f, "_inserted_dep", False):
+                    self._dep_queue.append(f)
+                else:
+                    self.ifr_flights.append(f)
+                self._active_hexes.add(f.hex)
+            if any(getattr(f, "_inserted_dep", False) for f in new):
+                self._release_departures()
+        if inserted:
+            by = collections.Counter(f"{x['dep']}->{x['dst']}" for x in inserted)
+            print(f"[INSERT {time.strftime('%H:%M:%S')}] {len(inserted)} flights: "
+                  + ", ".join(f"{k} x{v}" for k, v in by.most_common()), flush=True)
+        return inserted, errors
+
+    # ---- Runway commands ---------------------------------------------------
+    def runways_status(self, icao):
+        """Physical runways at an airport, open/closed, and which ends are in
+        use for landing right now. None if the airport has no runway data."""
+        icao = icao.upper()
+        if not RUNWAYS.get(icao):
+            return None
+        landing = {r["id"] for r in _landing_runways(icao)}
+        configured = {r["id"] for r in _configured_landing_runways(icao)}
+        crs = {r["id"]: r["crs"] for r in (_rwy_with_course(icao, x["id"]) for x in RUNWAYS[icao]) if r}
+        pos = {r["id"]: [round(r["lat"], 6), round(r["lon"], 6)] for r in RUNWAYS[icao]}
+        out = []
+        for a, b in _physical_runways(icao):
+            info = _RWY_CLOSED.get(icao, {}).get(a)
+            out.append({
+                "runway": f"{a}/{b}" if b else a, "ends": [e for e in (a, b) if e],
+                "end_crs": {e: round(crs[e]) for e in (a, b) if e in crs},
+                "end_pos": {e: pos[e] for e in (a, b) if e in pos},   # threshold [lat, lon]
+                "closed": info is not None,
+                "since": info["since"] if info else None,
+                "reason": info["reason"] if info else None,
+                "landing_end": next((e for e in (a, b) if e in landing), None),
+                "normal_landing_end": next((e for e in (a, b) if e in configured), None),
+            })
+        return {"icao": icao, "airport_closed": _airport_closed(icao),
+                "landing_rwys": sorted(landing), "normal_landing_rwys": sorted(configured),
+                "approaches_set_by_command": icao in _LANDING_OVERRIDE, "runways": out}
+
+    def runway_command(self, icao, rid, action, reason=""):
+        """Open or close a runway and move traffic off it: aircraft on its
+        approach go around; those vectored to it are re-assigned next tick.
+        Returns (status dict, None) or (None, error message)."""
+        if action in ("approach_on", "approach_off", "approach_reset"):
+            return self._approach_command(icao, rid, action, reason)
+        if action not in ("open", "close"):
+            return None, "action must be open, close, approach_on, approach_off or approach_reset"
+        icao = str(icao or "").upper()
+        reason = str(reason or "")[:120]
+        rid = _norm_rwy_id(icao, rid)
+        with self.lock:
+            before = {r["id"] for r in _landing_runways(icao)}
+            was_closed = _rwy_closed(icao, rid)
+            try:
+                ends = set_runway_closed(icao, rid, action == "close", reason)
+            except ValueError as e:
+                return None, str(e)
+            changed = was_closed != (action == "close")
+            moved = []
+            if action == "open" and changed:
+                added = {r["id"] for r in _landing_runways(icao)} - before
+                self._rebalance_arrivals(icao, added)
+            if action == "close" and changed:
+                for f in self.ifr_flights:
+                    if f.dst_name != icao or f.rwy is None or f.rwy["id"] not in ends:
+                        continue
+                    if f.phase == _APPROACH:
+                        f._missed_approach(f"runway {f.rwy['id']} closed")
+                        moved.append(f.flight.strip())
+                    elif f.phase == _GO_AROUND:
+                        f._ga_fix = None          # re-pick an open runway's fix
+                        moved.append(f.flight.strip())
+            status = self.runways_status(icao)
+        word = "CLOSED" if action == "close" else "OPENED"
+        if changed:
+            print(f"[RUNWAY {time.strftime('%H:%M:%S')}] {icao} {'/'.join(ends)} {word}"
+                  + (f" ({reason})" if reason else "")
+                  + f"; landing now {', '.join(status['landing_rwys']) or 'NONE (airport closed)'}"
+                  + (f"; {len(moved)} sent around" if moved else ""), flush=True)
+            _log_incident("runway_closed" if action == "close" else "runway_opened", None,
+                          dst=icao, rwy="/".join(ends), reason=reason or None,
+                          landing_rwys=status["landing_rwys"], go_arounds=moved)
+        status.update({"changed": changed, "affected": moved})
+        return status, None
+
+    def _rebalance_arrivals(self, icao, added):
+        """A landing runway was added: clear the runway of every arrival not
+        yet on final so the next tick spreads them over all open approaches
+        (least loaded first). Returns their callsigns. Caller holds the lock."""
+        if not added:
+            return []
+        out = []
+        for f in self.ifr_flights:
+            if f.dst_name == icao and f.rwy is not None and f.phase in (_DESCEND, _CRUISE):
+                f.rwy = None
+                f._ils_side = None
+                out.append(f.flight.strip())
+        return out
+
+    def _approach_command(self, icao, rid, action, reason=""):
+        """Open/stop an arrival approach on a runway end, or reset to normal.
+        Aircraft established on a stopped approach finish it; others vectored
+        to it are moved to an open approach on the next tick."""
+        icao = str(icao or "").upper()
+        rid = _norm_rwy_id(icao, rid)
+        reason = str(reason or "")[:120]
+        with self.lock:
+            before = [r["id"] for r in _landing_runways(icao)]
+            try:
+                after = set_approach(icao, rid, action)
+            except ValueError as e:
+                return None, str(e)
+            removed = set(before) - set(after)
+            moved = self._rebalance_arrivals(icao, set(after) - set(before))
+            for f in self.ifr_flights:
+                if (f.dst_name == icao and f.phase == _GO_AROUND and f.rwy is not None
+                        and f.rwy["id"] in removed):
+                    f._ga_fix = None              # re-pick an open approach's fix
+                    moved.append(f.flight.strip())
+                elif (f.dst_name == icao and f.phase in (_DESCEND, _CRUISE) and f.rwy is not None
+                        and f.rwy["id"] in removed):
+                    moved.append(f.flight.strip())
+            moved = list(dict.fromkeys(moved))
+            status = self.runways_status(icao)
+        changed = before != after
+        label = {"approach_on": f"approach {rid} OPENED", "approach_off": f"approach {rid} STOPPED",
+                 "approach_reset": "approaches RESET to normal"}[action]
+        if changed:
+            print(f"[RUNWAY {time.strftime('%H:%M:%S')}] {icao} {label}; arrivals now "
+                  f"{', '.join(after) or 'NONE'}" + (f" ({reason})" if reason else "")
+                  + (f"; {len(moved)} re-routed" if moved else ""), flush=True)
+            _log_incident("approach_change", None, dst=icao, rwy=rid or None, action=action,
+                          reason=reason or None, landing_rwys=after, rerouted=moved)
+        status.update({"changed": changed, "affected": moved})
+        return status, None
+
+    def airports_json(self):
+        """Airports the sim knows, for pickers: IFR (airline) and GA fields,
+        with landing runways where runway data exists."""
+        out = []
+        for kind, lst in (("ifr", IFR_AIRPORTS), ("ga", GA_AIRPORTS)):
+            for a in lst:
+                rw = [r["id"] for r in _landing_runways(a[0])] if a[0] in RUNWAYS else []
+                out.append({"icao": a[0], "lat": round(float(a[1]), 4), "lon": round(float(a[2]), 4),
+                            "kind": kind, "elev": AIRPORT_ELEV.get(a[0]), "landing_rwys": rw})
+        return json.dumps({"airports": out})
+
+    def airport_load_json(self, icao):
+        """Current arrival load at one airport: inbound traffic by phase,
+        ATC holds and speed caps, per-runway split, arrival-time buckets,
+        recent landings against runway capacity, and recent incidents."""
+        icao = icao.upper()
+        if not self._airport_pos(icao):
+            return None
+        now = time.time()
+        rwys = _landing_runways(icao) if icao in RUNWAYS else []
+        per_rwy = {r["id"]: {"rwy": r["id"], "crs": round(float(r.get("crs", r["hdg"])), 1),
+                             "inbound": 0, "approach": 0, "holding": 0, "landed_15m": 0, "landed_60m": 0}
+                   for r in rwys}
+        by_phase = collections.Counter()
+        holding = slowed = 0
+        buckets = {"15m": 0, "30m": 0, "60m": 0, "later": 0}
+        nxt = []
+        with self.lock:
+            dep_queue = sum(1 for f in self._dep_queue if f.dep_name == icao)
+            vfr_in = sum(1 for f in self.vfr_flights if f.dst_name == icao and f.phase != _LANDED)
+            for f in self.ifr_flights:
+                if f.dst_name != icao or f.phase == _LANDED:
+                    continue
+                by_phase[f.phase] += 1
+                is_hold = getattr(f, "_holding", False)
+                cap = getattr(f, "gs_cap", None)
+                holding += is_hold
+                slowed += (not is_hold and cap is not None and cap < f.gs - 1)
+                if f.rwy is not None and f.rwy["id"] in per_rwy:
+                    pr = per_rwy[f.rwy["id"]]
+                    pr["inbound"] += 1
+                    pr["approach"] += f.phase == _APPROACH
+                    pr["holding"] += is_hold
+                path = self._path_nm(f)
+                gs = max(getattr(f, "_effective_gs", f.gs), 120.0)
+                eta = path / gs * 3600.0
+                if is_hold:
+                    eta += getattr(f, "_hold_release_s", 0.0) or 0.0
+                buckets["15m" if eta <= 900 else "30m" if eta <= 1800 else "60m" if eta <= 3600 else "later"] += 1
+                nxt.append({"flight": f.flight.strip(), "hex": f.hex, "dep": f.dep_name, "phase": f.phase,
+                            "rwy": f.rwy["id"] if f.rwy else None, "alt": round(f.alt),
+                            "dist_nm": round(_distance_nm(f.lat, f.lon, f.dst_lat, f.dst_lon), 1),
+                            "eta_s": round(eta), "holding": bool(is_hold)})
+        landed_15 = landed_60 = 0
+        by_rwy_ts = collections.defaultdict(list)
+        for ts, dst, rw in list(_RECENT_LANDINGS):
+            if dst != icao or ts < now - 3600:
+                continue
+            landed_60 += 1
+            landed_15 += ts >= now - 900
+            by_rwy_ts[rw].append(ts)
+            if rw in per_rwy:
+                per_rwy[rw]["landed_60m"] += 1
+                per_rwy[rw]["landed_15m"] += ts >= now - 900
+        # Average gap between consecutive landings on each runway, last hour
+        gaps_60m = {}
+        for rw, tss in by_rwy_ts.items():
+            if rw is None or len(tss) < 2:
+                continue
+            tss.sort()
+            g = [b - a for a, b in zip(tss, tss[1:])]
+            gaps_60m[rw] = {"avg_s": round(sum(g) / len(g)), "min_s": round(min(g)),
+                            "under_90": sum(x < RUNWAY_SEP_S for x in g), "n": len(g)}
+        for rw, p in per_rwy.items():
+            p["gap_60m"] = gaps_60m.get(rw)
+        with _INCIDENTS_LOCK:
+            inc = collections.Counter(r.get("type") for r in _INCIDENTS
+                                      if r.get("ts", 0) >= now - 3600 and r.get("dst") == icao)
+        nxt.sort(key=lambda x: x["eta_s"])
+        n_rwy = max(1, len(rwys))
+        cap_hr = round(3600.0 / RUNWAY_SEP_S * n_rwy) if rwys else None
+        demand_hr = buckets["15m"] + buckets["30m"] + buckets["60m"]
+        return json.dumps({
+            "icao": icao, "now": round(now, 1),
+            "elev": AIRPORT_ELEV.get(icao),
+            "has_runway_data": bool(rwys),
+            "inbound": sum(by_phase.values()), "vfr_inbound": vfr_in,
+            "by_phase": dict(by_phase), "holding": holding, "slowed": slowed,
+            "runways": list(per_rwy.values()),
+            "arrivals_within": buckets,
+            "capacity_per_hr": cap_hr,
+            "demand_next_hr": demand_hr,
+            "landed_15m": landed_15, "landed_60m": landed_60,
+            "gaps_60m": gaps_60m,
+            "departures_queued": dep_queue,
+            "incidents_60m": dict(inc),
+            "runway_status": self.runways_status(icao),
+            "next_arrivals": nxt[:12],
+        })
+
+    ILS_DRAW_NM = 18.0      # length of the drawn localizer feather
+    ILS_HALF_NM = 1.2       # feather half-width at its far end (about ±3.8°)
+
+    def ils_json(self):
+        """Active ILS approaches: every landing runway at an airport with IFR
+        arrivals assigned to it, with feather geometry, intercept fixes and
+        traffic counts, for drawing on a map."""
+        with self.lock:
+            per = {}
+            for f in self.ifr_flights:
+                if f.rwy is None or f.phase == _LANDED:
+                    continue
+                c = per.setdefault((f.dst_name, f.rwy["id"]), {"inbound": 0, "approach": 0, "holding": 0})
+                c["inbound"] += 1
+                if f.phase == _APPROACH:
+                    c["approach"] += 1
+                if getattr(f, "_holding", False):
+                    c["holding"] += 1
+        airports = sorted({k[0] for k in per})
+        out = []
+        for icao in airports:
+            for r in _landing_runways(icao):
+                crs = float(r.get("crs", r["hdg"]))
+                far = _ils_point(r, self.ILS_DRAW_NM, 0.0)
+                left = _ils_point(r, self.ILS_DRAW_NM, -self.ILS_HALF_NM)
+                right = _ils_point(r, self.ILS_DRAW_NM, self.ILS_HALF_NM)
+                sides = [r["side"]] if r.get("side") is not None else [1.0, -1.0]
+                fixes = []
+                for s in sides:
+                    flat, flon = _ils_point(r, ILS_FIX_NM, s * ILS_FIX_OFFSET)
+                    brg = (crs + 90.0 * s) % 360
+                    compass = "NESW"[int(((brg + 45) % 360) // 90)]
+                    fixes.append({"id": f"IF{r['id']}-{compass}", "lat": round(flat, 5), "lon": round(flon, 5)})
+                counts = per.get((icao, r["id"]), {"inbound": 0, "approach": 0, "holding": 0})
+                out.append({
+                    "airport": icao, "rwy": r["id"], "crs": round(crs, 1),
+                    "side": r.get("side"),      # parallels: +1 right / -1 left (outer side)
+                    "threshold": [round(r["lat"], 5), round(r["lon"], 5)],
+                    "far": [round(far[0], 5), round(far[1], 5)],
+                    "feather": [[round(left[0], 5), round(left[1], 5)], [round(right[0], 5), round(right[1], 5)]],
+                    "gs_ft_per_nm": round(ILS_GS_FT_PER_NM),
+                    "fixes": fixes, **counts,
+                })
+        return json.dumps({"now": round(time.time(), 1), "ils": out})
 
     def flightplan_for_reg(self, reg):
         """Look up a flight plan by registration (tail number) or callsign."""
@@ -1800,6 +3246,51 @@ def make_handler(sim, verbose):
                 if body is None:
                     self.send_error(404, "No active flight plan for that hex")
                     return
+            elif path == "/data/ils":
+                body = sim.ils_json()
+            elif path == "/data/airports":
+                body = sim.airports_json()
+            elif path.startswith("/data/runways/"):
+                st = sim.runways_status(path[len("/data/runways/"):])
+                if st is None:
+                    self.send_error(404, "No runway data for that airport")
+                    return
+                body = json.dumps(st)
+            elif path.startswith("/data/airport/") and path.endswith("/load"):
+                body = sim.airport_load_json(path[len("/data/airport/"):-len("/load")])
+                if body is None:
+                    self.send_error(404, "Unknown airport")
+                    return
+            elif path == "/data/incidents":
+                # ?since=<epoch>&type=conflict,go_around&airport=KORD&flight=UAL12&limit=200
+                from urllib.parse import urlparse, parse_qs
+                q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                try:
+                    since = float(q.get("since", 0))
+                    limit = max(1, min(5000, int(q.get("limit", 200))))
+                except ValueError:
+                    self.send_error(400, "since and limit must be numbers")
+                    return
+                types = {t.strip() for t in q.get("type", "").split(",") if t.strip()}
+                apt = q.get("airport", "").upper()
+                flt = q.get("flight", "").upper()
+                with _INCIDENTS_LOCK:
+                    recs = list(_INCIDENTS)
+                out, counts = [], collections.Counter()
+                for r in reversed(recs):                     # newest first
+                    if r.get("ts", 0) < since:
+                        break
+                    if types and r.get("type") not in types:
+                        continue
+                    if apt and apt not in (r.get("dst"), r.get("dep")):
+                        continue
+                    if flt and flt not in (r.get("flight", "").upper(), r.get("other_flight", "").upper()):
+                        continue
+                    counts[r.get("type")] += 1
+                    if len(out) < limit:
+                        out.append(r)
+                body = json.dumps({"now": round(time.time(), 1), "total": sum(counts.values()),
+                                   "counts": dict(counts), "incidents": out})
             elif path in ("/", "/status"):
                 body = json.dumps({"simulator": "airsquawk-piaware-sim",
                                    "aircraft": len(sim.vfr_flights) + len(sim.ifr_flights)})
@@ -1870,8 +3361,64 @@ def make_handler(sim, verbose):
             except (ConnectionResetError, BrokenPipeError, OSError):
                 pass
 
+        def _send_json(self, code, obj):
+            data = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            try:
+                self.wfile.write(data)
+            except (ConnectionResetError, BrokenPipeError, OSError):
+                pass
+
+        def _read_json(self):
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = -1
+            if n <= 0 or n > 1_000_000:
+                self._send_json(400, {"error": "JSON body required (at most 1 MB)"})
+                return None
+            try:
+                return json.loads(self.rfile.read(n).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError) as e:
+                self._send_json(400, {"error": f"invalid JSON: {e}"})
+                return None
+
         def do_POST(self):
             path = self.path.split("?")[0]
+            if path == "/data/runways":
+                # {"airport": "KORD", "runway": "27L", "action": "close"|"open", "reason": "..."}
+                cmd = self._read_json()
+                if cmd is None:
+                    return
+                if not isinstance(cmd, dict):
+                    self._send_json(400, {"error": "body must be an object"})
+                    return
+                st, err = sim.runway_command(cmd.get("airport"), cmd.get("runway"),
+                                             str(cmd.get("action", "")).lower(), cmd.get("reason", ""))
+                self._send_json(400 if err else 200, {"error": err} if err else st)
+                return
+            if path == "/data/flights":
+                # Insert flights: see Simulation.insert_flights for the body format
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    n = -1
+                if n <= 0 or n > 1_000_000:
+                    self._send_json(400, {"error": "JSON body required (at most 1 MB)"})
+                    return
+                try:
+                    spec = json.loads(self.rfile.read(n).decode("utf-8"))
+                except (ValueError, UnicodeDecodeError) as e:
+                    self._send_json(400, {"error": f"invalid JSON: {e}"})
+                    return
+                inserted, errors = sim.insert_flights(spec)
+                self._send_json(200 if inserted else 400,
+                                {"inserted": len(inserted), "flights": inserted, "errors": errors})
+                return
             if path == "/api/restart":
                 sim.save_state()
                 ts = time.strftime('%H:%M:%S')
@@ -1935,7 +3482,15 @@ def main():
     p.add_argument("--lon", type=float, default=-86.73, help="receiver longitude (default: -86.73)")
     p.add_argument("--interval", type=float, default=1.0, help="simulation step seconds (default: 1.0)")
     p.add_argument("--verbose", action="store_true", help="log every HTTP request")
+    p.add_argument("--speed", type=float, default=1.0,
+                   help="run the sim clock this many times faster than real time (default 1; "
+                        "e.g. 10). Steps stay --interval sim-seconds long, there are just more per second")
     args = p.parse_args()
+    time.set(speed=args.speed)
+    if time.speed != 1.0:
+        print(f"[piaware-sim] SPEED x{time.speed:g}: sim clock runs {time.speed:g}x real time", flush=True)
+    _load_recent_incidents()
+    _load_recent_landings()
 
     # Resolve per-minute rates (explicit > per-hour > default)
     vfr_pm = args.vfr_per_minute if args.vfr_per_minute is not None else \
@@ -1961,14 +3516,14 @@ def main():
 
     def loop():
         last = time.time()
-        last_save = time.time()
+        last_save = _real_time.time()      # save once a real minute, whatever the speed
         while True:
             time.sleep(args.interval)
             now = time.time()
             try:
-                t0 = time.time()
+                t0 = _real_time.perf_counter()
                 sim.step(now - last)
-                proc_ms = (time.time() - t0) * 1000
+                proc_ms = (_real_time.perf_counter() - t0) * 1000
                 ts = time.strftime('%H:%M:%S', time.localtime(now))
                 n = len(sim.ifr_flights) + len(sim.vfr_flights)
                 print(f"[tick {ts}] {n} flights ({len(sim.ifr_flights)} IFR)  {proc_ms:.0f}ms", flush=True)
@@ -1977,9 +3532,9 @@ def main():
                 print(f"[piaware-sim] ERROR in loop: {e}", flush=True)
                 traceback.print_exc()
             last = now
-            if now - last_save >= 60.0:
+            if _real_time.time() - last_save >= 60.0:
                 sim.save_state()
-                last_save = now
+                last_save = _real_time.time()
 
     threading.Thread(target=loop, daemon=True).start()
     threading.Thread(target=sim._deconflict_loop, daemon=True).start()

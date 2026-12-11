@@ -73,6 +73,14 @@
   .phase-cruise  { color: var(--accent); }
   .phase-descend { color: var(--yellow); }
   .phase-approach { color: var(--red); }
+  .phase-go_around { color: #fb923c; font-weight: 600; }
+  .hold-badge { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 0.75rem; font-weight: 700;
+                color: #c4b5fd; background: rgba(167,139,250,0.16); letter-spacing: 0.02em; }
+  .atc-sub { display: block; font-size: 0.7rem; color: var(--muted); margin-top: 2px; white-space: nowrap; }
+  .slowed { color: #8fb4d8; }
+  tr.holding td { background: rgba(167,139,250,0.05); }
+  .legend { padding: 6px 16px 10px; font-size: 0.75rem; color: var(--muted); }
+  .legend b { color: #c4b5fd; }
 
   .sep-line { background: rgba(88,166,255,0.08); }
   .sep-line td { padding: 3px 10px; font-size: 0.7rem; color: var(--muted); letter-spacing: 0.05em; text-transform: uppercase; }
@@ -139,7 +147,7 @@ function fmtAlt(ft) {
 }
 
 function phaseLabel(p) {
-  const map = { climb: 'Climbing', cruise: 'Cruising', descend: 'Descending', approach: 'ILS Appr', landed: 'Landed' };
+  const map = { climb: 'Climbing', cruise: 'Cruising', descend: 'Descending', approach: 'ILS Appr', go_around: 'Go Around', landed: 'Landed' };
   return map[p] || p;
 }
 
@@ -180,11 +188,15 @@ async function refresh() {
     const rows = inbound.map(fp => {
       const ac = acMap[fp.hex];
       let distNm = null, etaSecs = null;
+      const hold = fp.atc && fp.atc.status === 'holding' ? fp.atc : null;
       if (ac && ac.lat != null && ac.gs > 0 && fp.dst_lat != null) {
         distNm = haversinNm(ac.lat, ac.lon, fp.dst_lat, fp.dst_lon);
         etaSecs = Math.round((distNm / ac.gs) * 3600);
+        // A holder isn't closing on the field: it lands after its release
+        // plus the flight in from where it is (at about 210 kt).
+        if (hold) etaSecs = Math.round((hold.release_in_s || 0) + (distNm / 210) * 3600);
       }
-      return { fp, ac, distNm, etaSecs };
+      return { fp, ac, distNm, etaSecs, hold };
     });
 
     // Sort: no ETA last, else by ETA ascending
@@ -196,8 +208,12 @@ async function refresh() {
     });
 
     renderBoard(rows);
+    const nHold = rows.filter(r => r.hold).length;
+    const nSlow = rows.filter(r => r.fp.atc && r.fp.atc.status === 'slowed').length;
     document.getElementById('status-left').innerHTML =
-      `<span class="dot"></span>${rows.length} inbound to ${_currentAirport}`;
+      `<span class="dot"></span>${rows.length} inbound to ${_currentAirport}` +
+      (nHold ? ` · <b style="color:#c4b5fd">${nHold} holding</b>` : '') +
+      (nSlow ? ` · ${nSlow} slowed for spacing` : '');
     document.getElementById('status-right').textContent =
       `Updated ${new Date().toLocaleTimeString()}`;
   } catch (e) {
@@ -226,6 +242,7 @@ function renderBoard(rows) {
         <th>Type</th>
         <th>From</th>
         <th>Phase</th>
+        <th>Runway</th>
         <th class="r">Altitude</th>
         <th class="r">GS</th>
         <th class="r">Distance</th>
@@ -235,8 +252,21 @@ function renderBoard(rows) {
     </thead><tbody>`;
 
   rows.forEach((r, i) => {
-    const { fp, ac, distNm, etaSecs } = r;
+    const { fp, ac, distNm, etaSecs, hold } = r;
     const phase = fp.phase || '';
+    const atc = fp.atc;
+    let phaseCell = `<span class="phase-${phase}">${phaseLabel(phase)}</span>`;
+    if (hold) {
+      const pos = hold.hold_pos ? ` #${hold.hold_pos} of ${hold.hold_of}` : '';
+      const out = hold.release_in_s != null ? ` · out in ~${fmtEta(Math.round(hold.release_in_s))}` : '';
+      const tip = `Held by ATC to keep 90 s between landings on ${fp.rwy || 'the runway'}. ` +
+                  `Holders leave one at a time in the order they entered` +
+                  (hold.max_hold_s ? `; none holds longer than ${Math.round(hold.max_hold_s / 60)} min.` : '.');
+      phaseCell = `<span class="hold-badge" title="${tip}">Holding${pos}</span>` +
+                  `<span class="atc-sub">held ${fmtEta(hold.held_s)}${out}</span>`;
+    } else if (atc && atc.status === 'slowed') {
+      phaseCell += `<span class="atc-sub slowed" title="Speed reduced by ATC to fit the landing sequence">slowed to ${atc.speed_kt} kt</span>`;
+    }
     const alt = ac ? fmtAlt(ac.alt_baro) : '—';
     const gs  = ac && ac.gs ? `${Math.round(ac.gs)} kt` : '—';
     const dist = distNm != null ? `${Math.round(distNm)} nm` : '—';
@@ -244,21 +274,29 @@ function renderBoard(rows) {
     const type = fp.type || 'VFR';
     const lookupUrl = `flightplan-lookup.html?q=${encodeURIComponent(fp.flight)}&hex=${fp.hex}`;
 
-    html += `<tr>
+    html += `<tr${hold ? ' class="holding"' : ''}>
       <td style="color:var(--muted);font-size:0.8rem">${i + 1}</td>
       <td class="callsign"><a href="${lookupUrl}" target="_blank">${fp.flight}</a></td>
       <td><span class="badge badge-${type.toLowerCase()}">${type}</span></td>
       <td style="color:var(--muted)">${fp.dep}</td>
-      <td class="phase-${phase}">${phaseLabel(phase)}</td>
+      <td>${phaseCell}</td>
+      <td>${fp.rwy
+        ? `<span title="Assigned landing runway" style="font-size:0.75rem;color:var(--green);background:rgba(63,185,80,0.12);padding:2px 6px;border-radius:4px;font-weight:600;">${fp.rwy}</span>`
+        : '<span style="color:var(--muted)">—</span>'}</td>
       <td class="r">${alt}</td>
       <td class="r">${gs}</td>
       <td class="r">${dist}</td>
       <td><div class="bar-wrap"><div class="bar-fill" style="width:${pct}%"></div></div></td>
-      <td class="r"><span class="eta-cell ${etaClass(etaSecs)}">${fmtEta(etaSecs)}</span></td>
+      <td class="r"><span class="eta-cell ${etaClass(etaSecs)}"${hold ? ' title="Estimate: release from the hold, then the flight in"' : ''}>${hold ? '≈ ' : ''}${fmtEta(etaSecs)}</span></td>
     </tr>`;
   });
 
   html += '</tbody></table>';
+  if (rows.some(r => r.hold)) {
+    html += `<div class="legend"><b>Holding</b> = circling at 210 kt, at least 15 nm out, because the landing ` +
+            `sequence on its runway is full (90 s between landings). #1 is the next to leave; holders ` +
+            `are let out one at a time, every 90 s, in the order they entered. ETA for a holder is an estimate.</div>`;
+  }
   board.innerHTML = html;
 }
 

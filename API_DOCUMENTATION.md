@@ -425,6 +425,69 @@ Triggers a server restart (requires authentication token).
 
 ---
 
+## Simulator Control Endpoints
+
+These proxy to the PiAware simulator on port 8080. The rules they control are described
+in [docs/SIM_ATC.md](docs/SIM_ATC.md).
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/sim/runways/:icao` | Runway status: open or closed, landing end, approaches set by command |
+| POST | `/api/sim/runways` | Runway or approach command (see below) |
+| GET | `/api/sim/airport/:icao/load` | Arrival load: inbound, holding, demand against capacity, per-runway counts and `gap_60m` |
+| GET | `/api/sim/airports` | Simulated airports with their landing runways |
+| POST | `/api/sim/flights` | Insert flights: one item, a list, or `{flights:[...]}`. Each item needs `dst` |
+| GET | `/api/ils` | Active ILS approaches, for drawing |
+| GET | `/api/incidents` | Incident log. Filters: `since`, `type`, `airport`, `flight`, `limit` |
+| GET | `/api/flightplans?fields=hex,phase,atc` | All flight plans. `fields` trims each one to the keys listed: the full list is about 780 KB, the trimmed one about 66 KB |
+
+### POST `/api/sim/runways`
+
+**Request Body:**
+```json
+{ "airport": "KMDW", "runway": "22R", "action": "approach_on", "reason": "optional text" }
+```
+
+`action` is one of `close`, `open`, `approach_on`, `approach_off` or `approach_reset`.
+
+**Response:** the runway status as returned by the GET, plus:
+- `changed`: whether the command changed anything
+- `affected`: the callsigns sent around or reassigned
+
+**Errors:** a refused command returns HTTP 400 with `{"error": "..."}`.
+
+### POST `/api/sim/flights`
+
+**Request Body:** one item, a list, or `{"flights": [...]}`:
+```json
+{ "flights": [
+  { "dep": "KORD", "dst": "CYYZ", "count": 3, "min_nm": 90, "max_nm": 120 },
+  { "dep": "CYYZ", "dst": "KATL", "phase": "departure" }
+] }
+```
+
+| Field | Meaning |
+|---|---|
+| `dst` | Destination ICAO (required) |
+| `dep` | Departure ICAO (default: a random airport) |
+| `count` | How many flights from this item (default 1) |
+| `phase` | `descend` or `cruise`: placed in the air `min_nm`–`max_nm` from `dst` (default 35–120). `departure`: on the ground at `dep`, queued for takeoff under the departure rules |
+| `lat`, `lon`, `alt`, `alt_min`, `alt_max`, `gs`, `spread_deg` | Position, altitude and speed for airborne inserts |
+| `flight`, `hex`, `squawk` | Optional, only with `count` 1 |
+
+**Response:** `{"inserted": n, "flights": [...], "errors": [{"index", "error"}]}`.
+Each flight gives `hex`, `flight`, `dep`, `dst`, `lat`, `lon`, `alt`, `dist_nm` and
+`phase`. Departures show `phase: "departure_queue"` plus `sid` and `star`. HTTP 400
+if nothing was inserted.
+
+### Simulator speed
+
+The simulator's `/data/aircraft.json` includes `sim_now` (the sim clock) and
+`sim_speed` (the `--speed` it runs at). `now` stays on wall-clock time. See
+[docs/SIM_ATC.md](docs/SIM_ATC.md#running-faster).
+
+---
+
 ## Historical Data Endpoints
 
 ### GET `/api/position-timeseries-live`

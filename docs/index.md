@@ -12,5 +12,6 @@ This site contains the documentation and a copy of the wiki pages for the Aircra
 - [Squawk Tab](./wiki/Squawk.md)
 - [Reception Tab](./wiki/Reception.md)
 - [Cache Status Tab](./wiki/Cache-Status.md)
+- [Simulator ATC rules: runways, arrivals, departures](./SIM_ATC.md)
 
 Screenshots are available under `docs/screenshots/`.
