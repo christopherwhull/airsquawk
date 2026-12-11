@@ -2283,15 +2283,19 @@
                 // 7d). Override that for live polling to avoid plotting historical
                 // positions as live markers.
                 let hours = windowToHours(timeWindow);
+                let liveOnly = false;
                 try {
                     const showLiveElem = document.getElementById('show-live');
                     if (showLiveElem && showLiveElem.checked) {
-                        // Use a short, sensible default (1 hour) for live marker polling
-                        hours = 1;
+                        // Ask the server for just the aircraft seen in the last 2 minutes
+                        // and their last few points, instead of a whole hour of positions.
+                        liveOnly = true;
                     }
                 } catch (e) {}
-                // Fetch live positions from backend `/api/positions` using selected time window
-                const res = await fetch(`/api/positions?hours=${hours}`);
+                const url = liveOnly
+                    ? `/api/positions?live=1&recentSec=120&trail=${LAST_POSITIONS_COUNT}`
+                    : `/api/positions?hours=${hours}`;
+                const res = await fetch(url);
                 if (!res.ok) throw new Error(`Positions API error: ${res.status}`);
                 const payload = await res.json();
                 // Server returns { aircraftCount, positions } — normalize to an array

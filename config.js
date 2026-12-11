@@ -53,6 +53,7 @@ module.exports = {
     // --- Time Windows and Retention ---
     retention: {
         positionRetentionMs: 24 * 60 * 60 * 1000,     // 24 hours
+        maxPositionHistory: 2000000,                   // hard cap on in-memory positions (oldest dropped first)
         gapMs: 5 * 60 * 1000,                          // 5 minutes gap to close flight
         minFlightDurationMs: 0.5 * 60 * 1000,          // 0.5 minutes
         squawkRetentionDays: 7,                         // Keep last 7 days of squawk transitions

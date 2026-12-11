@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Heatmap v2 — AirSquawk</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { background: #0a0e1a; color: #e0e6f0; font-family: 'Segoe UI', system-ui, sans-serif; display: flex; flex-direction: column; font-size: 12px; }
+
+  #header { background: #0d1225; border-bottom: 1px solid #1e2d4a; padding: 8px 14px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; flex-shrink: 0; }
+  #header h1 { font-size: 13px; font-weight: 600; color: #7ba7d4; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
+  #header h1 span { color: #4a5a7a; font-weight: 500; }
+  .ctl { display: flex; align-items: center; gap: 6px; color: #8fa3c0; white-space: nowrap; }
+  select, input[type=text] { background: #131a2e; border: 1px solid #2a3f5f; color: #e0e6f0; padding: 4px 8px; border-radius: 4px; font-size: 12px; }
+  input[type=text] { width: 150px; }
+  select:focus, input:focus { outline: none; border-color: #4a90d9; }
+  input[type=range] { width: 80px; accent-color: #4a90d9; }
+  input[type=checkbox] { accent-color: #4a90d9; }
+  .seg { display: flex; border: 1px solid #2a3f5f; border-radius: 4px; overflow: hidden; }
+  .seg button { background: #131a2e; color: #8fa3c0; border: none; padding: 4px 9px; font-size: 12px; cursor: pointer; border-right: 1px solid #2a3f5f; }
+  .seg button:last-child { border-right: none; }
+  .seg button:hover { background: #18223c; color: #c8dff5; }
+  .seg button.on { background: #1e4d8c; color: #e8f2ff; }
+
+  #status { margin-left: auto; display: flex; gap: 14px; align-items: center; color: #8fa3c0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #status b { color: #e0e6f0; font-weight: 600; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: #6b7280; margin-right: 5px; vertical-align: middle; }
+  .dot.live { background: #3fb950; box-shadow: 0 0 6px #3fb950; }
+  .dot.poll { background: #d29922; }
+  .dot.down { background: #f85149; }
+
+  #main { flex: 1; position: relative; overflow: hidden; }
+  #map { position: absolute; inset: 0; background: #0a0e1a; }
+
+  #legend { position: absolute; left: 12px; bottom: 22px; z-index: 600; background: rgba(13,18,37,0.92); border: 1px solid #1e2d4a; border-radius: 6px; padding: 8px 10px; color: #8fa3c0; pointer-events: none; }
+  #legend .row { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+  #legend .bar { width: 140px; height: 8px; border-radius: 2px; }
+  #legend .ticks { display: flex; justify-content: space-between; width: 140px; font-size: 10px; margin-left: 0; }
+  #legend .lbl { width: 54px; }
+
+  #tooltip { position: absolute; z-index: 700; pointer-events: none; background: rgba(13,18,37,0.95); border: 1px solid #2a3f5f; border-radius: 4px; padding: 5px 8px; color: #e0e6f0; display: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #tooltip .cs { font-weight: 600; color: #c8dff5; }
+  #tooltip .sub { color: #8fa3c0; }
+
+  #panel { position: absolute; right: 12px; top: 12px; z-index: 650; width: 270px; background: rgba(13,18,37,0.96); border: 1px solid #1e2d4a; border-radius: 6px; display: none; }
+  #panel .hd { display: flex; align-items: center; padding: 10px 12px 8px; border-bottom: 1px solid #1a2640; }
+  #panel .hd .cs { font-size: 16px; font-weight: 700; color: #c8dff5; letter-spacing: 0.03em; }
+  #panel .hd .al { color: #8fa3c0; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  #panel .hd button { background: none; border: none; color: #8fa3c0; font-size: 16px; cursor: pointer; margin-left: 6px; }
+  #panel .hd button:hover { color: #e0e6f0; }
+  #panel .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; padding: 10px 12px; }
+  #panel .k { color: #4a6a8f; font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
+  #panel .v { font-size: 14px; font-variant-numeric: tabular-nums; }
+  #panel .links { display: flex; gap: 14px; padding: 4px 12px 12px; }
+  #panel .links a { color: #4a90d9; text-decoration: none; }
+  #panel .links a:hover { text-decoration: underline; }
+  #panel .note { color: #4a5a7a; padding: 0 12px 10px; font-size: 11px; }
+
+  .leaflet-container { background: #0a0e1a; }
+  .leaflet-control-attribution { background: rgba(10,14,26,0.7) !important; color: #4a5a7a !important; }
+  .leaflet-control-attribution a { color: #5a7aa0 !important; }
+</style>
+</head>
+<body>
+<div id="header">
+  <h1>✈ Heatmap <span>v2</span></h1>
+  <div class="ctl">Window
+    <div class="seg" id="win-seg">
+      <button data-h="1">1h</button><button data-h="4">4h</button><button data-h="12">12h</button><button data-h="24">24h</button><button data-h="168">7d</button>
+    </div>
+  </div>
+  <div class="ctl">Map
+    <select id="base-sel">
+      <option value="carto">Dark</option>
+      <option value="osm">Street</option>
+      <option value="ifr-high">IFR High</option>
+      <option value="ifr-low">IFR Low</option>
+    </select>
+  </div>
+  <label class="ctl"><input type="checkbox" id="show-heat" checked> Heatmap</label>
+  <label class="ctl">Opacity <input type="range" id="heat-opacity" min="0.1" max="1" step="0.05" value="0.75"></label>
+  <label class="ctl"><input type="checkbox" id="show-ac" checked> Aircraft</label>
+  <label class="ctl"><input type="checkbox" id="show-trails" checked> Trails</label>
+  <label class="ctl"><input type="checkbox" id="show-labels"> Labels</label>
+  <input type="text" id="search" placeholder="Callsign, reg or hex" autocomplete="off">
+  <div id="status">
+    <span><span class="dot" id="conn-dot"></span><span id="conn-text">connecting…</span></span>
+    <span><b id="ac-count">0</b> aircraft</span>
+    <span>update <b id="upd-age">–</b></span>
+    <span>heatmap <b id="heat-info">–</b></span>
+  </div>
+</div>
+<div id="main">
+  <div id="map"></div>
+  <div id="legend">
+    <div class="row"><span class="lbl">Density</span><div class="bar" id="heat-bar"></div></div>
+    <div class="row"><span class="lbl"></span><div class="ticks"><span>low</span><span id="heat-max">high</span></div></div>
+    <div class="row"><span class="lbl">Altitude</span><div class="bar" id="alt-bar"></div></div>
+    <div class="row"><span class="lbl"></span><div class="ticks"><span>0</span><span>10k</span><span>20k</span><span>30k</span><span>40k+</span></div></div>
+  </div>
+  <div id="tooltip"></div>
+  <div id="panel">
+    <div class="hd"><span class="cs" id="p-cs"></span><span class="al" id="p-al"></span><button id="p-close" title="Close">✕</button></div>
+    <div class="grid">
+      <div><div class="k">Altitude</div><div class="v" id="p-alt"></div></div>
+      <div><div class="k">Ground speed</div><div class="v" id="p-gs"></div></div>
+      <div><div class="k">Track</div><div class="v" id="p-trk"></div></div>
+      <div><div class="k">Vert rate</div><div class="v" id="p-vr"></div></div>
+      <div><div class="k">Squawk</div><div class="v" id="p-sq"></div></div>
+      <div><div class="k">Type</div><div class="v" id="p-ty"></div></div>
+      <div><div class="k">Registration</div><div class="v" id="p-reg"></div></div>
+      <div><div class="k">Hex</div><div class="v" id="p-hex"></div></div>
+    </div>
+    <div class="links">
+      <a id="p-fp" target="_blank" rel="noopener">↗ Flight plan</a>
+      <a id="p-trk-link" target="_blank" rel="noopener">↗ Tracker</a>
+    </div>
+    <div class="note" id="p-note"></div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+'use strict';
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+const SETTINGS_KEY = 'heatmapV2';
+const settings = Object.assign({
+    hours: 24, base: 'carto', heat: true, opacity: 0.75, ac: true, trails: true, labels: false, view: null
+}, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
+const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+
+const HEAT_REFRESH_MS = 60000;
+const TRAIL_POINTS = 30;
+const EXTRAPOLATE_MAX_MS = 10000;  // dead-reckon at most this far past the last fix
+const POLL_FALLBACK_MS = 5000;
+
+// ---------------------------------------------------------------------------
+// Colour ramps
+// ---------------------------------------------------------------------------
+function rampLUT(stops) {
+    // stops: [[t, r, g, b, a], ...] -> 256 css rgba strings
+    const out = new Array(256);
+    for (let i = 0; i < 256; i++) {
+        const t = i / 255;
+        let k = 0;
+        while (k < stops.length - 2 && t > stops[k + 1][0]) k++;
+        const [t0, r0, g0, b0, a0] = stops[k], [t1, r1, g1, b1, a1] = stops[k + 1];
+        const f = Math.min(1, Math.max(0, (t - t0) / (t1 - t0 || 1)));
+        const m = (x, y) => x + (y - x) * f;
+        out[i] = `rgba(${Math.round(m(r0, r1))},${Math.round(m(g0, g1))},${Math.round(m(b0, b1))},${m(a0, a1).toFixed(3)})`;
+    }
+    return out;
+}
+const HEAT_LUT = rampLUT([
+    [0.00, 30, 40, 110, 0.35],
+    [0.30, 40, 110, 200, 0.55],
+    [0.55, 60, 200, 160, 0.70],
+    [0.75, 240, 210, 60, 0.85],
+    [1.00, 255, 80, 50, 0.95]
+]);
+const ALT_LUT = rampLUT([
+    [0.00, 120, 230, 120, 1],
+    [0.25, 200, 230, 80, 1],
+    [0.50, 250, 180, 60, 1],
+    [0.75, 240, 100, 140, 1],
+    [1.00, 170, 120, 255, 1]
+]);
+const altColor = a => {
+    if (a === 'ground') return '#8a94a6';
+    if (typeof a !== 'number') return '#c8d2e0';
+    return ALT_LUT[Math.max(0, Math.min(255, Math.round(a / 40000 * 255)))];
+};
+document.getElementById('heat-bar').style.background = `linear-gradient(90deg, ${HEAT_LUT[0]}, ${HEAT_LUT[80]}, ${HEAT_LUT[140]}, ${HEAT_LUT[190]}, ${HEAT_LUT[255]})`;
+document.getElementById('alt-bar').style.background = `linear-gradient(90deg, ${ALT_LUT[0]}, ${ALT_LUT[64]}, ${ALT_LUT[128]}, ${ALT_LUT[192]}, ${ALT_LUT[255]})`;
+
+// ---------------------------------------------------------------------------
+// Map
+// ---------------------------------------------------------------------------
+const map = L.map('map', { zoomControl: true, worldCopyJump: true, minZoom: 3, maxZoom: 15 });
+const tile = (layer, opts = {}) => L.tileLayer(`/tile/${layer}/{z}/{x}/{y}`, Object.assign({ maxZoom: 15 }, opts));
+// "Dark" is the OSM street map with a CSS filter: the proxy's CARTO dark tiles need an API key.
+const baseLayers = {
+    carto: tile('osm', { attribution: '© OpenStreetMap' }),
+    osm: tile('osm', { attribution: '© OpenStreetMap' }),
+    'ifr-high': tile('ifr-enroute-high', { attribution: '© FAA', maxNativeZoom: 12 }),
+    'ifr-low': tile('ifr-arealow', { attribution: '© FAA', maxNativeZoom: 12 })
+};
+let currentBase = null;
+function setBase(name) {
+    if (!baseLayers[name]) name = 'carto';
+    if (currentBase) map.removeLayer(currentBase);
+    currentBase = baseLayers[name].addTo(map);
+    // Dark: invert the street map and rotate hues back; others: dim so the heat and aircraft stand out
+    document.querySelector('.leaflet-tile-pane').style.filter = name === 'carto'
+        ? 'invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.85) saturate(0.4)'
+        : 'brightness(0.55) saturate(0.8)';
+    settings.base = name; saveSettings();
+}
+
+/** A full-viewport canvas in its own pane, redrawn on demand. */
+const CanvasLayer = L.Layer.extend({
+    initialize(paneName, zIndex, draw) { this._paneName = paneName; this._z = zIndex; this._draw = draw; },
+    onAdd(m) {
+        const pane = m.getPane(this._paneName) || m.createPane(this._paneName);
+        pane.style.zIndex = this._z;
+        pane.style.pointerEvents = 'none';
+        this._canvas = L.DomUtil.create('canvas', '', pane);
+        this._ctx = this._canvas.getContext('2d');
+        m.on('moveend zoomend resize viewreset', this._reset, this);
+        m.on('move', this.redraw, this);
+        m.on('zoomstart', this._hide, this);
+        this._reset();
+    },
+    onRemove(m) {
+        m.off('moveend zoomend resize viewreset', this._reset, this);
+        m.off('move', this.redraw, this);
+        m.off('zoomstart', this._hide, this);
+        L.DomUtil.remove(this._canvas);
+    },
+    _hide() { if (this._canvas) this._canvas.style.visibility = 'hidden'; },
+    _reset() {
+        const size = this._map.getSize(), dpr = window.devicePixelRatio || 1;
+        if (this._canvas.width !== size.x * dpr || this._canvas.height !== size.y * dpr) {
+            this._canvas.width = size.x * dpr; this._canvas.height = size.y * dpr;
+            this._canvas.style.width = size.x + 'px'; this._canvas.style.height = size.y + 'px';
+        }
+        this._canvas.style.visibility = '';
+        this.redraw();
+    },
+    redraw() {
+        if (!this._map) return;
+        // Keep the canvas pinned to the viewport while the map pane is translated
+        L.DomUtil.setPosition(this._canvas, this._map.containerPointToLayerPoint([0, 0]));
+        const dpr = window.devicePixelRatio || 1;
+        this._ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        this._ctx.clearRect(0, 0, this._canvas.width, this._canvas.height);
+        this._draw(this._ctx, this._map);
+    }
+});
+
+// ---------------------------------------------------------------------------
+// Heatmap
+// ---------------------------------------------------------------------------
+let heat = null;          // { cellDeg, maxCount, cells (Int32Array-like flat), ... }
+let heatTimer = null;
+let heatLoading = false;
+
+function drawHeat(ctx, m) {
+    if (!heat || !settings.heat || !heat.cellCount) return;
+    const b = m.getBounds().pad(0.05);
+    const s = heat.cellDeg, cells = heat.cells;
+    const latMin = Math.floor(b.getSouth() / s), latMax = Math.ceil(b.getNorth() / s);
+    const lonMin = Math.floor(b.getWest() / s), lonMax = Math.ceil(b.getEast() / s);
+    const logMax = Math.log1p(heat.maxCount);
+    // Project the grid origin once, then derive cell rectangles linearly in longitude.
+    // Latitude is non-linear (Mercator), so each row's y is projected individually and cached.
+    const zoom = m.getZoom();
+    const origin = m.getPixelOrigin();
+    const rowY = new Map();
+    const yOf = (li) => {
+        let y = rowY.get(li);
+        if (y === undefined) { y = m.project([li * s, 0], zoom).y - origin.y; rowY.set(li, y); }
+        return y;
+    };
+    const x0 = m.project([0, 0], zoom).x - origin.x;
+    const pxPerLon = (m.project([0, 1], zoom).x - m.project([0, 0], zoom).x);
+    const pane = m.containerPointToLayerPoint([0, 0]);
+    ctx.globalAlpha = settings.opacity;
+    for (let i = 0; i < cells.length; i += 3) {
+        const li = cells[i], lo = cells[i + 1];
+        if (li < latMin || li > latMax || lo < lonMin || lo > lonMax) continue;
+        const n = cells[i + 2];
+        const yTop = yOf(li + 1) - pane.y, yBot = yOf(li) - pane.y;
+        const xL = x0 + lo * s * pxPerLon - pane.x;
+        const w = Math.max(1, s * pxPerLon), h = Math.max(1, yBot - yTop);
+        ctx.fillStyle = HEAT_LUT[Math.min(255, Math.round(Math.log1p(n) / logMax * 255))];
+        ctx.fillRect(xL, yTop, w, h);
+    }
+    ctx.globalAlpha = 1;
+}
+const heatLayer = new CanvasLayer('heatPane', 410, drawHeat);
+
+async function loadHeat() {
+    if (heatLoading) return;
+    heatLoading = true;
+    const info = document.getElementById('heat-info');
+    try {
+        const t0 = performance.now();
+        const res = await fetch(`/api/v2/heatmap?hours=${settings.hours}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        heat = data;
+        info.textContent = `${data.total.toLocaleString()} pts · ${data.cellCount.toLocaleString()} cells · ${Math.round(performance.now() - t0)} ms`;
+        document.getElementById('heat-max').textContent = `${data.maxCount.toLocaleString()} / cell`;
+        heatLayer.redraw();
+    } catch (e) {
+        info.textContent = 'error';
+        console.warn('heatmap load failed', e);
+    } finally {
+        heatLoading = false;
+    }
+}
+function scheduleHeat() {
+    clearInterval(heatTimer);
+    heatTimer = setInterval(loadHeat, HEAT_REFRESH_MS);
+    loadHeat();
+}
+
+// ---------------------------------------------------------------------------
+// Live aircraft (socket.io /v2 stream, REST polling as fallback)
+// ---------------------------------------------------------------------------
+const aircraft = new Map();   // hex -> { rec, fixT (client ms), trail: [[lat, lon, alt], ...] }
+let lastSeq = 0;
+let lastUpdateAt = 0;
+let selectedHex = null;
+let selectedTrack = null;     // flat [t, lat, lon, alt, ...]
+
+// `change` is a full record (snapshot, new aircraft) or { h, ...changed fields } (delta)
+function applyRecord(change, now, serverT) {
+    let a = aircraft.get(change.h);
+    if (!a) {
+        if (change.la === undefined) { needResync = true; return; } // partial for an aircraft we never saw
+        a = { rec: {}, fixT: now, trail: [] };
+        aircraft.set(change.h, a);
+    }
+    const rec = Object.assign({}, a.rec, change);
+    if (serverT) rec.ts = serverT;
+    const moved = a.rec.la !== rec.la || a.rec.lo !== rec.lo;
+    a.rec = rec;
+    if (moved || !a.trail.length) {
+        a.fixT = now;
+        a.trail.push([rec.la, rec.lo, rec.a]);
+        if (a.trail.length > TRAIL_POINTS) a.trail.shift();
+    }
+}
+
+function onSnapshot(msg) {
+    const now = Date.now();
+    const keep = new Set();
+    for (const rec of msg.aircraft) { applyRecord(rec, now); keep.add(rec.h); }
+    for (const hex of [...aircraft.keys()]) if (!keep.has(hex)) aircraft.delete(hex);
+    lastSeq = msg.seq;
+    lastUpdateAt = now;
+    afterUpdate();
+}
+
+let needResync = false;
+function onDelta(msg) {
+    // Deltas only make sense on top of the previous frame. A gap (e.g. the tab was asleep)
+    // or a partial record for an unknown aircraft means we drifted: get a full snapshot.
+    needResync = lastSeq > 0 && msg.seq !== lastSeq + 1;
+    lastSeq = msg.seq;
+    const now = Date.now();
+    for (const rec of msg.upd) applyRecord(rec, now, msg.t);
+    for (const hex of msg.del) aircraft.delete(hex);
+    if (needResync) { needResync = false; socket.emit('resync'); }
+    lastUpdateAt = now;
+    afterUpdate();
+}
+
+function afterUpdate() {
+    document.getElementById('ac-count').textContent = aircraft.size;
+    if (selectedHex) {
+        if (aircraft.has(selectedHex)) fillPanel(aircraft.get(selectedHex).rec);
+        else document.getElementById('p-note').textContent = 'No longer tracked.';
+    }
+}
+
+// Dead-reckoned position: last fix advanced along track at groundspeed
+function currentLatLon(a, now) {
+    const r = a.rec;
+    if (typeof r.g !== 'number' || typeof r.t !== 'number' || r.a === 'ground' || r.g < 30) return [r.la, r.lo];
+    const dt = Math.min(now - a.fixT, EXTRAPOLATE_MAX_MS) / 3600000; // hours
+    const dist = r.g * dt / 60; // degrees of great circle (1 deg = 60 nm)
+    const rad = r.t * Math.PI / 180;
+    const lat = r.la + dist * Math.cos(rad);
+    const lon = r.lo + dist * Math.sin(rad) / Math.max(0.2, Math.cos(r.la * Math.PI / 180));
+    return [lat, lon];
+}
+
+const PLANE = new Path2D('M0,-9 L2,-3 L8,1 L8,3 L2,1 L1.5,6 L4,8 L4,9.5 L0,8.5 L-4,9.5 L-4,8 L-1.5,6 L-2,1 L-8,3 L-8,1 L-2,-3 Z');
+let screenPts = [];  // [{hex, x, y}] for hit-testing, rebuilt each frame
+
+function drawAircraft(ctx, m) {
+    screenPts = [];
+    const now = Date.now();
+    const pane = m.containerPointToLayerPoint([0, 0]);
+    const toPt = (lat, lon) => { const p = m.latLngToLayerPoint([lat, lon]); return [p.x - pane.x, p.y - pane.y]; };
+    const size = m.getSize();
+    const zoom = m.getZoom();
+
+    // Selected aircraft's stored track (from REST)
+    if (selectedTrack && selectedTrack.length >= 8) {
+        ctx.lineWidth = 2.5;
+        for (let i = 4; i < selectedTrack.length; i += 4) {
+            const [x0, y0] = toPt(selectedTrack[i - 3], selectedTrack[i - 2]);
+            const [x1, y1] = toPt(selectedTrack[i + 1], selectedTrack[i + 2]);
+            ctx.strokeStyle = altColor(selectedTrack[i + 3]);
+            ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+        }
+    }
+    if (!settings.ac) return;
+
+    const scale = zoom >= 9 ? 1.15 : zoom >= 7 ? 0.95 : zoom >= 5 ? 0.75 : 0.6;
+    for (const [hex, a] of aircraft) {
+        const [lat, lon] = currentLatLon(a, now);
+        const [x, y] = toPt(lat, lon);
+        if (x < -40 || y < -40 || x > size.x + 40 || y > size.y + 40) continue;
+        const col = altColor(a.rec.a);
+
+        if (settings.trails && a.trail.length > 1) {
+            ctx.lineWidth = 1.2;
+            ctx.strokeStyle = col;
+            ctx.globalAlpha = 0.45;
+            ctx.beginPath();
+            const [sx, sy] = toPt(a.trail[0][0], a.trail[0][1]);
+            ctx.moveTo(sx, sy);
+            for (let i = 1; i < a.trail.length; i++) { const [tx, ty] = toPt(a.trail[i][0], a.trail[i][1]); ctx.lineTo(tx, ty); }
+            ctx.lineTo(x, y);
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+        }
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(((a.rec.t || 0) * Math.PI) / 180);
+        ctx.scale(scale, scale);
+        ctx.fillStyle = col;
+        ctx.strokeStyle = hex === selectedHex ? '#ffffff' : 'rgba(5,8,16,0.85)';
+        ctx.lineWidth = hex === selectedHex ? 2.5 : 1.2;
+        ctx.fill(PLANE);
+        ctx.stroke(PLANE);
+        ctx.restore();
+
+        if (settings.labels || hex === selectedHex) {
+            ctx.font = '11px "Segoe UI", system-ui, sans-serif';
+            ctx.fillStyle = '#e0e6f0';
+            ctx.strokeStyle = 'rgba(5,8,16,0.9)';
+            ctx.lineWidth = 3;
+            const label = a.rec.f || hex;
+            ctx.strokeText(label, x + 10, y - 8);
+            ctx.fillText(label, x + 10, y - 8);
+        }
+        screenPts.push({ hex, x, y });
+    }
+}
+const acLayer = new CanvasLayer('aircraftPane', 450, drawAircraft);
+
+// Animate at ~10 fps so dead-reckoned aircraft glide between 2 s updates
+let lastFrame = 0;
+function frame(ts) {
+    if (ts - lastFrame > 100) {
+        lastFrame = ts;
+        acLayer.redraw();
+        const age = lastUpdateAt ? Math.round((Date.now() - lastUpdateAt) / 1000) : null;
+        document.getElementById('upd-age').textContent = age === null ? '–' : `${age}s ago`;
+    }
+    requestAnimationFrame(frame);
+}
+
+// ---- connection ----
+const connDot = document.getElementById('conn-dot'), connText = document.getElementById('conn-text');
+const setConn = (cls, text) => { connDot.className = 'dot ' + cls; connText.textContent = text; };
+let pollTimer = null;
+
+async function pollOnce() {
+    try {
+        const res = await fetch('/api/v2/live');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        onSnapshot(await res.json());
+        setConn('poll', 'polling');
+    } catch (e) {
+        setConn('down', 'offline');
+    }
+}
+function startPolling() { if (!pollTimer) { pollTimer = setInterval(pollOnce, POLL_FALLBACK_MS); pollOnce(); } }
+function stopPolling() { clearInterval(pollTimer); pollTimer = null; }
+
+const socket = io('/v2', { transports: ['websocket', 'polling'] });
+socket.on('connect', () => { stopPolling(); setConn('live', 'streaming'); });
+socket.on('disconnect', () => { setConn('poll', 'reconnecting'); startPolling(); });
+socket.on('connect_error', () => { if (!pollTimer) startPolling(); });
+socket.on('snapshot', onSnapshot);
+socket.on('delta', onDelta);
+
+// ---------------------------------------------------------------------------
+// Hover, select, search
+// ---------------------------------------------------------------------------
+const tooltip = document.getElementById('tooltip');
+function hitTest(px, py) {
+    let best = null, bestD = 14 * 14;
+    for (const p of screenPts) {
+        const d = (p.x - px) ** 2 + (p.y - py) ** 2;
+        if (d < bestD) { bestD = d; best = p; }
+    }
+    return best;
+}
+const fmtAlt = a => a === 'ground' ? 'Ground' : (typeof a === 'number' ? `${a.toLocaleString()} ft` : '–');
+
+map.on('mousemove', (e) => {
+    const hit = settings.ac ? hitTest(e.containerPoint.x, e.containerPoint.y) : null;
+    map.getContainer().style.cursor = hit ? 'pointer' : '';
+    if (!hit) { tooltip.style.display = 'none'; return; }
+    const r = aircraft.get(hit.hex)?.rec;
+    if (!r) return;
+    tooltip.replaceChildren();
+    const cs = document.createElement('div'); cs.className = 'cs'; cs.textContent = r.f || r.h.toUpperCase();
+    const sub = document.createElement('div'); sub.className = 'sub';
+    sub.textContent = [fmtAlt(r.a), r.g != null ? `${r.g} kt` : null, r.ty, r.s ? `sq ${r.s}` : null].filter(Boolean).join(' · ');
+    tooltip.append(cs, sub);
+    tooltip.style.display = 'block';
+    tooltip.style.left = (e.containerPoint.x + 14) + 'px';
+    tooltip.style.top = (e.containerPoint.y + 10) + 'px';
+});
+map.on('mouseout', () => { tooltip.style.display = 'none'; });
+map.on('click', (e) => {
+    const hit = settings.ac ? hitTest(e.containerPoint.x, e.containerPoint.y) : null;
+    if (hit) select(hit.hex); else deselect();
+});
+
+const panel = document.getElementById('panel');
+const setText = (id, v) => { document.getElementById(id).textContent = (v === null || v === undefined || v === '') ? '–' : v; };
+function fillPanel(r) {
+    setText('p-cs', r.f || r.h.toUpperCase());
+    setText('p-al', r.al || '');
+    setText('p-alt', fmtAlt(r.a));
+    setText('p-gs', r.g != null ? `${r.g} kt` : null);
+    setText('p-trk', r.t != null ? `${Math.round(r.t)}°` : null);
+    setText('p-vr', r.vr != null ? `${r.vr > 0 ? '+' : ''}${r.vr} fpm` : null);
+    setText('p-sq', r.s);
+    setText('p-ty', r.ty);
+    setText('p-reg', r.r);
+    setText('p-hex', r.h);
+}
+async function select(hex) {
+    selectedHex = hex;
+    selectedTrack = null;
+    const a = aircraft.get(hex);
+    if (!a) return;
+    fillPanel(a.rec);
+    document.getElementById('p-fp').href = `/flightplan-lookup.html?hex=${encodeURIComponent(hex)}`;
+    document.getElementById('p-trk-link').href = `/tracker#${encodeURIComponent(hex)}`;
+    setText('p-note', 'Loading last hour of track…');
+    panel.style.display = 'block';
+    try {
+        const res = await fetch(`/api/v2/track/${encodeURIComponent(hex)}?minutes=60`);
+        const data = await res.json();
+        if (selectedHex !== hex) return;
+        selectedTrack = data.points || [];
+        setText('p-note', `${Math.floor(selectedTrack.length / 4)} track points (last hour)`);
+    } catch (e) {
+        if (selectedHex === hex) setText('p-note', 'Track unavailable');
+    }
+}
+function deselect() { selectedHex = null; selectedTrack = null; panel.style.display = 'none'; }
+document.getElementById('p-close').onclick = deselect;
+
+document.getElementById('search').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    const q = e.target.value.trim().toUpperCase();
+    if (!q) return;
+    for (const [hex, a] of aircraft) {
+        const r = a.rec;
+        if (hex.toUpperCase() === q || (r.f || '').toUpperCase() === q || (r.r || '').toUpperCase() === q) {
+            map.setView([r.la, r.lo], Math.max(map.getZoom(), 8));
+            select(hex);
+            return;
+        }
+    }
+    e.target.style.borderColor = '#f85149';
+    setTimeout(() => { e.target.style.borderColor = ''; }, 1200);
+});
+
+// ---------------------------------------------------------------------------
+// Controls
+// ---------------------------------------------------------------------------
+const segButtons = [...document.querySelectorAll('#win-seg button')];
+const markWindow = () => segButtons.forEach(b => b.classList.toggle('on', +b.dataset.h === settings.hours));
+segButtons.forEach(b => b.onclick = () => { settings.hours = +b.dataset.h; saveSettings(); markWindow(); scheduleHeat(); });
+
+const baseSel = document.getElementById('base-sel');
+baseSel.onchange = () => setBase(baseSel.value);
+
+const bindCheck = (id, key, after) => {
+    const el = document.getElementById(id);
+    el.checked = settings[key];
+    el.onchange = () => { settings[key] = el.checked; saveSettings(); after && after(); };
+};
+bindCheck('show-heat', 'heat', () => heatLayer.redraw());
+bindCheck('show-ac', 'ac', () => acLayer.redraw());
+bindCheck('show-trails', 'trails');
+bindCheck('show-labels', 'labels');
+const op = document.getElementById('heat-opacity');
+op.value = settings.opacity;
+op.oninput = () => { settings.opacity = +op.value; saveSettings(); heatLayer.redraw(); };
+
+map.on('moveend', () => { const c = map.getCenter(); settings.view = [c.lat, c.lng, map.getZoom()]; saveSettings(); });
+
+// ---------------------------------------------------------------------------
+// Start
+// ---------------------------------------------------------------------------
+(async function start() {
+    let view = settings.view;
+    if (!view) {
+        try {
+            const r = await (await fetch('/api/receiver-location')).json();
+            view = r.available && (r.lat || r.lon) ? [r.lat, r.lon, 6] : [39.5, -98.35, 4];
+        } catch (e) { view = [39.5, -98.35, 4]; }
+    }
+    map.setView([view[0], view[1]], view[2]);
+    baseSel.value = settings.base;
+    setBase(settings.base);
+    heatLayer.addTo(map);
+    acLayer.addTo(map);
+    markWindow();
+    scheduleHeat();
+    requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

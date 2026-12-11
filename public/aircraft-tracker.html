@@ -1,0 +1,953 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Aircraft Tracker</title>
+<meta name="claude:search" content="Single aircraft tracker with heatmap trail. Enter a hex code or callsign to track one aircraft from the AirSquawk simulator. Shows a live map with a color-coded altitude heatmap trail, current position, speed, altitude, and flight plan details. Connects to localhost:8080.">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0a0e1a; color: #e0e6f0; font-family: 'Segoe UI', system-ui, sans-serif; height: 100vh; display: flex; flex-direction: column; }
+
+  #header {
+    background: #0d1225;
+    border-bottom: 1px solid #1e2d4a;
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+  #header h1 { font-size: 14px; font-weight: 600; color: #7ba7d4; letter-spacing: 0.08em; text-transform: uppercase; }
+  #search-box {
+    display: flex; gap: 8px; align-items: center; margin-left: auto;
+  }
+  #hex-input {
+    background: #131a2e; border: 1px solid #2a3f5f; color: #e0e6f0;
+    padding: 5px 10px; border-radius: 4px; font-size: 12px; width: 140px;
+    text-transform: uppercase;
+  }
+  #hex-input::placeholder { color: #4a5a7a; text-transform: none; }
+  #hex-input:focus { outline: none; border-color: #4a90d9; }
+  #track-btn {
+    background: #1e4d8c; border: none; color: #c8dff5; padding: 5px 12px;
+    border-radius: 4px; font-size: 12px; cursor: pointer; font-weight: 500;
+  }
+  #track-btn:hover { background: #2563ae; }
+  #center-btn {
+    background: #0d1a30; border: 1px solid #2a3f5f; color: #7ba7d4; padding: 5px 10px;
+    border-radius: 4px; font-size: 12px; cursor: pointer; font-weight: 500; transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+  #center-btn:hover { background: #132040; }
+  #center-btn.active { background: #1a3a6a; border-color: #4a90d9; color: #c8dff5; }
+
+  #main { display: flex; flex: 1; overflow: hidden; }
+
+  #map { flex: 1; }
+
+  #sidebar {
+    width: 300px; background: #0d1225; border-left: 1px solid #1e2d4a;
+    display: flex; flex-direction: column; overflow: hidden; flex-shrink: 0;
+  }
+  #sidebar-scroll { overflow-y: auto; flex: 1; }
+
+  #wpt-pane {
+    width: 380px; background: #0a0f1e; border-left: 1px solid #1e2d4a;
+    display: flex; flex-direction: column; overflow: hidden; flex-shrink: 0;
+  }
+  #wpt-pane-header {
+    padding: 10px 14px 6px; border-bottom: 1px solid #1a2640; flex-shrink: 0;
+    font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; color: #4a6080;
+  }
+  #wpt-pane-scroll { overflow-y: auto; flex: 1; }
+
+  .panel { padding: 12px 14px; border-bottom: 1px solid #1a2640; }
+  .panel-title { font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; color: #4a6080; margin-bottom: 8px; }
+
+  #status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+  .dot-searching { background: #f0a020; animation: pulse 1s infinite; }
+  .dot-tracking  { background: #22c55e; }
+  .dot-lost      { background: #ef4444; }
+  .dot-idle      { background: #334; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+  #flight-id { font-size: 22px; font-weight: 700; color: #fff; margin-bottom: 2px; }
+  #route-line { font-size: 12px; color: #6080a0; }
+
+  .phase-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+  #phase-badge {
+    display: inline-block; padding: 2px 10px; border-radius: 10px;
+    font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em;
+  }
+  #type-badge {
+    display: inline-block; padding: 2px 8px; border-radius: 10px;
+    font-size: 11px; font-weight: 600; background: #1a2030; color: #6080a0;
+  }
+  .ph-climb    { background:#1a3a1a; color:#4ade80; }
+  .ph-cruise   { background:#1a2a3a; color:#60a5fa; }
+  .ph-descend  { background:#3a2a1a; color:#fb923c; }
+  .ph-approach { background:#3a1a1a; color:#f87171; }
+  .ph-landed   { background:#1a1a1a; color:#9ca3af; }
+
+  .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .stat { background: #0a1020; border-radius: 4px; padding: 7px 10px; }
+  .stat-label { font-size: 10px; color: #4a6080; text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat-value { font-size: 15px; font-weight: 600; color: #c8dff5; margin-top: 2px; }
+  .stat-unit  { font-size: 10px; color: #4a6080; margin-left: 2px; }
+
+  .info-row { display: flex; justify-content: space-between; align-items: baseline;
+    padding: 4px 0; border-bottom: 1px solid #0f1828; font-size: 12px; }
+  .info-row:last-child { border-bottom: none; }
+  .info-key { color: #4a6080; flex-shrink: 0; margin-right: 8px; }
+  .info-val { color: #b0c8e0; text-align: right; word-break: break-all; }
+  .info-val.mono { font-family: monospace; font-size: 11px; }
+
+  #clearance-box {
+    background: #0a1020; border-radius: 4px; padding: 8px 10px;
+    font-size: 11px; color: #8aaecc; line-height: 1.5; font-style: italic;
+  }
+
+  #trail-info { font-size: 11px; color: #4a6080; margin-top: 6px; }
+
+  /* waypoints table — same styles as flightplan-lookup */
+  #wpt-pane-header { font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; color: #4a6080; }
+  .wpt-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+  .wpt-table th { text-align: left; color: #8b949e; font-weight: 500; font-size: 0.75rem; padding: 4px 8px; border-bottom: 1px solid #30363d; }
+  .wpt-table td { padding: 6px 8px; font-family: "SF Mono","Cascadia Code",monospace; border-bottom: 1px solid rgba(48,54,61,0.5); }
+  .wpt-table tr:last-child td { border-bottom: none; }
+
+  #legend { padding: 10px 14px; border-top: 1px solid #1a2640; flex-shrink: 0; }
+  .legend-label { font-size: 10px; color: #4a6080; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 5px; }
+  .legend-bar {
+    height: 7px; border-radius: 4px;
+    background: linear-gradient(to right, #2563eb, #22d3ee, #22c55e, #eab308, #ef4444);
+    margin-bottom: 3px;
+  }
+  .legend-ticks { display: flex; justify-content: space-between; font-size: 9px; color: #4a6080; }
+
+  #no-track {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #2a4060; font-size: 14px; pointer-events: none; z-index: 500;
+  }
+
+  /* ── Left selector panel ── */
+  #selector {
+    width: 220px; background: #0d1225; border-right: 1px solid #1e2d4a;
+    display: flex; flex-direction: column; flex-shrink: 0;
+  }
+  #sel-filters {
+    padding: 10px 10px 6px; border-bottom: 1px solid #1a2640; flex-shrink: 0;
+  }
+  #sel-search {
+    width: 100%; background: #0a1020; border: 1px solid #1e3050; color: #c8dff5;
+    padding: 5px 8px; border-radius: 4px; font-size: 12px; margin-bottom: 6px;
+  }
+  #sel-search:focus { outline: none; border-color: #2563ae; }
+  #sel-search::placeholder { color: #2a4060; }
+  .filter-row { display: flex; gap: 4px; margin-bottom: 4px; flex-wrap: wrap; }
+  .filter-btn {
+    background: #0a1020; border: 1px solid #1e3050; color: #4a7090;
+    padding: 3px 8px; border-radius: 3px; font-size: 10px; cursor: pointer;
+    text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap;
+  }
+  .filter-btn.active { background: #1e4d8c; border-color: #2563ae; color: #c8dff5; }
+  .filter-btn:hover { border-color: #2563ae; color: #90b8d8; }
+  #sel-count { font-size: 10px; color: #2a4060; margin-top: 4px; }
+
+  #sel-list { overflow-y: auto; flex: 1; }
+  .sel-item {
+    padding: 7px 10px; cursor: pointer; border-bottom: 1px solid #0d1525;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .sel-item:hover { background: #111e38; }
+  .sel-item.active { background: #0d1e35; border-left: 2px solid #2563ae; }
+  .sel-callsign { font-size: 13px; font-weight: 600; color: #c8dff5; }
+  .sel-meta { font-size: 10px; color: #4a6080; display: flex; gap: 6px; }
+  .sel-ph { font-size: 10px; font-weight: 600; }
+  .sel-ph.climb    { color: #4ade80; }
+  .sel-ph.cruise   { color: #60a5fa; }
+  .sel-ph.descend  { color: #fb923c; }
+  .sel-ph.approach { color: #f87171; }
+  .sel-ph.landed   { color: #6b7280; }
+</style>
+</head>
+<body>
+
+<div id="header">
+  <h1>&#9992; Aircraft Tracker</h1>
+  <div id="search-box">
+    <input id="hex-input" type="text" placeholder="Hex or callsign (e.g. AAL123)" maxlength="10">
+    <button id="track-btn">Track</button>
+    <button id="center-btn" title="Keep aircraft centered on map">⊕ Center</button>
+  </div>
+</div>
+
+<div id="main">
+  <!-- Left aircraft selector -->
+  <div id="selector">
+    <div id="sel-filters">
+      <input id="sel-search" type="text" placeholder="Search callsign / hex…">
+      <div class="filter-row">
+        <button class="filter-btn active" data-filter="type" data-val="all">All</button>
+        <button class="filter-btn" data-filter="type" data-val="IFR">IFR</button>
+        <button class="filter-btn" data-filter="type" data-val="VFR">VFR</button>
+      </div>
+      <div class="filter-row">
+        <button class="filter-btn active" data-filter="phase" data-val="all">All</button>
+        <button class="filter-btn" data-filter="phase" data-val="climb">Climb</button>
+        <button class="filter-btn" data-filter="phase" data-val="cruise">Cruise</button>
+        <button class="filter-btn" data-filter="phase" data-val="descend">Desc</button>
+        <button class="filter-btn" data-filter="phase" data-val="approach">Appr</button>
+      </div>
+      <div class="filter-row">
+        <button class="filter-btn active" data-filter="alt" data-val="all">Any Alt</button>
+        <button class="filter-btn" data-filter="alt" data-val="low">&lt;10k</button>
+        <button class="filter-btn" data-filter="alt" data-val="mid">10-25k</button>
+        <button class="filter-btn" data-filter="alt" data-val="high">&gt;25k</button>
+      </div>
+      <div id="sel-count">Loading…</div>
+    </div>
+    <div id="sel-list"></div>
+  </div>
+
+  <div id="map">
+    <div id="no-track">Select an aircraft from the list</div>
+  </div>
+  <div id="sidebar">
+    <div id="sidebar-scroll">
+      <!-- Identity -->
+      <div class="panel">
+        <div class="panel-title"><span id="status-dot" class="dot-idle"></span>Aircraft</div>
+        <div id="flight-id">—</div>
+        <div id="route-line" style="font-size:12px;color:#6080a0;margin-top:2px;">No aircraft selected</div>
+        <div class="phase-row">
+          <div id="phase-badge" class="ph-cruise" style="display:none"></div>
+          <div id="type-badge" style="display:none"></div>
+        </div>
+      </div>
+
+      <!-- Telemetry -->
+      <div class="panel">
+        <div class="panel-title">Telemetry</div>
+        <div class="stat-grid">
+          <div class="stat"><div class="stat-label">Altitude</div><div class="stat-value" id="s-alt">—<span class="stat-unit">ft</span></div></div>
+          <div class="stat"><div class="stat-label">Speed GS</div><div class="stat-value" id="s-spd">—<span class="stat-unit">kt</span></div></div>
+          <div class="stat"><div class="stat-label">Heading</div><div class="stat-value" id="s-hdg">—<span class="stat-unit">°</span></div></div>
+          <div class="stat"><div class="stat-label">Vert Rate</div><div class="stat-value" id="s-vr">—<span class="stat-unit">fpm</span></div></div>
+          <div class="stat"><div class="stat-label">Dist to Dest</div><div class="stat-value" id="s-dst">—<span class="stat-unit">nm</span></div></div>
+          <div class="stat"><div class="stat-label">Target Alt</div><div class="stat-value" id="s-tgt">—<span class="stat-unit">ft</span></div></div>
+        </div>
+        <div id="next-wpt-row" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #1a2640;">
+          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.08em;color:#4a6080;margin-bottom:6px;">Next Waypoints</div>
+          <div id="next-wpts-list"></div>
+        </div>
+        <div id="trail-info" style="margin-top:6px;">Trail: 0 points</div>
+      </div>
+
+      <!-- Flight Plan -->
+      <div class="panel">
+        <div class="panel-title">Flight Plan</div>
+        <div id="fp-rows"></div>
+      </div>
+
+      <!-- Clearance -->
+      <div class="panel" id="clearance-panel" style="display:none">
+        <div class="panel-title">ATC Clearance</div>
+        <div id="clearance-box"></div>
+      </div>
+
+      <!-- Route -->
+      <div class="panel" id="route-panel" style="display:none">
+        <div class="panel-title">Route String</div>
+        <div id="route-string" style="font-size:11px;color:#8aaecc;font-family:monospace;word-break:break-all;line-height:1.6;"></div>
+      </div>
+    </div>
+
+    <div id="legend">
+      <div class="legend-label">Altitude color scale</div>
+      <div class="legend-bar"></div>
+      <div class="legend-ticks"><span>0</span><span>10k</span><span>20k</span><span>30k</span><span>40k+</span></div>
+    </div>
+  </div>
+
+  <!-- 4th pane: Waypoints -->
+  <div id="wpt-pane">
+    <div id="wpt-pane-header">Waypoints</div>
+    <div id="wpt-pane-scroll">
+      <div id="waypoints-panel" style="display:none;">
+        <div id="waypoints" style="overflow-x:auto;">
+          <table class="wpt-table">
+            <thead><tr>
+              <th>#</th><th>Fix</th><th>Lat</th><th>Lon</th>
+              <th style="text-align:right;">Leg</th><th style="text-align:right;">Brg</th>
+              <th style="text-align:right;">ETA (Z)</th><th>Segment</th>
+            </tr></thead>
+            <tbody id="wpt-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+// ── Map setup ──────────────────────────────────────────────────────────────
+const map = L.map('map', {
+  center: [39, -98],
+  zoom: 8,
+  zoomControl: true,
+  attributionControl: false
+});
+const proxyBase = `${location.protocol}//${location.hostname}:${location.port}/tile`;
+const API_BASE = ``; // same-origin: sim proxies /api/* to Node:3002
+const transparentPx = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+const osmLayer       = L.tileLayer(`${proxyBase}/osm/{z}/{x}/{y}`,   { attribution: '© OpenStreetMap', maxZoom: 18 });
+const cartoLayer     = L.tileLayer(`${proxyBase}/carto/{z}/{x}/{y}`, { attribution: '© OpenStreetMap © CARTO', maxZoom: 19 });
+const arcgisImagery  = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',          { attribution: '© Esri', maxZoom: 18 });
+const faaVfrSect     = L.tileLayer(`${proxyBase}/vfr-sectional/{z}/{x}/{y}`,    { attribution: '© FAA', maxZoom: 12, minZoom: 8, opacity: 0.9, errorTileUrl: transparentPx });
+const faaVfrTerm     = L.tileLayer(`${proxyBase}/vfr-terminal/{z}/{x}/{y}`,     { attribution: '© FAA', maxZoom: 12, minZoom: 8, opacity: 0.9, errorTileUrl: transparentPx });
+const faaIfrLow      = L.tileLayer(`${proxyBase}/ifr-arealow/{z}/{x}/{y}`,      { attribution: '© FAA', maxZoom: 12, minZoom: 8, opacity: 0.9, errorTileUrl: transparentPx });
+const faaIfrHigh     = L.tileLayer(`${proxyBase}/ifr-enroute-high/{z}/{x}/{y}`, { attribution: '© FAA', maxZoom: 12, minZoom: 8, opacity: 0.9, errorTileUrl: transparentPx });
+
+osmLayer.addTo(map);
+faaIfrHigh.addTo(map);
+setTimeout(() => map.invalidateSize(), 0);
+
+L.control.layers(
+  {
+    'OpenStreetMap (local)': osmLayer,
+    'CartoDB Voyager (local)': cartoLayer,
+    'ArcGIS Imagery': arcgisImagery,
+  },
+  {
+    'FAA IFR High': faaIfrHigh,
+    'FAA IFR Low': faaIfrLow,
+    'FAA VFR Sectional': faaVfrSect,
+    'FAA VFR Terminal': faaVfrTerm,
+  }
+).addTo(map);
+
+// ── Heatmap color by altitude ──────────────────────────────────────────────
+function altColor(alt) {
+  // 0–40000 ft mapped to hue 240→0 (blue→red via cyan/green/yellow)
+  const pct = Math.min(1, Math.max(0, alt / 40000));
+  // Use stops: blue(0) cyan(.25) green(.5) yellow(.75) red(1)
+  const stops = [
+    [37,99,235],   // blue
+    [34,211,238],  // cyan
+    [34,197,94],   // green
+    [234,179,8],   // yellow
+    [239,68,68]    // red
+  ];
+  const idx = pct * (stops.length - 1);
+  const lo = Math.floor(idx), hi = Math.min(stops.length-1, lo+1);
+  const t = idx - lo;
+  const c = stops[lo].map((v,i) => Math.round(v + (stops[hi][i]-v)*t));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+
+// ── Selector state ────────────────────────────────────────────────────────
+let allAircraft = [];
+let selFilters = { type: 'all', phase: 'all', alt: 'all' };
+let selSearch = '';
+
+function altBucket(alt) {
+  if (alt == null) return 'low';
+  if (alt < 10000) return 'low';
+  if (alt < 25000) return 'mid';
+  return 'high';
+}
+
+function applyFilters(list) {
+  return list.filter(a => {
+    if (!a.flight && !a.hex) return false;
+    const q = selSearch.toLowerCase();
+    if (q && !(a.flight||'').toLowerCase().includes(q) && !a.hex.includes(q)) return false;
+    if (selFilters.type !== 'all' && a._type !== selFilters.type) return false;
+    if (selFilters.phase !== 'all' && a._phase !== selFilters.phase) return false;
+    if (selFilters.alt !== 'all' && altBucket(a.alt_baro) !== selFilters.alt) return false;
+    return true;
+  });
+}
+
+function renderSelector() {
+  const filtered = applyFilters(allAircraft);
+  document.getElementById('sel-count').textContent =
+    `${filtered.length.toLocaleString()} of ${allAircraft.length.toLocaleString()} aircraft`;
+  const list = document.getElementById('sel-list');
+  list.innerHTML = filtered.slice(0, 300).map(a => {
+    const call = (a.flight||a.hex).trim();
+    const ph = a._phase || '';
+    const alt = a.alt_baro != null ? Math.round(a.alt_baro/100)*100 : null;
+    const spd = a.gs != null ? Math.round(a.gs) : null;
+    const route = a._route || '';
+    const isActive = a.hex === targetHex;
+    return `<div class="sel-item${isActive?' active':''}" data-hex="${a.hex}">
+      <div style="display:flex;justify-content:space-between;align-items:baseline">
+        <span class="sel-callsign">${call}</span>
+        <span class="sel-ph ${ph}">${ph}</span>
+      </div>
+      <div class="sel-meta">
+        ${alt!=null?`<span>${alt.toLocaleString()}ft</span>`:''}
+        ${spd!=null?`<span>${spd}kt</span>`:''}
+        ${route?`<span>${route}</span>`:''}
+      </div>
+    </div>`;
+  }).join('');
+  if (filtered.length > 300) {
+    list.innerHTML += `<div style="padding:8px 10px;font-size:10px;color:#2a4060;">+${filtered.length-300} more — refine filters</div>`;
+  }
+  // Click handlers
+  list.querySelectorAll('.sel-item').forEach(el => {
+    el.addEventListener('click', () => startTracking(el.dataset.hex));
+  });
+}
+
+async function refreshSelector() {
+  try {
+    const r = await fetch(`${API_BASE}/api/aircraft`);
+    const data = await r.json();
+    // We only have basic info here — phase/type come from flightplan cache
+    // Use cached fp data where available
+    allAircraft = data.aircraft
+      .filter(a => a.lat && a.lon)
+      .map(a => ({
+        ...a,
+        _type:  a._type  || (a.squawk === '1200' || a.squawk === '1202' ? 'VFR' : 'IFR'),
+        _phase: a._phase || '',
+        _route: a._route || '',
+      }));
+    // Merge cached fp info
+    allAircraft.forEach(a => {
+      const cached = fpCache[a.hex];
+      if (cached) {
+        a._type  = cached.type  || a._type;
+        a._phase = cached.phase || a._phase;
+        a._route = cached.dep && cached.dst ? `${cached.dep}→${cached.dst}` : a._route;
+      }
+    });
+    renderSelector();
+  } catch(e) {}
+}
+
+const fpCache = {};
+
+// Filter button toggle
+document.querySelectorAll('.filter-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const f = btn.dataset.filter;
+    document.querySelectorAll(`.filter-btn[data-filter="${f}"]`).forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    selFilters[f] = btn.dataset.val;
+    renderSelector();
+  });
+});
+document.getElementById('sel-search').addEventListener('input', e => {
+  selSearch = e.target.value;
+  renderSelector();
+});
+
+// Refresh selector every 5 s
+setInterval(refreshSelector, 5000);
+refreshSelector();
+
+// ── State ──────────────────────────────────────────────────────────────────
+let targetHex = null;
+let trail = [];          // [{lat,lon,alt,ts}]
+let trailLines = [];     // Leaflet polylines
+let acMarker = null;
+let flightPlan = null;
+let wptLayer = null;
+let wptMarkers = [];
+let pollTimer = null;
+const MAX_TRAIL = 1000;
+let autoCenter = true;
+
+const centerBtn = document.getElementById('center-btn');
+centerBtn.classList.toggle('active', autoCenter);
+centerBtn.addEventListener('click', () => {
+  autoCenter = !autoCenter;
+  centerBtn.classList.toggle('active', autoCenter);
+  if (autoCenter && acMarker) {
+    map.setView(acMarker.getLatLng(), map.getZoom(), { animate: true, duration: 0.5 });
+  }
+});
+
+// Plane icon
+function planeIcon(heading, color) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+    <g transform="rotate(${heading},16,16)">
+      <!-- fuselage -->
+      <ellipse cx="16" cy="16" rx="2.2" ry="10" fill="${color}" stroke="#000" stroke-width="0.6"/>
+      <!-- wings -->
+      <path d="M16 13 L3 20 L5 21 L16 17 L27 21 L29 20 Z" fill="${color}" stroke="#000" stroke-width="0.6"/>
+      <!-- tail -->
+      <path d="M16 24 L10 28 L11 29 L16 27 L21 29 L22 28 Z" fill="${color}" stroke="#000" stroke-width="0.6"/>
+    </g>
+  </svg>`;
+  return L.divIcon({
+    html: svg, className: '', iconSize:[32,32], iconAnchor:[16,16]
+  });
+}
+
+// ── Draw trail as colored segments ─────────────────────────────────────────
+function drawTrail() {
+  trailLines.forEach(l => map.removeLayer(l));
+  trailLines = [];
+  for (let i = 1; i < trail.length; i++) {
+    const a = trail[i-1], b = trail[i];
+    const col = altColor((a.alt+b.alt)/2);
+    const opacity = 0.3 + 0.7 * (i / trail.length);
+    const line = L.polyline([[a.lat,a.lon],[b.lat,b.lon]], {
+      color: col, weight: 3, opacity
+    }).addTo(map);
+    trailLines.push(line);
+  }
+}
+
+// ── Draw waypoints from flight plan ───────────────────────────────────────
+function drawWaypoints(fp, currentWptIdx) {
+  if (wptLayer) { map.removeLayer(wptLayer); wptLayer = null; }
+  wptMarkers.forEach(m => map.removeLayer(m));
+  wptMarkers = [];
+  if (!fp || !fp.waypoints || !fp.waypoints.length) return;
+
+  const wpts = fp.waypoints;
+  const toLl = w => Array.isArray(w) ? [w[0], w[1]] : [w.lat, w.lon];
+  const latlngs = wpts.map(toLl).filter(ll => ll[0] != null && ll[1] != null);
+  if (!latlngs.length) return;
+
+  // Route line
+  wptLayer = L.polyline(latlngs, {
+    color: '#1e4d8c', weight: 1.5, opacity: 0.4, dashArray: '4,4'
+  }).addTo(map);
+
+  // Waypoint dots
+  wpts.forEach((w, i) => {
+    const ll = toLl(w);
+    if (ll[0] == null || ll[1] == null) return;
+    const isPassed = i < currentWptIdx;
+    const isCurrent = i === currentWptIdx;
+    const col = isPassed ? '#1e3050' : isCurrent ? '#60a5fa' : '#334455';
+    const r = isCurrent ? 5 : 3;
+    const m = L.circleMarker(ll, {
+      radius: r, color: col, fillColor: col, fillOpacity: 1, weight: 0
+    }).addTo(map);
+    wptMarkers.push(m);
+  });
+}
+
+// ── Render waypoint list in sidebar ───────────────────────────────────────
+function renderWptList(fp, currentWptIdx) {
+  const panel = document.getElementById('waypoints-panel');
+  const tbody = document.getElementById('wpt-tbody');
+  const title = document.getElementById('wpt-pane-header');
+
+  if (!fp) { tbody.innerHTML = ''; panel.style.display = 'none'; return; }
+
+  const sidWpts     = fp.sid_waypoints  || [];
+  const enrouteWpts = fp.waypoints      || [];
+  const starWpts    = fp.star_waypoints || [];
+  const hasSidProc  = !!fp.sid;
+  const hasStarProc = !!fp.star;
+
+  if (!sidWpts.length && !enrouteWpts.length && !starWpts.length) {
+    tbody.innerHTML = ''; panel.style.display = 'none'; return;
+  }
+
+  const allWpts = [
+    ...sidWpts.map(w => ({...w, seg: 'sid'})),
+    ...enrouteWpts.map(w => ({...w, seg: 'enroute'})),
+    ...starWpts.map(w => ({...w, seg: 'star'}))
+  ];
+
+  // ETA: use aircraft position + groundspeed from latest poll
+  const acLat = fp.ac_lat, acLon = fp.ac_lon, acGs = fp.ac_gs || 0;
+  const hasEta = acLat != null && acGs > 50;
+  let closestIdx = 0, closestDist = Infinity;
+  if (hasEta) {
+    allWpts.forEach((w, i) => {
+      const d = distNm(acLat, acLon, w.lat, w.lon);
+      if (d < closestDist) { closestDist = d; closestIdx = i; }
+    });
+  }
+  const cumDist = allWpts.map((w, i) => {
+    if (!hasEta || i < closestIdx) return null;
+    if (i === closestIdx) return distNm(acLat, acLon, w.lat, w.lon);
+    let d = distNm(acLat, acLon, allWpts[closestIdx].lat, allWpts[closestIdx].lon);
+    for (let j = closestIdx; j < i; j++)
+      d += distNm(allWpts[j].lat, allWpts[j].lon, allWpts[j+1].lat, allWpts[j+1].lon);
+    return d;
+  });
+
+  function segHeader(seg, name) {
+    if (seg === 'sid')
+      return `<tr><td colspan="8" style="padding:6px 4px 2px;font-size:0.75em;font-weight:700;letter-spacing:0.08em;color:#38bdf8;border-bottom:1px solid rgba(56,189,248,0.25);">▸ ${name} &nbsp;<span style="font-weight:400;opacity:0.6;">Standard Instrument Departure</span></td></tr>`;
+    if (seg === 'enroute')
+      return `<tr><td colspan="8" style="padding:6px 4px 2px;font-size:0.75em;font-weight:700;letter-spacing:0.08em;color:#4a6080;border-bottom:1px solid rgba(255,255,255,0.08);">▸ ENROUTE</td></tr>`;
+    if (seg === 'star')
+      return `<tr><td colspan="8" style="padding:6px 4px 2px;font-size:0.75em;font-weight:700;letter-spacing:0.08em;color:#eab308;border-bottom:1px solid rgba(210,153,34,0.25);">▸ ${name} &nbsp;<span style="font-weight:400;opacity:0.6;">Standard Terminal Arrival Route</span></td></tr>`;
+    return '';
+  }
+
+  let lastSeg = null;
+  const rowsHtml = allWpts.map((w, i) => {
+    const prevLat = i === 0 ? fp.dep_lat : allWpts[i-1].lat;
+    const prevLon = i === 0 ? fp.dep_lon : allWpts[i-1].lon;
+    const legNm   = distNm(prevLat, prevLon, w.lat, w.lon);
+    const legStr  = legNm < 10 ? legNm.toFixed(1) : Math.round(legNm);
+    const dLon = (w.lon - prevLon) * Math.PI / 180;
+    const f1 = prevLat * Math.PI / 180, f2 = w.lat * Math.PI / 180;
+    const brgDeg = (Math.atan2(Math.sin(dLon)*Math.cos(f2),
+                    Math.cos(f1)*Math.sin(f2)-Math.sin(f1)*Math.cos(f2)*Math.cos(dLon))
+                   * 180/Math.PI + 360) % 360;
+    const brgStr  = Math.round(brgDeg) + '°';
+    const isSid   = w.seg === 'sid', isStar = w.seg === 'star';
+    const isPast  = hasEta && i < closestIdx;
+    const color   = isSid ? '#38bdf8' : isStar ? '#eab308' : '';
+    const bg      = isSid ? 'background:rgba(56,189,248,0.07);' : isStar ? 'background:rgba(234,179,8,0.07);' : '';
+    const segColor= isSid ? '#38bdf8' : isStar ? '#eab308' : '#4a6080';
+    const opacity = isPast ? 'opacity:0.4;' : '';
+    let etaCell = `<td style="color:#2a4060;font-size:0.8em;text-align:right;">—</td>`;
+    if (hasEta && cumDist[i] != null) {
+      const hrs = cumDist[i] / acGs;
+      const etaTime = new Date(Date.now() + hrs * 3600000);
+      const hh = etaTime.getUTCHours().toString().padStart(2,'0');
+      const mm = etaTime.getUTCMinutes().toString().padStart(2,'0');
+      etaCell = `<td style="font-size:0.8em;text-align:right;">${hh}:${mm}z</td>`;
+    }
+    let header = '';
+    if (w.seg !== lastSeg) {
+      if (w.seg === 'enroute' && lastSeg === null && hasSidProc && sidWpts.length === 0)
+        header += segHeader('sid', fp.sid);
+      header += segHeader(w.seg, isSid ? fp.sid : isStar ? fp.star : '');
+      lastSeg = w.seg;
+    }
+    return header + `<tr style="${bg}${opacity}">
+      <td style="color:#2a4060">${i+1}</td>
+      <td style="${color?`color:${color};font-weight:600`:''}">${w.id}</td>
+      <td>${w.lat.toFixed(4)}</td>
+      <td>${w.lon.toFixed(4)}</td>
+      <td style="color:#2a4060;font-size:0.85em;text-align:right;">${legStr} nm</td>
+      <td style="color:#2a4060;font-size:0.85em;text-align:right;">${brgStr}</td>
+      ${etaCell}
+      <td style="color:${segColor};font-size:0.8em;">${isSid?(fp.sid||'SID'):isStar?(fp.star||'STAR'):'En Route'}</td>
+    </tr>`;
+  }).join('');
+
+  const depRow = `<tr style="opacity:0.5;">
+    <td style="color:#2a4060">0</td>
+    <td style="font-weight:700;color:#7ba7d4">${fp.dep||'?'}</td>
+    <td>${(fp.dep_lat||0).toFixed(4)}</td><td>${(fp.dep_lon||0).toFixed(4)}</td>
+    <td style="color:#2a4060;font-size:0.85em;text-align:right;">—</td>
+    <td style="color:#2a4060;font-size:0.85em;text-align:right;">—</td>
+    <td style="color:#2a4060;font-size:0.8em;text-align:right;">—</td>
+    <td style="color:#2a4060;font-size:0.8em;">Origin</td>
+  </tr>`;
+  const lastW = allWpts[allWpts.length-1];
+  const arrLeg = lastW ? Math.round(distNm(lastW.lat, lastW.lon, fp.dst_lat||0, fp.dst_lon||0)) : '—';
+  const arrRow = `<tr style="opacity:0.5;">
+    <td style="color:#2a4060">${allWpts.length+1}</td>
+    <td style="font-weight:700;color:#7ba7d4">${fp.dst||'?'}</td>
+    <td>${(fp.dst_lat||0).toFixed(4)}</td><td>${(fp.dst_lon||0).toFixed(4)}</td>
+    <td style="color:#2a4060;font-size:0.85em;text-align:right;">${arrLeg} nm</td>
+    <td style="color:#2a4060;font-size:0.85em;text-align:right;">—</td>
+    <td style="color:#2a4060;font-size:0.8em;text-align:right;">—</td>
+    <td style="color:#2a4060;font-size:0.8em;">Destination</td>
+  </tr>`;
+
+  tbody.innerHTML = depRow + rowsHtml + arrRow;
+
+  const total  = allWpts.length;
+  const badges = [
+    sidWpts.length  ? `<span style="color:#38bdf8">${sidWpts.length} departure</span>`  : (hasSidProc  ? `<span style="color:#38bdf8">${fp.sid}</span>`  : ''),
+    starWpts.length ? `<span style="color:#d29922">${starWpts.length} arrival</span>`   : (hasStarProc ? `<span style="color:#d29922">${fp.star}</span>` : '')
+  ].filter(Boolean).join(' · ');
+  title.innerHTML = `Waypoints (${total}${badges ? ` · ${badges}` : ''})`;
+
+  panel.style.display = '';
+
+  // Scroll closest fix into view
+  const allRows = tbody.querySelectorAll('tr');
+  const targetRow = allRows[1 + closestIdx]; // +1 for depRow
+  if (targetRow) targetRow.scrollIntoView({ block: 'nearest' });
+}
+
+// ── Distance nm ───────────────────────────────────────────────────────────
+function distNm(lat1,lon1,lat2,lon2) {
+  const R=3440.07, r=x=>x*Math.PI/180;
+  const dLat=r(lat2-lat1), dLon=r(lon2-lon1);
+  const a=Math.sin(dLat/2)**2+Math.cos(r(lat1))*Math.cos(r(lat2))*Math.sin(dLon/2)**2;
+  return R*2*Math.asin(Math.sqrt(a));
+}
+
+// ── Update sidebar stats ──────────────────────────────────────────────────
+function sv(id, val, unit='') {
+  document.getElementById(id).innerHTML = val != null ? `${val}<span class="stat-unit">${unit}</span>` : '—';
+}
+function updateStats(ac, fp) {
+  sv('s-alt', ac.alt_baro!=null ? Math.round(ac.alt_baro).toLocaleString() : null, 'ft');
+  sv('s-spd', ac.gs!=null ? Math.round(ac.gs) : null, 'kt');
+  sv('s-hdg', ac.track!=null ? Math.round(ac.track) : null, '°');
+  const vr = ac.baro_rate;
+  sv('s-vr', vr!=null ? (vr>0?'+':'')+Math.round(vr).toLocaleString() : null, 'fpm');
+  if (fp && fp.dst_lat && ac.lat) {
+    sv('s-dst', Math.round(distNm(ac.lat, ac.lon, fp.dst_lat, fp.dst_lon)), 'nm');
+  } else sv('s-dst', null);
+  sv('s-tgt', fp && fp.target_alt ? Math.round(fp.target_alt).toLocaleString() : null, 'ft');
+
+  // Next waypoint
+  const nwptRow = document.getElementById('next-wpt-row');
+  const allWpts = fp ? [
+    ...(fp.sid_waypoints||[]).map(w=>({...w,seg:'sid'})),
+    ...(fp.waypoints||[]).map(w=>({...w,seg:'enroute'})),
+    ...(fp.star_waypoints||[]).map(w=>({...w,seg:'star'}))
+  ] : [];
+  const nIdx = fp ? (fp.next_wpt_idx ?? 0) : 0;
+  const nw = allWpts[nIdx];
+  const listEl = document.getElementById('next-wpts-list');
+  if (nw && ac.lat != null && ac.gs > 0) {
+    // Accumulate distance from aircraft to each upcoming waypoint
+    let cumNm = 0;
+    let prevLat = ac.lat, prevLon = ac.lon;
+    const rows = allWpts.slice(nIdx, nIdx + 5).map((w, i) => {
+      const segNm = distNm(prevLat, prevLon, w.lat, w.lon);
+      cumNm += segNm;
+      prevLat = w.lat; prevLon = w.lon;
+      const mins = (cumNm / ac.gs) * 60;
+      const etaDate = new Date(Date.now() + mins * 60000);
+      const hh = etaDate.getUTCHours().toString().padStart(2,'0');
+      const mm = etaDate.getUTCMinutes().toString().padStart(2,'0');
+      const ete = mins < 60 ? Math.round(mins)+'m' : Math.floor(mins/60)+'h'+Math.round(mins%60)+'m';
+      const dLon = (w.lon - ac.lon) * Math.PI / 180;
+      const f1 = ac.lat * Math.PI / 180, f2 = w.lat * Math.PI / 180;
+      const brg = i === 0 ? ((Math.atan2(Math.sin(dLon)*Math.cos(f2),
+        Math.cos(f1)*Math.sin(f2)-Math.sin(f1)*Math.cos(f2)*Math.cos(dLon))
+        * 180/Math.PI + 360) % 360) : null;
+      const isSid = w.seg === 'sid', isStar = w.seg === 'star';
+      const col = i === 0 ? '#c8dff5' : '#6080a0';
+      const fixCol = isSid ? '#38bdf8' : isStar ? '#eab308' : col;
+      const brgStr = brg !== null ? `<span style="color:#4a6080;font-size:10px;">${Math.round(brg)}°</span> ` : '';
+      return `<div style="display:flex;justify-content:space-between;align-items:baseline;padding:3px 0;${i===0?'border-bottom:1px solid #1a2640;padding-bottom:5px;margin-bottom:2px':''}">
+        <span style="font-family:monospace;font-weight:${i===0?700:400};color:${fixCol};font-size:${i===0?'13px':'11px'};">${brgStr}${w.id}</span>
+        <span style="font-size:10px;color:#4a6080;text-align:right;">
+          <span style="color:${i===0?'#8aaecc':'#4a6080'};">${cumNm<10?cumNm.toFixed(1):Math.round(cumNm)}nm</span>
+          &nbsp;·&nbsp;ETE <span style="color:${i===0?'#c8dff5':'#6080a0'};">${ete}</span>
+          &nbsp;·&nbsp;<span style="color:${i===0?'#8aaecc':'#4a6080'};">${hh}:${mm}z</span>
+        </span>
+      </div>`;
+    });
+    listEl.innerHTML = rows.join('');
+    nwptRow.style.display = '';
+  } else {
+    nwptRow.style.display = 'none';
+    listEl.innerHTML = '';
+  }
+
+  document.getElementById('trail-info').textContent = `Trail: ${trail.length} pts`;
+}
+
+// ── Render flight plan info panel ─────────────────────────────────────────
+function row(label, val, mono=false) {
+  if (!val && val !== 0) return '';
+  return `<div class="info-row"><span class="info-key">${label}</span><span class="info-val${mono?' mono':''}">${val}</span></div>`;
+}
+function updateFlightPlan(fp, ac) {
+  if (!fp) { document.getElementById('fp-rows').innerHTML = '<div style="color:#2a4060;font-size:12px;">No flight plan</div>'; return; }
+
+  const depTime = fp.dep_time ? new Date(fp.dep_time*1000).toUTCString().slice(17,22)+'Z' : null;
+  document.getElementById('fp-rows').innerHTML = [
+    row('Hex',      fp.hex),
+    row('Squawk',   fp.squawk),
+    row('Dep',      fp.dep),
+    row('Dest',     fp.dst),
+    row('SID',      fp.sid || null),
+    row('SID Alt',  fp.sid_alt ? fp.sid_alt.toLocaleString()+' ft' : null),
+    row('STAR',     fp.star || null),
+    row('STAR Alt', fp.star_alt ? fp.star_alt.toLocaleString()+' ft' : null),
+    row('MSA',      fp.msa ? fp.msa+' ft' : null),
+    row('Runway',   fp.rwy || null),
+    row('Dep Time', depTime),
+    row('Dep Lat',  fp.dep_lat ? fp.dep_lat.toFixed(4) : null),
+    row('Dep Lon',  fp.dep_lon ? fp.dep_lon.toFixed(4) : null),
+    row('Dst Lat',  fp.dst_lat ? fp.dst_lat.toFixed(4) : null),
+    row('Dst Lon',  fp.dst_lon ? fp.dst_lon.toFixed(4) : null),
+  ].join('');
+
+  // Route string
+  if (fp.route_block || fp.route) {
+    document.getElementById('route-string').textContent = fp.route_block || fp.route;
+    document.getElementById('route-panel').style.display = '';
+  } else {
+    document.getElementById('route-panel').style.display = 'none';
+  }
+
+  // Clearance
+  if (fp.clearance) {
+    document.getElementById('clearance-box').textContent = fp.clearance;
+    document.getElementById('clearance-panel').style.display = '';
+  } else {
+    document.getElementById('clearance-panel').style.display = 'none';
+  }
+}
+
+// ── Phase badge ───────────────────────────────────────────────────────────
+function updatePhase(fp) {
+  const badge = document.getElementById('phase-badge');
+  if (!fp || !fp.phase) { badge.style.display = 'none'; return; }
+  const phMap = {
+    climb:    ['ph-climb',   'Climb'],
+    cruise:   ['ph-cruise',  'Cruise'],
+    descend:  ['ph-descend', 'Descend'],
+    approach: ['ph-approach','Approach'],
+    landed:   ['ph-landed',  'Landed'],
+  };
+  const key = fp.phase.toLowerCase();
+  const [cls, label] = phMap[key] || ['ph-cruise', fp.phase];
+  badge.className = `phase-badge ${cls}`;
+  badge.style.display = 'inline-block';
+  badge.textContent = label;
+}
+
+// ── Poll loop ─────────────────────────────────────────────────────────────
+async function poll() {
+  if (!targetHex) return;
+  try {
+    // Fetch aircraft list
+    const r = await fetch(`${API_BASE}/api/aircraft`);
+    const data = await r.json();
+    if (!data.aircraft) return;
+    const ac = data.aircraft.find(a =>
+      a.hex === targetHex ||
+      (a.flight && a.flight.trim().toLowerCase() === targetHex.toLowerCase())
+    );
+
+    if (!ac || !ac.lat) {
+      setStatus('lost');
+      return;
+    }
+
+    // Lock onto hex once found (hex is always lowercase from sim)
+    targetHex = ac.hex;
+
+    setStatus('tracking');
+
+    // Append trail point
+    const pt = { lat: ac.lat, lon: ac.lon, alt: ac.alt_baro || 0 };
+    if (!trail.length || trail[trail.length-1].lat !== pt.lat || trail[trail.length-1].lon !== pt.lon) {
+      trail.push(pt);
+      if (trail.length > MAX_TRAIL) trail.shift();
+    }
+    drawTrail();
+
+    // Move/create marker
+    const color = altColor(pt.alt);
+    if (!acMarker) {
+      acMarker = L.marker([ac.lat, ac.lon], { icon: planeIcon(ac.track||0, color) }).addTo(map);
+    } else {
+      acMarker.setLatLng([ac.lat, ac.lon]);
+      acMarker.setIcon(planeIcon(ac.track||0, color));
+    }
+
+    // Fetch flight plan
+    try {
+      const fpr = await fetch(`${API_BASE}/api/flightplan/hex/${ac.hex}`);
+      flightPlan = await fpr.json();
+      fpCache[ac.hex] = flightPlan;
+      // Update selector row with enriched data
+      const sa = allAircraft.find(a => a.hex === ac.hex);
+      if (sa) {
+        sa._type  = flightPlan.type  || sa._type;
+        sa._phase = flightPlan.phase || sa._phase;
+        sa._route = flightPlan.dep && flightPlan.dst ? `${flightPlan.dep}→${flightPlan.dst}` : sa._route;
+      }
+    } catch(e) { console.error('fp fetch error:', e); flightPlan = null; }
+    if (flightPlan) { flightPlan.ac_lat = ac.lat; flightPlan.ac_lon = ac.lon; flightPlan.ac_gs = ac.gs; }
+    renderSelector();
+
+    // Sidebar
+    document.getElementById('flight-id').textContent = (ac.flight||ac.hex).trim();
+    if (flightPlan) {
+      document.getElementById('route-line').textContent =
+        `${flightPlan.dep||'???'} → ${flightPlan.dst||'???'}`;
+    } else {
+      document.getElementById('route-line').textContent = ac.hex;
+    }
+    updatePhase(flightPlan);
+    // Type badge
+    const tb = document.getElementById('type-badge');
+    if (flightPlan && flightPlan.type) {
+      tb.textContent = flightPlan.type;
+      tb.style.display = 'inline-block';
+    } else tb.style.display = 'none';
+
+    updateStats(ac, flightPlan);
+    updateFlightPlan(flightPlan, ac);
+
+    const wptIdx = flightPlan ? (flightPlan.next_wpt_idx ?? flightPlan.wpt_idx ?? 0) : 0;
+    drawWaypoints(flightPlan, wptIdx);
+    renderWptList(flightPlan, wptIdx);
+
+    // Keep map centered on aircraft if autoCenter is on
+    if (autoCenter) {
+      map.setView([ac.lat, ac.lon], trail.length <= 2 ? 8 : map.getZoom(), { animate: true, duration: 1 });
+    }
+
+  } catch(e) {
+    console.error('poll error:', e);
+    setStatus('lost');
+  }
+}
+
+function setStatus(state) {
+  const dot = document.getElementById('status-dot');
+  dot.className = `dot-${state}`;
+}
+
+function startTracking(query) {
+  // Clear old state
+  trail = [];
+  trailLines.forEach(l => map.removeLayer(l)); trailLines = [];
+  if (acMarker) { map.removeLayer(acMarker); acMarker = null; }
+  if (wptLayer) { map.removeLayer(wptLayer); wptLayer = null; }
+  wptMarkers.forEach(m => map.removeLayer(m)); wptMarkers = [];
+  const wptTbody = document.getElementById('wpt-tbody');
+  if (wptTbody) wptTbody.innerHTML = '';
+  document.getElementById('waypoints-panel').style.display = 'none';
+  document.getElementById('no-track').style.display = 'none';
+
+  targetHex = query.trim().toLowerCase();
+  setStatus('searching');
+  document.getElementById('flight-id').textContent = targetHex;
+  document.getElementById('route-line').textContent = 'Searching…';
+
+  if (pollTimer) clearInterval(pollTimer);
+  poll();
+  pollTimer = setInterval(poll, 2000);
+}
+
+// ── UI events ─────────────────────────────────────────────────────────────
+document.getElementById('track-btn').addEventListener('click', () => {
+  const v = document.getElementById('hex-input').value.trim();
+  if (v) startTracking(v);
+});
+document.getElementById('hex-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    const v = e.target.value.trim();
+    if (v) startTracking(v);
+  }
+});
+
+// Auto-start if hash set
+const hash = location.hash.replace('#','');
+if (hash) {
+  document.getElementById('hex-input').value = hash;
+  startTracking(hash);
+}
+</script>
+</body>
+</html>

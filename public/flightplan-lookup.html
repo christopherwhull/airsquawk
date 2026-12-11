@@ -567,6 +567,12 @@ function renderFlightplan(fp) {
       <div id="flight-info-block"></div>
       <div class="route-string">${fp.route_block || fp.route}</div>
       <div style="margin-top:8px;display:flex;gap:16px;flex-wrap:wrap;">
+        ${fp.hex ? `<a href="/tracker#${encodeURIComponent(fp.hex)}"
+           target="_blank" rel="noopener"
+           style="font-size:0.75rem;color:var(--accent);text-decoration:none;opacity:0.8;"
+           onmouseover="this.style.opacity='1'" onmouseout="this.style.opacity='0.8'">
+          ↗ Track ${(fp.flight || '').trim() || fp.hex} live
+        </a>` : ''}
         <a href="https://www.flightaware.com/analysis/route.rvt?origin=${fp.dep}&destination=${fp.dst}"
            target="_blank" rel="noopener"
            style="font-size:0.75rem;color:var(--accent);text-decoration:none;opacity:0.8;"

@@ -125,7 +125,8 @@ Example:
 Below are commonly-used server API endpoints you may ask the AI to change or use in tests. Include the HTTP method, required query parameters, and a short description when asking the AI to modify or consume them.
 
 - `GET /api/heatmap-data?hours=<n>`: returns 1nm grid heatmap cells for the past `<n>` hours. Response: `{ grid: [ { lat_min, lat_max, lon_min, lon_max, count }, ... ] }`.
-- `GET /api/positions?hours=<n>`: returns recent positions (used by live marker layer). Optional `hours` limits lookback.
+- `GET /api/positions?hours=<n>`: returns recent positions. Optional `hours` limits lookback. `?live=1&recentSec=120&trail=3` returns only aircraft seen recently, each with its last few points (used by the v1 heatmap's live markers).
+- API v2 (`lib/api-v2.js`, version 2.0.0, `X-API-Version` header): `GET /api/v2`, `GET /api/v2/live`, `GET /api/v2/heatmap?hours=<n>` (flat `cells` array), `GET /api/v2/track/:hex?minutes=<n>` (flat `points` array), plus the socket.io namespace `/v2`. That namespace sends `snapshot` on connect and per-field `delta` frames each tick, and the client can send `resync`. See `wiki/API.md`. Used by `/heatmap-v2`.
 - `GET /api/position-timeseries-live?minutes=<n>&resolution=<m>`: returns time-bucketed position counts and aircraft lists for the recent minutes window.
 - `GET /api/track?hex=<hex>&minutes=<n>`: returns recent track points for an aircraft hex; useful for drawing tails. Response: `{ track: [ { lat, lon, alt, timestamp }, ... ] }`.
 - `GET /api/flights?...`: flights listing and filters (see `/api/flights` in server code). Individual `flight` endpoints exist for per-aircraft details.
