@@ -912,6 +912,47 @@ def _pick_star_for_wind(icao: str, dst_lat: float, dst_lon: float) -> str:
             best_name = proc["name"]
     return best_name
 
+STAR_TIE_NM = 10.0   # detours this close count as equal; the wind decides
+
+
+def _pick_star_by_direction(icao: str, dst_lat: float, dst_lon: float,
+                            from_lat: float, from_lon: float):
+    """(STAR, transition) for an arrival coming from (from_lat, from_lon): of the
+    open STARs serving the runways in use, the entry (first fix of a transition,
+    or of the common route) that adds the least distance to the trip
+    from -> entry -> airport. Near-ties go to the STAR that best fits the wind.
+    Transition is None when the common route is the best entry."""
+    procs = _usable_stars(icao)
+    if not procs:
+        return None, None
+    direct = _haversine_nm(from_lat, from_lon, dst_lat, dst_lon)
+    wind_from = _prevailing_wind(dst_lat, dst_lon)
+    cands = []   # (detour nm, wind misfit deg, name, transition)
+    for proc in procs:
+        common = proc.get("waypoints", [])
+        entries = [(tid, w[0]) for tid, w in (proc.get("transition_routes") or {}).items() if w]
+        if common:
+            entries.append((None, common[0]))
+        if not entries:
+            continue
+        last = common[-1] if common else None
+        if last:
+            fit = abs(_bearing(last["lat"], last["lon"], dst_lat, dst_lon) - wind_from) % 360
+            fit = min(fit, 360 - fit)
+        else:
+            fit = 180.0
+        for tid, e in entries:
+            detour = (_haversine_nm(from_lat, from_lon, e["lat"], e["lon"])
+                      + _haversine_nm(e["lat"], e["lon"], dst_lat, dst_lon) - direct)
+            cands.append((detour, fit, proc["name"], tid))
+    if not cands:
+        return _pick_star_for_wind(icao, dst_lat, dst_lon), None
+    best = min(c[0] for c in cands)
+    near = [c for c in cands if c[0] <= best + STAR_TIE_NM]
+    c = min(near, key=lambda c: (c[1], c[0]))
+    return c[2], c[3]
+
+
 def _load_airports():
     with open(AIRPORTS_JSON, encoding="utf-8") as fh:
         data = json.load(fh)
@@ -1511,10 +1552,11 @@ class IFRFlight:
         ref_lon = first_wpt["lon"] if first_wpt else self.dst_lon
         self.sid, self.sid_trans = _pick_procedure(self.dep_name, wpt_ids[:3], "sids",
                                                     ref_lat=ref_lat, ref_lon=ref_lon)
-        self.star = _pick_star_for_wind(self.dst_name, self.dst_lat, self.dst_lon)
-        # Derive star_trans: first enroute wpt that is a STAR transition
-        star_trans_list = _proc_transitions(self.dst_name, self.star, "stars") if self.star else []
-        self.star_trans = next((f for f in wpt_ids if f in star_trans_list), None)
+        # STAR and transition by the direction the flight arrives from: the
+        # last enroute fix (or the departure airport when there is no route)
+        last = self.waypoints[-1] if self.waypoints else (self.dep_lat, self.dep_lon)
+        self.star, self.star_trans = _pick_star_by_direction(self.dst_name, self.dst_lat, self.dst_lon,
+                                                             last[0], last[1])
         if _has_generated_procs(self.dst_name):
             # Simulated STARs: the one whose entry faces where the flight comes from
             last = self.waypoints[-1] if self.waypoints else (self.dep_lat, self.dep_lon)
@@ -1579,8 +1621,21 @@ class IFRFlight:
 
     def repair_flightplan(self):
         """Re-apply STAR and waypoint sanity fixes to a flight loaded from state."""
-        # Re-assign STAR by wind if not already set or if no STAR waypoints follow
-        new_star = _pick_star_for_wind(self.dst_name, self.dst_lat, self.dst_lon)
+        # Take the old STAR's fixes out of the route, then re-pick the STAR and
+        # transition by the direction the flight now comes from
+        old_sw = _star_waypoints_full(self.dst_name, getattr(self, "star", None),
+                                      getattr(self, "star_trans", None),
+                                      self.dst_lat, self.dst_lon) if getattr(self, "star", None) else []
+        old_pts = {(round(w["lat"], 5), round(w["lon"], 5)) for w in old_sw}
+        if old_pts:
+            ahead = self.waypoints[self.wpt_idx:]
+            kept = [w for w in ahead if (round(w[0], 5), round(w[1], 5)) not in old_pts]
+            if len(kept) != len(ahead):
+                self.waypoints = self.waypoints[:self.wpt_idx] + kept
+        enroute = self.waypoints[self.wpt_idx:]
+        frm = enroute[-1] if enroute else (self.lat, self.lon)
+        new_star, self.star_trans = _pick_star_by_direction(self.dst_name, self.dst_lat, self.dst_lon,
+                                                            frm[0], frm[1])
         if _has_generated_procs(self.dst_name):
             names = {p["name"] for p in SIDS_STARS[self.dst_name].get("stars", [])}
             if getattr(self, "star", None) in names and getattr(self, "star_trans", None):
@@ -2156,8 +2211,12 @@ class IFRFlight:
                                             ref_lat=ref_lat, ref_lon=ref_lon)
         obj.sid       = d.get("sid")  or _sid
         obj.sid_trans = d.get("sid_trans") or _sid_trans
-        obj.star      = d.get("star") or _pick_star_for_wind(obj.dst_name, obj.dst_lat, obj.dst_lon)
-        obj.star_trans= d.get("star_trans")
+        if d.get("star"):
+            obj.star, obj.star_trans = d.get("star"), d.get("star_trans")
+        else:
+            obj.star, obj.star_trans = _pick_star_by_direction(
+                obj.dst_name, obj.dst_lat, obj.dst_lon,
+                d.get("lat", obj.dep_lat), d.get("lon", obj.dep_lon))
         if _has_generated_procs(obj.dst_name) and not (d.get("star") and d.get("star_trans")):
             obj.star, obj.star_trans = _pick_generated_star(obj.dst_name, obj.dep_lat, obj.dep_lon)
         # Append STAR waypoints if they haven't already been baked in
