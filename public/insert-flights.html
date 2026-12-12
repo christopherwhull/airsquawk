@@ -112,6 +112,15 @@
   .st-closed { color: var(--red); font-weight: 700; font-size: 0.8rem; }
   .land-tag { font-size: 0.72rem; color: var(--green); background: rgba(63,185,80,0.12); padding: 2px 6px; border-radius: 4px; font-weight: 700; }
   .land-tag.alt { color: var(--yellow); background: rgba(210,153,34,0.14); }
+  .land-tag.dep { color: #58a6ff; background: rgba(88,166,255,0.14); }
+  .sp-box { background: rgba(88,166,255,0.07); border: 1px solid rgba(88,166,255,0.25); border-radius: 6px; padding: 8px 10px; margin-bottom: 12px; }
+  .sp-now { font-size: 0.85rem; margin-bottom: 6px; }
+  .sp-set { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .sp-set input { width: 80px; }
+  .sp-set select, .sp-set input { font-size: 0.8rem; padding: 3px 6px; }
+  #sp-msg .msg { margin-top: 6px; }
+  .move-arr { display: inline-flex; gap: 4px; align-items: center; margin: 0 8px 2px 2px; }
+  .move-arr select { font-size: 0.75rem; padding: 2px 4px; }
   .why { color: var(--muted); font-size: 0.75rem; }
   .btn-close { background: transparent; color: var(--red); border: 1px solid rgba(248,81,73,0.5); padding: 4px 12px; font-size: 0.78rem; }
   .btn-close:hover { background: rgba(248,81,73,0.12); }
@@ -123,6 +132,17 @@
   .btn-appr:hover { background: rgba(232,121,249,0.12); }
   .btn-appr.on { background: rgba(232,121,249,0.18); font-weight: 700; }
   .appr-note { background: rgba(232,121,249,0.10); padding: 8px 10px; border-radius: 6px; font-size: 0.85rem; margin-bottom: 10px; }
+  .star-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 16px 0 6px; }
+  .star-head h3 { margin: 0; font-size: 0.9rem; }
+  .star-head label { font-size: 0.75rem; color: var(--muted); cursor: pointer; }
+  .stt td { border-bottom: 1px solid rgba(48,54,61,0.5); padding: 6px; font-size: 0.82rem; }
+  .stt .nm { font-weight: 700; letter-spacing: 0.04em; }
+  .stt tr.off td { opacity: 0.55; }
+  .stt tr.off td.r { opacity: 1; }
+  .rw-chip { font-size: 0.7rem; padding: 1px 5px; border-radius: 4px; margin: 0 3px 2px 0; display: inline-block;
+             color: var(--muted); border: 1px solid rgba(139,148,158,0.35); }
+  .rw-chip.use { color: var(--green); border-color: rgba(63,185,80,0.5); background: rgba(63,185,80,0.10); font-weight: 700; }
+  .stt button:disabled { opacity: 0.4; cursor: default; }
   .apt-closed { background: rgba(248,81,73,0.12); color: var(--red); padding: 8px 10px; border-radius: 6px; font-weight: 600; font-size: 0.85rem; margin-bottom: 10px; }
 </style>
 </head>
@@ -189,6 +209,26 @@
     </div>
     <div class="card" id="rw-card" style="display:none">
       <h2>Runways</h2>
+      <div class="sp-box" id="sp-box">
+        <div class="sp-now"><b>Landing spacing</b> <span id="sp-now" class="why">loading…</span></div>
+        <div class="sp-set">
+          <input id="sp-val" type="number" min="1.5" max="600" step="0.5" aria-label="Spacing value">
+          <select id="sp-mode" aria-label="Spacing unit"><option value="nm">nm</option><option value="seconds">seconds</option></select>
+          <button id="sp-go" class="btn-appr">Set</button>
+          <span id="sp-hint" class="why"></span>
+        </div>
+        <div id="sp-msg"></div>
+        <div class="sp-now" style="margin-top:10px"><b>Approach speeds</b> <span id="spd-now" class="why">loading…</span></div>
+        <div class="sp-set">
+          <label class="why" for="spd-min">ILS min</label><input id="spd-min" type="number" min="120" max="250" step="5">
+          <label class="why" for="spd-max">ILS max</label><input id="spd-max" type="number" min="140" max="250" step="5">
+          <label class="why" for="spd-land">Landing</label><input id="spd-land" type="number" min="100" max="200" step="5">
+          <span class="why">kt</span>
+          <button id="spd-go" class="btn-appr">Set</button>
+        </div>
+        <div id="spd-hint" class="why" style="margin-top:4px"></div>
+        <div id="spd-msg"></div>
+      </div>
       <div class="rw-reason"><label class="f" for="rw-reason">Reason for the next change (optional)</label>
         <input id="rw-reason" maxlength="120" placeholder="e.g. snow removal, disabled aircraft" style="width:100%"></div>
       <div id="rw-list"></div>
@@ -198,6 +238,14 @@
         another open approach. Both ends of one runway can't be in use at once. Closing a runway closes both ends. Aircraft on its approach go around, and arrivals vectored
         to it move to an open runway. If every landing runway is closed the airport lands on the best open runway
         into the wind; with no runway open, arrivals hold and departures wait.</p>
+      <p class="hint">↪ Move: pick another arrival runway next to ■ Stop to cancel every arrival clearance for that
+        runway and re-clear those aircraft to the one you picked. Aircraft vectoring or holding switch straight
+        away; any already on its localizer break off (a go-around) and rejoin the new runway. The old runway stops
+        taking arrivals, so open runways that face the same way become departure runways.</p>
+      <p class="hint">STARs: the list shows the published arrivals whose runway transitions serve a runway in use (green
+        chips; "B" means every runway with that number). Close STAR stops it being given to new arrivals; flights
+        already on it keep flying it. The last open STAR for the runways in use can't be closed. Open or stop an
+        approach and the list follows the new runways.</p>
     </div>
   </section>
 </main>
@@ -394,7 +442,8 @@ function renderLoad(d) {
     const demandCls = cap && d.demand_next_hr > cap ? 'bad' : cap && d.demand_next_hr > cap * 0.8 ? 'warn' : '';
     const nRwy = d.runways.length;
     const capNote = cap
-        ? `Capacity: ${nRwy} runway${nRwy === 1 ? '' : 's'} × ${Math.round(cap / nRwy)} landings/hr (90 s apart). ` +
+        ? `Capacity: ${nRwy} runway${nRwy === 1 ? '' : 's'} × ${Math.round(cap / nRwy)} landings/hr (` +
+          (d.spacing ? (d.spacing.mode === 'nm' ? `${d.spacing.value} nm ≈ ${Math.round(d.spacing.sep_s)} s apart` : `${Math.round(d.spacing.sep_s)} s apart`) : '90 s apart') + '). ' +
           (pendingAdd ? `Striped = the ${pendingAdd} you're about to add (if they all arrive inside the hour).` : '')
         : 'No runway data: arrivals descend straight to the field with no spacing.';
     const phases = ['approach', 'descend', 'go_around', 'cruise', 'climb'].filter(p => ph[p])
@@ -513,14 +562,17 @@ function renderDiagram(d) {
 
 // ---------------------------------------------------------------- runways
 // Small "avg gap" chip: last hour's mean time between landings on a runway.
-// Green at or above the 90 s standard, orange 60-89 s, red under 60 s.
+// Green at or above the spacing in force (90 s by default), orange down to
+// two thirds of it, red below that.
+const sepS = () => Math.round((lastLoad && lastLoad.spacing && lastLoad.spacing.sep_s) || 90);
 function gapTag(g) {
     if (!g) return '';
-    const cls = g.avg_s >= 90 ? 'ok' : g.avg_s >= 60 ? 'warn' : 'bad';
+    const sep = sepS();
+    const cls = g.avg_s >= sep ? 'ok' : g.avg_s >= sep * 2 / 3 ? 'warn' : 'bad';
     const m = Math.floor(g.avg_s / 60), s = g.avg_s % 60;
     const txt = m ? `${m}m${String(s).padStart(2, '0')}s` : `${s}s`;
     return `<span class="gap ${cls}" title="Average gap between landings, last hour: ${g.avg_s} s over ${g.n} gaps. ` +
-        `Shortest ${g.min_s} s; ${g.under_90} under 90 s.">⏱ ${txt}</span>`;
+        `Shortest ${g.min_s} s; ${g.under_sep ?? g.under_90} under the ${sep} s spacing.">⏱ ${txt}</span>`;
 }
 let rwBusy = false;
 function renderRunways(d) {
@@ -532,6 +584,8 @@ function renderRunways(d) {
         if (r.landing_end) {
             const alt = r.landing_end !== r.normal_landing_end;
             land = `<span class="land-tag${alt ? ' alt' : ''}" title="${alt ? 'In use instead of the normal landing runway' : 'Landing runway'}">landing ${esc(r.landing_end)}</span>`;
+        } else if (r.departure_end) {
+            land = `<span class="land-tag dep" title="No arrivals: departures take off here first, one a minute">departures ${esc(r.departure_end)}</span>`;
         } else if (r.normal_landing_end) {
             land = `<span class="why">normally landing ${esc(r.normal_landing_end)}</span>`;
         }
@@ -544,8 +598,16 @@ function renderRunways(d) {
             : `<button class="btn-close" data-rw="${esc(r.ends[0])}" data-act="close">Close runway</button>`;
         const appr = r.ends.map(e => {
             const crs = r.end_crs && r.end_crs[e] != null ? ` <span class="why">${r.end_crs[e]}°</span>` : '';
-            if (r.landing_end === e)
-                return `<button class="btn-appr on" data-rw="${esc(e)}" data-act="approach_off" title="Stop arrivals to ${esc(e)}">■ Stop ${esc(e)}${crs}</button>`;
+            if (r.landing_end === e) {
+                const others = (st.landing_rwys || []).filter(x => x !== e);
+                const move = others.length
+                    ? `<span class="move-arr"><select data-move-from="${esc(e)}" aria-label="Runway to move ${esc(e)} arrivals to">
+                         <option value="">Move ${esc(e)} arrivals to…</option>${others.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}
+                       </select><button class="btn-appr" data-rw="${esc(e)}" data-act="approach_move" disabled
+                         title="Cancel arrival clearances for ${esc(e)} and re-clear every ${esc(e)} arrival to the chosen runway">↪ Move</button></span>`
+                    : '';
+                return `<button class="btn-appr on" data-rw="${esc(e)}" data-act="approach_off" title="Stop arrivals to ${esc(e)}">■ Stop ${esc(e)}${crs}</button>${move}`;
+            }
             const blocked = r.landing_end && r.landing_end !== e;
             return `<button class="btn-appr" data-rw="${esc(e)}" data-act="approach_on" ${blocked ? 'disabled' : ''}
                 title="${blocked ? 'Stop the ' + esc(r.landing_end) + ' approach first (same runway, opposite direction)' : 'Open an ILS approach to ' + esc(e) + (r.closed ? ' (also opens the runway)' : '')}">▶ Approach ${esc(e)}${crs}</button>`;
@@ -559,21 +621,75 @@ function renderRunways(d) {
             (normally ${esc((st.normal_landing_rwys || []).join(', ') || '—')}).
             <button class="btn-appr" data-rw="" data-act="approach_reset">Reset to normal</button></div>` : '';
     $('rw-list').innerHTML = (st.airport_closed ? '<div class="apt-closed">All runways closed: arrivals are holding and departures are waiting.</div>' : '') +
-        custom + `<table class="rwt"><tbody>${rows}</tbody></table>`;
+        custom + `<table class="rwt"><tbody>${rows}</tbody></table>` + renderStars(st);
 }
 
-async function runwayCommand(rw, action) {
+// ---------------------------------------------------------------- STARs
+// Published STARs, filtered to those whose runway transitions serve a runway
+// in use (a STAR that names no runways serves them all). "Show all" lists
+// the rest; closed STARs always show, so they can be reopened.
+let starsShowAll = false;
+function renderStars(st) {
+    const s = st.stars;
+    if (!s || !s.list.length) return '';
+    const inUse = new Set(st.landing_rwys || []);
+    const rows = s.list.filter(x => starsShowAll || x.closed || x.serves_in_use.length);
+    const hidden = s.list.length - rows.length;
+    const chip = r => {
+        const num = r.replace(/[LCRB]$/, '');
+        const use = r.endsWith('B') ? [...inUse].some(u => u.replace(/[LCR]$/, '') === num) : inUse.has(r);
+        return `<span class="rw-chip${use ? ' use' : ''}" title="${r.endsWith('B') ? 'Every runway ' + esc(num) : 'Runway ' + esc(r)}${use ? ' (in use)' : ''}">${esc(r)}</span>`;
+    };
+    const body = rows.map(x => {
+        const rw = x.runways.length ? x.runways.map(chip).join('') : '<span class="why">all runways (none named)</span>';
+        const since = x.since ? new Date(x.since * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+        const status = x.closed
+            ? `<span class="st-closed">CLOSED</span> <span class="why">since ${esc(since)}${x.reason ? ' · ' + esc(x.reason) : ''}</span>`
+            : x.serves_in_use.length ? '<span class="st-open">Open</span>'
+            : '<span class="why">Open · serves no runway in use</span>';
+        const btn = x.closed
+            ? `<button class="btn-open" data-star="${esc(x.name)}" data-act="star_open">Open STAR</button>`
+            : `<button class="btn-close" data-star="${esc(x.name)}" data-act="star_close">Close STAR</button>`;
+        const fl = x.flights ? `<span class="why">${x.flights} on it</span>` : '';
+        return `<tr class="${x.closed || !x.serves_in_use.length ? 'off' : ''}"><td class="nm">${esc(x.name)}<div>${fl}</div></td>
+            <td>${rw}</td><td>${status}</td><td class="r">${btn}</td></tr>`;
+    }).join('');
+    const nOpen = s.list.filter(x => !x.closed && x.serves_in_use.length).length;
+    return `<div class="star-head"><h3>${s.generated ? 'Arrival routes (simulated, not published)' : 'Published STARs'}
+            <span class="why">· ${nOpen} open for ${esc([...inUse].join(', ') || 'no runway')}</span></h3>
+        <label><input type="checkbox" id="stars-all" ${starsShowAll ? 'checked' : ''}> Show all ${s.list.length}${hidden ? ` (${hidden} hidden)` : ''}</label></div>
+        <table class="stt"><tbody>${body || '<tr><td class="why">No STAR serves the runways in use.</td></tr>'}</tbody></table>`;
+}
+
+async function runwayCommand(rw, action, star, to) {
     if (!loadFor) return;
     rwBusy = true;
-    $('rw-list').querySelectorAll('button').forEach(b => b.disabled = true);
+    $('rw-list').querySelectorAll('button, select').forEach(b => b.disabled = true);
     $('rw-msg').innerHTML = '';
     try {
         const res = await fetch('/api/sim/runways', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ airport: loadFor, runway: rw, action, reason: $('rw-reason').value.trim() })
+            body: JSON.stringify({ airport: loadFor, runway: rw, star, to, action, reason: $('rw-reason').value.trim() })
         });
         const d = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
         if (!res.ok || d.error) throw new Error(d.detail || d.error || `HTTP ${res.status}`);
+        if (action === 'approach_move') {
+            const list = a => a.slice(0, 8).map(esc).join(', ') + (a.length > 8 ? ` and ${a.length - 8} more` : '');
+            $('rw-msg').innerHTML = `<div class="msg ok">Cancelled arrival clearances for ${esc(rw)}: ` +
+                `${d.moved.length} re-cleared to ${esc(d.to)}${d.moved.length ? ' (' + list(d.moved) + ')' : ''}` +
+                `${d.broke_off.length ? `; ${d.broke_off.length} on the ${esc(rw)} localizer broke off and will rejoin ${esc(d.to)} (${list(d.broke_off)})` : ''}. ` +
+                `${esc(rw)} no longer takes arrivals; landing on ${esc(d.landing_rwys.join(', '))}.</div>`;
+            $('rw-reason').value = '';
+            return;
+        }
+        if (star) {
+            const open = d.stars.list.filter(x => !x.closed && x.serves_in_use.length).map(x => x.name);
+            $('rw-msg').innerHTML = `<div class="msg ok">${action === 'star_close' ? 'Closed' : 'Opened'} ${esc(star)} for new arrivals` +
+                `${action === 'star_close' ? ' (flights already on it keep flying it)' : ''}. ` +
+                `Open STARs for the runways in use: ${esc(open.join(', ') || 'none')}.${d.changed ? '' : ' (No change.)'}</div>`;
+            $('rw-reason').value = '';
+            return;
+        }
         const lr = d.landing_rwys.length ? d.landing_rwys.join(', ') : 'none (airport closed)';
         const verb = { close: `Closed ${rw}`, open: `Opened ${rw}`, approach_on: `Opened the ${rw} approach`,
                        approach_off: `Stopped the ${rw} approach`, approach_reset: 'Approaches reset to normal' }[action];
@@ -591,8 +707,168 @@ async function runwayCommand(rw, action) {
 }
 $('rw-list').addEventListener('click', e => {
     const b = e.target.closest('button[data-act]');
-    if (b && !b.disabled) runwayCommand(b.dataset.rw, b.dataset.act);
+    if (!b || b.disabled) return;
+    const to = b.dataset.act === 'approach_move' ? b.parentElement.querySelector('select').value : undefined;
+    runwayCommand(b.dataset.rw, b.dataset.act, b.dataset.star, to);
 });
+// Picking a target runway arms its Move button; hold off refreshes meanwhile
+$('rw-list').addEventListener('focusin', e => { if (e.target.matches('select[data-move-from]')) rwBusy = true; });
+$('rw-list').addEventListener('focusout', e => {
+    if (e.target.matches('select[data-move-from]') && !e.target.value) rwBusy = false;
+});
+$('rw-list').addEventListener('change', e => {
+    if (e.target.matches('select[data-move-from]')) {
+        e.target.parentElement.querySelector('button').disabled = !e.target.value;
+        rwBusy = !!e.target.value;
+        return;
+    }
+    if (e.target.id !== 'stars-all') return;
+    starsShowAll = e.target.checked;
+    if (lastLoad) renderRunways(lastLoad);
+});
+
+// ---------------------------------------------------------------- spacing
+// Landing spacing for every runway, in seconds or miles on final
+// (GET/POST /api/sim/spacing). Miles convert at the approach speeds:
+// 200 kt beyond 3 nm, 160 kt inside.
+let spacing = null, spEditing = false;
+const apKt = () => ({ near: (spacing && spacing.approach_speeds_kt && spacing.approach_speeds_kt.inside_3nm) || 160,
+                      far: (spacing && spacing.approach_speeds_kt && spacing.approach_speeds_kt.beyond_3nm) || 200 });
+function spSeconds(mode, v) {
+    if (!(v > 0)) return null;
+    const k = apKt();
+    return mode === 'seconds' ? v : Math.min(v, 3) / k.near * 3600 + Math.max(v - 3, 0) / k.far * 3600;
+}
+function spPreview() {
+    const mode = $('sp-mode').value, v = parseFloat($('sp-val').value);
+    const lim = spacing && spacing.limits ? spacing.limits[mode] : (mode === 'nm' ? [1.5, 15] : [30, 600]);
+    const s = spSeconds(mode, v);
+    if (s == null) { $('sp-hint').textContent = ''; return; }
+    const bad = v < lim[0] || v > lim[1];
+    $('sp-hint').textContent = bad ? `allowed ${lim[0]}–${lim[1]} ${mode}`
+        : `= ${Math.round(s)} s · ${(3600 / s).toFixed(0)} landings/hr per runway`;
+    $('sp-go').disabled = bad;
+}
+function renderSpacing(sp) {
+    spacing = sp;
+    if (!sp) { $('sp-now').textContent = 'not available (restart the simulator to load spacing support)'; return; }
+    const main = sp.mode === 'nm' ? `${sp.value} nm (≈ ${Math.round(sp.sep_s)} s)` : `${Math.round(sp.sep_s)} s (≈ ${sp.nm_equivalent} nm)`;
+    $('sp-now').textContent = `${main} · ${sp.landings_per_hr_per_runway} landings/hr per runway · go-around if under ${Math.round(sp.go_around_below_s)} s`;
+    if (!spEditing) {
+        $('sp-mode').value = sp.mode;
+        $('sp-val').value = sp.value;
+        $('sp-val').step = sp.mode === 'nm' ? '0.25' : '5';
+        spPreview();
+    }
+}
+async function loadSpacing() {
+    try {
+        const r = await fetch('/api/sim/spacing');
+        renderSpacing(r.ok ? await r.json() : null);
+    } catch { renderSpacing(null); }
+}
+async function setSpacing() {
+    const mode = $('sp-mode').value, value = parseFloat($('sp-val').value);
+    $('sp-go').disabled = true; $('sp-msg').innerHTML = '';
+    try {
+        const r = await fetch('/api/sim/spacing', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode, value }) });
+        const d = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+        if (!r.ok || d.error) throw new Error(d.detail || d.error || `HTTP ${r.status}`);
+        spEditing = false;
+        renderSpacing(d);
+        $('sp-msg').innerHTML = `<div class="msg ok">Landing spacing ${d.changed ? 'set to' : 'already'} ` +
+            `${esc(String(d.value))} ${esc(d.mode)} (${Math.round(d.sep_s)} s) on every runway.</div>`;
+        refreshLoad();
+    } catch (e) {
+        $('sp-msg').innerHTML = `<div class="msg err">Spacing not changed: ${esc(e.message)}</div>`;
+    } finally {
+        $('sp-go').disabled = false; spPreview();
+    }
+}
+$('sp-val').addEventListener('input', () => { spEditing = true; spPreview(); });
+$('sp-mode').addEventListener('change', () => {
+    spEditing = true;
+    // Convert the box to the new unit so the spacing stays the same
+    const v = parseFloat($('sp-val').value), toNm = $('sp-mode').value === 'nm';
+    if (v > 0) {
+        const s = toNm ? v : spSeconds('nm', v), k = apKt(), t3 = 3 / k.near * 3600;
+        $('sp-val').value = toNm
+            ? (Math.round((Math.min(s, t3) * k.near / 3600 + Math.max(s - t3, 0) * k.far / 3600) * 100) / 100)
+            : Math.round(s);
+    }
+    $('sp-val').step = toNm ? '0.25' : '5';
+    spPreview();
+});
+$('sp-val').addEventListener('keydown', e => { if (e.key === 'Enter' && !$('sp-go').disabled) setSpacing(); });
+$('sp-go').onclick = setSpacing;
+loadSpacing();
+setInterval(() => { if (!spEditing) loadSpacing(); }, 30000);
+
+// Approach speeds (GET/POST /api/sim/speeds): ILS min/max on the localizer,
+// landing speed inside 3 nm. Must keep landing <= ILS min <= ILS max.
+let speeds = null, spdEditing = false;
+const SPD = { min: 'ils_min_kt', max: 'ils_max_kt', land: 'landing_kt' };
+function spdPreview() {
+    const v = k => parseFloat($('spd-' + k).value);
+    const lim = (speeds && speeds.limits) || { ils_min_kt: [120, 250], ils_max_kt: [140, 250], landing_kt: [100, 200] };
+    let err = '';
+    for (const [k, key] of Object.entries(SPD)) {
+        const x = v(k), [lo, hi] = lim[key];
+        if (!(x >= lo && x <= hi)) { err = `${k === 'land' ? 'Landing' : 'ILS ' + k} must be ${lo}–${hi} kt`; break; }
+    }
+    if (!err && !(v('land') <= v('min') && v('min') <= v('max'))) err = 'Need landing ≤ ILS min ≤ ILS max';
+    $('spd-go').disabled = !!err;
+    if (err) { $('spd-hint').textContent = err; return; }
+    // What 3 nm spacing would take at these speeds, as a guide
+    const s3 = 3 / v('land') * 3600;
+    $('spd-hint').textContent = `Final 3 nm takes ${Math.round(s3)} s at ${v('land')} kt` +
+        (spacing && spacing.mode === 'nm' ? ` · your ${spacing.value} nm spacing becomes ` +
+            `${Math.round(Math.min(spacing.value, 3) / v('land') * 3600 + Math.max(spacing.value - 3, 0) / v('max') * 3600)} s` : '');
+}
+function renderSpeeds(s) {
+    speeds = s;
+    if (!s) { $('spd-now').textContent = 'not available (restart the simulator to load speed support)'; return; }
+    $('spd-now').textContent = `ILS ${s.ils_min_kt}–${s.ils_max_kt} kt until 3 nm out · landing ${s.landing_kt} kt inside 3 nm`;
+    if (!spdEditing) {
+        for (const [k, key] of Object.entries(SPD)) $('spd-' + k).value = s[key];
+        spdPreview();
+    }
+}
+async function loadSpeeds() {
+    try {
+        const r = await fetch('/api/sim/speeds');
+        renderSpeeds(r.ok ? await r.json() : null);
+    } catch { renderSpeeds(null); }
+}
+async function setSpeeds() {
+    const body = {};
+    for (const [k, key] of Object.entries(SPD)) body[key] = parseFloat($('spd-' + k).value);
+    $('spd-go').disabled = true; $('spd-msg').innerHTML = '';
+    try {
+        const r = await fetch('/api/sim/speeds', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body) });
+        const d = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+        if (!r.ok || d.error) throw new Error(d.detail || d.error || `HTTP ${r.status}`);
+        spdEditing = false;
+        renderSpeeds(d);
+        if (d.spacing) renderSpacing(d.spacing);
+        $('spd-msg').innerHTML = `<div class="msg ok">Approach speeds ${d.changed ? 'set' : 'unchanged'}: ` +
+            `ILS ${d.ils_min_kt}–${d.ils_max_kt} kt, landing ${d.landing_kt} kt, at every airport.</div>`;
+        refreshLoad();
+    } catch (e) {
+        $('spd-msg').innerHTML = `<div class="msg err">Speeds not changed: ${esc(e.message)}</div>`;
+    } finally {
+        spdPreview();
+    }
+}
+for (const k of Object.keys(SPD)) {
+    $('spd-' + k).addEventListener('input', () => { spdEditing = true; spdPreview(); });
+    $('spd-' + k).addEventListener('keydown', e => { if (e.key === 'Enter' && !$('spd-go').disabled) setSpeeds(); });
+}
+$('spd-go').onclick = setSpeeds;
+loadSpeeds();
+setInterval(() => { if (!spdEditing) loadSpeeds(); }, 30000);
 
 // ---------------------------------------------------------------- start
 $('dst').addEventListener('input', pickDst);

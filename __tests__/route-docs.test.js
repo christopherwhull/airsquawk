@@ -18,7 +18,7 @@ const { setupApiV2 } = require('../lib/api-v2');
 // Routes still without a description. This number may only go down: describe
 // a route (see lib/route-docs.js) and lower it. A new route must come with a
 // description, or this test fails.
-const MAX_UNDOCUMENTED = 29;
+const MAX_UNDOCUMENTED = 28;
 
 // Routes that must stay described (the simulator proxies and API v2)
 const MUST_DESCRIBE = [
