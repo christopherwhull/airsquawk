@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Build tools/airports-canada.json for the PiAware simulator.
+"""Build the simulator's extra-airport files from OurAirports data.
 
 The sim's runway data (tools/runways.json) comes from FAA CIFP, which covers
-only the US. This script adds Canada's major airports from OurAirports
+only the US. This script adds airports outside it from OurAirports
 (public domain): https://davidmegginson.github.io/ourairports-data/
 
-    python tools/build-canada-airports.py <dir with airports.csv and runways.csv>
+    python tools/build-canada-airports.py <dir with airports.csv and runways.csv> [canada|intl]
+
+  canada (default)  Canada's major airports      -> tools/airports-canada.json
+  intl              international destinations   -> tools/airports-intl.json
 
 The output holds, for each airport: position, elevation, name, and runway
 thresholds in the same form as runways.json ({id, hdg, lat, lon}, hdg = true
@@ -18,17 +21,26 @@ import math
 import os
 import sys
 
-AIRPORTS = ["CYYZ", "CYVR", "CYYC", "CYUL", "CYEG", "CYWG", "CYOW", "CYQB", "CYXU", "CYHZ"]
+HERE = os.path.dirname(os.path.abspath(__file__))
 
-# Parallel runways arrivals land on together in the usual west-flow setup.
-# Airports not listed land on one runway picked from the prevailing wind.
-PARALLEL_LANDING = {
-    "CYYZ": ["24R", "23"],
-    "CYVR": ["26L", "26R"],
-    "CYUL": ["24L", "24R"],
+# airports, parallel runways arrivals land on together (usual west-flow setup;
+# airports not listed land on one runway picked from the prevailing wind),
+# output file
+SETS = {
+    "canada": {
+        "airports": ["CYYZ", "CYVR", "CYYC", "CYUL", "CYEG", "CYWG", "CYOW", "CYQB", "CYXU", "CYHZ"],
+        "parallel": {"CYYZ": ["24R", "23"], "CYVR": ["26L", "26R"], "CYUL": ["24L", "24R"]},
+        "out": "airports-canada.json",
+    },
+    "intl": {
+        # Dublin, London Heathrow, Munich, Paris CDG, Dubai, Tokyo Haneda, Singapore
+        "airports": ["EIDW", "EGLL", "EDDM", "LFPG", "OMDB", "RJTT", "WSSS"],
+        "parallel": {"EDDM": ["26L", "26R"], "LFPG": ["26L", "27R"], "OMDB": ["30L", "30R"],
+                     "RJTT": ["34L", "34R"], "WSSS": ["02L", "02C"]},
+        "out": "airports-intl.json",
+    },
 }
-
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "airports-canada.json")
+AIRPORTS, PARALLEL_LANDING, OUT = [], {}, None
 
 
 def bearing(lat1, lon1, lat2, lon2):
@@ -40,10 +52,15 @@ def bearing(lat1, lon1, lat2, lon2):
 
 
 def main():
-    if len(sys.argv) != 2:
+    global AIRPORTS, PARALLEL_LANDING, OUT
+    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] not in SETS):
         print(__doc__)
         return 2
     src = sys.argv[1]
+    which = sys.argv[2] if len(sys.argv) == 3 else "canada"
+    AIRPORTS = SETS[which]["airports"]
+    PARALLEL_LANDING = SETS[which]["parallel"]
+    OUT = os.path.join(HERE, SETS[which]["out"])
     apts = {}
     with open(os.path.join(src, "airports.csv"), encoding="utf-8") as fh:
         for r in csv.DictReader(fh):
@@ -64,6 +81,8 @@ def main():
             a = apts.get(r["airport_ident"])
             if a is None or r["closed"] == "1":
                 continue
+            if r["le_ident"].endswith("H") or r["he_ident"].endswith("H"):
+                continue   # helipad strip, not a runway
             try:
                 le = (float(r["le_latitude_deg"]), float(r["le_longitude_deg"]))
                 he = (float(r["he_latitude_deg"]), float(r["he_longitude_deg"]))
@@ -81,7 +100,7 @@ def main():
             print(f"{icao}: parallel landing runways {bad} not in data")
             return 1
         apts[icao]["parallel_landing"] = pair
-    out = {"_source": "OurAirports (public domain), built by tools/build-canada-airports.py",
+    out = {"_source": f"OurAirports (public domain), built by tools/build-canada-airports.py ({which})",
            "airports": apts}
     with open(OUT, "w", encoding="utf-8") as fh:
         json.dump(out, fh, indent=1)

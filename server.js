@@ -338,6 +338,9 @@ app.get('/tracker', (req, res) => {
 app.get('/insert-flights', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'insert-flights.html'));
 });
+app.get('/divert', (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'divert.html'));
+});
 app.get('/heatmap-v2', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'heatmap-v2.html'));
 });

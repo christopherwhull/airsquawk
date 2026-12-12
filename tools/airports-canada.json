@@ -1,5 +1,5 @@
 {
- "_source": "OurAirports (public domain), built by tools/build-canada-airports.py",
+ "_source": "OurAirports (public domain), built by tools/build-canada-airports.py (canada)",
  "airports": {
   "CYEG": {
    "name": "EDMONTON INTERNATIONAL AIRPORT",

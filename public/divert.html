@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Divert — AirSquawk</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root {
+    --bg: #0d1117; --surface: #161b22; --surface2: #1c2330; --border: #30363d;
+    --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+    --green: #3fb950; --yellow: #d29922; --red: #f85149; --purple: #c4b5fd; --orange: #fb923c;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; min-height: 100vh; font-size: 14px; }
+  header { height: 56px; display: flex; align-items: center; gap: 16px; padding: 0 20px;
+           border-bottom: 1px solid var(--border); background: var(--surface); position: sticky; top: 0; z-index: 1000; }
+  header h1 { font-size: 1rem; font-weight: 600; color: var(--accent); letter-spacing: 0.03em; flex: 1; }
+  header a { color: var(--muted); font-size: 0.8rem; text-decoration: none; }
+  header a:hover { color: var(--accent); }
+
+  main { display: grid; grid-template-columns: minmax(460px, 560px) 1fr; gap: 20px; padding: 20px; align-items: start; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; }
+  .card + .card { margin-top: 14px; }
+  .card h2 { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600;
+             margin-bottom: 10px; display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .card h2 .step { color: var(--accent); margin-right: 6px; }
+  .card h2 small { text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .card.off { opacity: 0.45; pointer-events: none; }
+
+  input, select { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text);
+                  padding: 6px 9px; font-size: 0.88rem; font-family: inherit; }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
+  input.code { text-transform: uppercase; letter-spacing: 0.06em; }
+  #flight-q { width: 100%; }
+  #dst { width: 120px; font-size: 1.05rem; font-weight: 700; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .muted { color: var(--muted); }
+  .fl-info { margin-top: 10px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .stat { background: var(--surface2); border-radius: 6px; padding: 7px 9px; }
+  .stat .k { font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .stat .v { font-size: 1.02rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .flist { max-height: 210px; overflow: auto; margin-top: 8px; border: 1px solid var(--border); border-radius: 6px; }
+  .flist div { padding: 5px 9px; cursor: pointer; display: flex; gap: 10px; font-variant-numeric: tabular-nums; font-size: 0.84rem; }
+  .flist div:hover { background: var(--surface2); }
+  .flist div.sel { background: rgba(88,166,255,0.15); }
+  .flist b { width: 80px; }
+  .flist .ph { margin-left: auto; color: var(--muted); font-size: 0.75rem; }
+
+  /* choice tiles */
+  .opts { display: grid; gap: 6px; }
+  .opt { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--border);
+         border-radius: 6px; cursor: pointer; background: var(--bg); }
+  .opt:hover { border-color: var(--muted); }
+  .opt.sel { border-color: var(--accent); background: rgba(88,166,255,0.08); }
+  .opt.dis { opacity: 0.45; cursor: not-allowed; }
+  .opt input { margin-top: 3px; accent-color: var(--accent); }
+  .opt .t { font-weight: 600; }
+  .opt .d { color: var(--muted); font-size: 0.78rem; margin-top: 2px; line-height: 1.4; word-break: break-word; }
+  .opt .r { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .badge { display: inline-block; font-size: 0.66rem; font-weight: 700; padding: 1px 6px; border-radius: 9px;
+           margin-left: 6px; vertical-align: 1px; letter-spacing: 0.03em; }
+  .b-rec { background: rgba(88,166,255,0.18); color: var(--accent); }
+  .b-use { background: rgba(196,181,253,0.16); color: var(--purple); }
+  .b-wind { background: rgba(63,185,80,0.16); color: var(--green); }
+  .b-closed { background: rgba(248,81,73,0.15); color: var(--red); }
+  .b-gen { background: rgba(210,153,34,0.15); color: var(--yellow); }
+  .star-grp { border: 1px solid var(--border); border-radius: 6px; margin-bottom: 6px; }
+  .star-grp > .hd { padding: 7px 10px; display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .star-grp > .hd .n { font-weight: 700; letter-spacing: 0.04em; }
+  .star-grp > .hd .cnt { margin-left: auto; color: var(--muted); font-size: 0.75rem; }
+  .star-grp .ents { display: none; padding: 0 8px 8px; gap: 5px; }
+  .star-grp.open .ents { display: grid; }
+  .star-list { max-height: 330px; overflow: auto; }
+
+  .rwys { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
+  .rwy { border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; cursor: pointer; background: var(--bg); position: relative; }
+  .rwy:hover { border-color: var(--muted); }
+  .rwy.fav { border-color: rgba(63,185,80,0.55); background: rgba(63,185,80,0.07); }
+  .rwy.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .rwy.dis { opacity: 0.4; cursor: not-allowed; }
+  .rwy .id { font-size: 1.1rem; font-weight: 700; letter-spacing: 0.04em; }
+  .rwy .ln { font-size: 0.74rem; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .rwy .hw { font-weight: 700; }
+  .rwy.fav .hw { color: var(--green); }
+  .rwy .tags { margin-top: 3px; min-height: 16px; }
+  .rwy .tags .badge { margin-left: 0; margin-right: 4px; }
+  .wind { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.8rem; }
+  .wind svg { width: 22px; height: 22px; }
+
+  button { font-family: inherit; cursor: pointer; border-radius: 6px; font-size: 0.85rem; font-weight: 600; padding: 7px 14px; }
+  .btn-main { background: var(--accent); color: #04111f; border: none; padding: 9px 20px; font-size: 0.95rem; }
+  .btn-main:disabled { opacity: 0.45; cursor: default; }
+  .btn-ghost { background: transparent; color: var(--accent); border: 1px solid var(--border); }
+  #reason { flex: 1; min-width: 180px; }
+  .summary { font-size: 0.85rem; line-height: 1.6; margin: 4px 0 12px; }
+  .summary b { color: var(--accent); }
+  .msg { padding: 9px 12px; border-radius: 6px; font-size: 0.85rem; margin-top: 12px; line-height: 1.5; }
+  .msg.ok { background: rgba(63,185,80,0.12); color: var(--green); }
+  .msg.err { background: rgba(248,81,73,0.12); color: var(--red); }
+  .msg a { color: inherit; font-weight: 700; }
+
+  #map { height: calc(100vh - 96px); min-height: 480px; border-radius: 8px; border: 1px solid var(--border); position: sticky; top: 76px; }
+  .lbl { background: rgba(13,17,23,0.85); border: 1px solid var(--border); color: var(--text); font-size: 11px;
+         font-weight: 600; padding: 1px 5px; border-radius: 4px; white-space: nowrap; box-shadow: none; }
+  .lbl.rec { color: var(--accent); }
+  .lbl.fav { color: var(--green); }
+  .leaflet-tooltip.lbl::before { display: none; }
+  .legend { background: rgba(22,27,34,0.92); border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px;
+            font-size: 11px; color: var(--muted); line-height: 1.7; }
+  .legend i { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 6px; border-radius: 2px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Divert a Flight</h1>
+  <a href="/tracker">Tracker</a>
+  <a href="/insert-flights">Insert flights</a>
+  <a href="/">Dashboard</a>
+</header>
+<main>
+<div>
+  <section class="card" id="c-flight">
+    <h2><span><span class="step">1</span>Flight</span><small id="fl-count"></small></h2>
+    <input id="flight-q" placeholder="Search callsign, hex, or airport (e.g. SWA, KORD)" autocomplete="off">
+    <div class="flist" id="flist"></div>
+    <div class="fl-info" id="fl-info" hidden></div>
+  </section>
+
+  <section class="card off" id="c-dst">
+    <h2><span><span class="step">2</span>New destination</span><small id="dst-dist"></small></h2>
+    <div class="row">
+      <input id="dst" class="code" list="airports" placeholder="KMDW" maxlength="4" autocomplete="off">
+      <datalist id="airports"></datalist>
+      <span id="dst-name" class="muted"></span>
+    </div>
+  </section>
+
+  <section class="card off" id="c-route">
+    <h2><span><span class="step">3</span>Route</span></h2>
+    <div class="opts" id="routes"></div>
+  </section>
+
+  <section class="card off" id="c-star">
+    <h2><span><span class="step">4</span>STAR entry</span><small id="star-note"></small></h2>
+    <div class="opts" style="margin-bottom:8px"><label class="opt sel" id="star-auto">
+      <input type="radio" name="star" value="" checked>
+      <div><div class="t">Simulator's choice</div><div class="d" id="star-auto-d">Best entry for the direction it arrives from</div></div>
+    </label></div>
+    <div class="star-list" id="stars"></div>
+  </section>
+
+  <section class="card off" id="c-rwy">
+    <h2><span><span class="step">5</span>ILS runway</span><span class="wind" id="wind"></span></h2>
+    <div class="opts" style="margin-bottom:8px"><label class="opt sel" id="rwy-auto">
+      <input type="radio" name="rwy" value="" checked>
+      <div><div class="t">Runway in use</div><div class="d" id="rwy-auto-d">Sequenced with the other arrivals</div></div>
+    </label></div>
+    <div class="rwys" id="rwys"></div>
+    <div class="muted" style="font-size:0.74rem;margin-top:8px">Green = landing into the wind (within 60° of it), with the headwind share. Winds come from the simulator's prevailing-wind model.</div>
+  </section>
+
+  <section class="card off" id="c-go">
+    <h2><span><span class="step">6</span>Divert</span></h2>
+    <div class="summary" id="summary"></div>
+    <div class="row">
+      <input id="reason" placeholder="Reason (optional), e.g. weather at KORD" maxlength="120">
+      <button class="btn-main" id="go" disabled>Divert</button>
+    </div>
+    <div id="msg"></div>
+  </section>
+</div>
+<div id="map"></div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const state = { flights: [], hex: null, opts: null, route: null, star: '', trans: null, rwy: '' };
+let airports = {};
+
+// ---------------------------------------------------------------- map
+const map = L.map('map', { zoomControl: true }).setView([39.5, -96], 4);
+L.tileLayer(`${location.protocol}//${location.host}/tile/osm/{z}/{x}/{y}`,
+    { attribution: '© OpenStreetMap', maxZoom: 18 }).addTo(map);
+const layer = L.layerGroup().addTo(map);
+const legend = L.control({ position: 'bottomleft' });
+legend.onAdd = () => {
+    const d = L.DomUtil.create('div', 'legend');
+    d.innerHTML = '<div><i style="background:#8b949e"></i>Current route</div>'
+        + '<div><i style="background:#58a6ff"></i>Divert route</div>'
+        + '<div><i style="background:#d29922"></i>STAR entry</div>'
+        + '<div><i style="background:#3fb950"></i>Runway into the wind</div>';
+    return d;
+};
+legend.addTo(map);
+
+function acIcon(hdg) {
+    return L.divIcon({ className: '', iconSize: [26, 26], iconAnchor: [13, 13],
+        html: `<svg width="26" height="26" viewBox="-13 -13 26 26" style="transform:rotate(${hdg || 0}deg)">
+               <path d="M0,-11 L2,-3 L10,1 L10,3 L2,1 L1.5,7 L4,9 L4,10.5 L0,9.5 L-4,10.5 L-4,9 L-1.5,7 L-2,1 L-10,3 L-10,1 L-2,-3 Z"
+               fill="#58a6ff" stroke="#0d1117" stroke-width="1"/></svg>` });
+}
+
+// ---------------------------------------------------------------- data
+async function loadAirports() {
+    try {
+        const d = await (await fetch('/api/sim/airports')).json();
+        const dl = $('airports');
+        for (const a of d.airports || []) {
+            if (a.kind === 'ga') continue;
+            airports[a.icao] = a;
+            const o = document.createElement('option');
+            o.value = a.icao; o.label = a.name || '';
+            dl.appendChild(o);
+        }
+    } catch { /* shown when choosing */ }
+}
+
+async function loadFlights() {
+    try {
+        const d = await (await fetch('/api/flightplans?fields=hex,flight,type,phase,dep,dst')).json();
+        state.flights = (d.flightplans || []).filter(f => f.type === 'IFR' && f.phase && f.phase !== 'landed'
+            && f.phase !== 'departure_queue' && f.phase !== 'queued');
+        state.flights.sort((a, b) => (a.flight || '').localeCompare(b.flight || ''));
+        renderFlights();
+    } catch {
+        $('flist').innerHTML = '<div class="muted">Could not load flights. Is the simulator running?</div>';
+    }
+}
+
+function renderFlights() {
+    const q = $('flight-q').value.trim().toUpperCase();
+    const list = state.flights.filter(f => !q || [f.flight, f.hex?.toUpperCase(), f.dep, f.dst].some(v => (v || '').toUpperCase().includes(q)));
+    $('fl-count').textContent = `${list.length} of ${state.flights.length} IFR airborne`;
+    $('flist').innerHTML = list.slice(0, 300).map(f =>
+        `<div data-hex="${esc(f.hex)}" class="${f.hex === state.hex ? 'sel' : ''}"><b>${esc(f.flight)}</b>`
+        + `<span>${esc(f.dep)} → ${esc(f.dst)}</span><span class="ph">${esc(f.phase)}</span></div>`).join('')
+        || '<div class="muted">No matching flights</div>';
+}
+
+$('flist').addEventListener('click', e => {
+    const row = e.target.closest('[data-hex]');
+    if (row) selectFlight(row.dataset.hex);
+});
+$('flight-q').addEventListener('input', renderFlights);
+
+async function selectFlight(hex) {
+    state.hex = hex;
+    const dv = $('dst').value.trim().toUpperCase();
+    history.replaceState(null, '', `?hex=${hex}${dv ? '&dst=' + dv : ''}`);
+    renderFlights();
+    $('msg').innerHTML = '';
+    await refreshOptions();
+    $('c-dst').classList.remove('off');
+    if (!$('dst').value) $('dst').focus();
+}
+
+let dstTimer = null;
+$('dst').addEventListener('input', () => {
+    clearTimeout(dstTimer);
+    const v = $('dst').value.trim().toUpperCase();
+    $('dst-name').textContent = airports[v]?.name || '';
+    if (/^[A-Z0-9]{4}$/.test(v)) dstTimer = setTimeout(() => {
+        history.replaceState(null, '', `?hex=${state.hex}&dst=${v}`);
+        refreshOptions(true);
+    }, 250);
+});
+
+async function refreshOptions(resetChoices) {
+    if (!state.hex) return;
+    const dst = $('dst').value.trim().toUpperCase();
+    const url = `/api/sim/divert/${state.hex}` + (/^[A-Z0-9]{4}$/.test(dst) ? `?dst=${dst}` : '');
+    let d;
+    try {
+        const r = await fetch(url);
+        d = await r.json();
+        if (!r.ok) throw new Error(d.error || r.statusText);
+    } catch (e) {
+        setMsg('err', esc(e.message));
+        return;
+    }
+    state.opts = d;
+    renderFlightInfo(d.flight);
+    if (!d.dst) { drawMap(); return; }
+    if (resetChoices) { state.route = null; state.star = ''; state.trans = null; state.rwy = ''; }
+    if (!state.route) state.route = (d.routes.find(r => r.mode === 'origin' && r.available) || d.routes.find(r => r.available) || {}).mode;
+    for (const id of ['c-route', 'c-star', 'c-rwy', 'c-go']) $(id).classList.remove('off');
+    $('dst-dist').textContent = `${d.dst.dist_nm} nm direct`;
+    renderRoutes(); renderStars(); renderRwys(); renderSummary(); drawMap();
+}
+
+function renderFlightInfo(f) {
+    const el = $('fl-info');
+    el.hidden = false;
+    const dv = f.divert ? ` <span class="badge b-gen">diverted from ${esc(f.divert.from)}</span>` : '';
+    el.innerHTML = [
+        ['Flight', esc(f.flight) + dv], ['Route', `${esc(f.dep)} → ${esc(f.dst)}`],
+        ['Phase', esc(f.phase)], ['Altitude', `${Math.round(f.alt).toLocaleString()} ft`],
+    ].map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+}
+
+function renderRoutes() {
+    const d = state.opts;
+    $('routes').innerHTML = d.routes.map(r => {
+        const fixes = r.waypoints.map(w => w.id).join(' ');
+        const desc = !r.available ? esc(r.reason)
+            : r.mode === 'origin' ? (fixes ? `Joins at ${esc(r.waypoints[0].id)}: ${esc(fixes)}` : 'Past the last filed fix: same as direct')
+            : 'Straight to the STAR entry from where it is now';
+        return `<label class="opt ${r.mode === state.route ? 'sel' : ''} ${r.available ? '' : 'dis'}">
+            <input type="radio" name="route" value="${r.mode}" ${r.mode === state.route ? 'checked' : ''} ${r.available ? '' : 'disabled'}>
+            <div><div class="t">${esc(r.label)}</div><div class="d">${desc}</div></div>
+            <div class="r">${r.dist_nm != null ? `${r.dist_nm} nm` : ''}</div></label>`;
+    }).join('');
+}
+$('routes').addEventListener('change', e => {
+    state.route = e.target.value;
+    renderRoutes(); renderSummary(); drawMap();
+});
+
+function renderStars() {
+    const d = state.opts;
+    const rec = d.recommended;
+    $('star-auto-d').textContent = rec.star ? `Now: ${rec.star}${rec.transition ? ' via ' + rec.transition : ''}` : 'No STARs at this airport';
+    $('star-note').textContent = d.stars.length ? `${d.stars.length} STAR${d.stars.length > 1 ? 's' : ''}` : 'none: straight in';
+    $('star-auto').classList.toggle('sel', !state.star);
+    $('star-auto').querySelector('input').checked = !state.star;
+    $('stars').innerHTML = d.stars.map(s => {
+        const open = s.name === state.star || (s.recommended && !state.star);
+        const ents = s.entries.map(e => {
+            const sel = s.name === state.star && (e.transition ?? '') === (state.trans ?? '');
+            return `<label class="opt ${sel ? 'sel' : ''}">
+                <input type="radio" name="star" value="${esc(s.name)}" data-trans="${esc(e.transition ?? '')}" ${sel ? 'checked' : ''}>
+                <div><div class="t">${esc(e.transition || 'Common route')}${e.fix && e.fix !== e.transition ? ` <span class="muted">· enters at ${esc(e.fix)}</span>` : ''}
+                ${e.recommended ? '<span class="badge b-rec">BEST</span>' : ''}</div></div>
+                <div class="r">${e.dist_nm} nm</div></label>`;
+        }).join('');
+        return `<div class="star-grp ${open ? 'open' : ''}">
+            <div class="hd"><span class="n">${esc(s.name)}</span>
+            ${s.recommended ? '<span class="badge b-rec">RECOMMENDED</span>' : ''}
+            ${s.open ? '' : '<span class="badge b-closed">CLOSED</span>'}
+            ${s.generated ? '<span class="badge b-gen">SIMULATED</span>' : ''}
+            <span class="cnt">${s.runways.length ? 'rwy ' + esc(s.runways.join(' ')) + ' · ' : ''}${s.entries.length} entr${s.entries.length === 1 ? 'y' : 'ies'}</span></div>
+            <div class="ents">${ents}</div></div>`;
+    }).join('');
+}
+$('stars').addEventListener('click', e => {
+    const hd = e.target.closest('.hd');
+    if (hd) hd.parentElement.classList.toggle('open');
+});
+$('stars').addEventListener('change', e => {
+    state.star = e.target.value; state.trans = e.target.dataset.trans || null;
+    renderStars(); renderSummary(); drawMap();
+});
+$('star-auto').addEventListener('change', () => {
+    state.star = ''; state.trans = null;
+    renderStars(); renderSummary(); drawMap();
+});
+
+function windArrow(from) {
+    // arrow points the way the wind blows (from -> to)
+    return `<svg viewBox="-11 -11 22 22"><g transform="rotate(${from + 180})">
+        <line x1="0" y1="-8" x2="0" y2="8" stroke="#3fb950" stroke-width="2"/>
+        <path d="M0,9 L-4,3 L4,3 Z" fill="#3fb950"/></g></svg>`;
+}
+
+function renderRwys() {
+    const d = state.opts;
+    $('wind').innerHTML = `${windArrow(d.dst.wind_from)}<span>Wind from <b style="color:var(--text)">${String(d.dst.wind_from).padStart(3, '0')}°</b></span>`;
+    $('rwy-auto-d').textContent = d.dst.landing_rwys.length
+        ? `${d.dst.icao} is landing on ${d.dst.landing_rwys.join(', ')}` : 'No runway in use';
+    $('rwy-auto').classList.toggle('sel', !state.rwy);
+    $('rwy-auto').querySelector('input').checked = !state.rwy;
+    $('rwys').innerHTML = d.runways.length ? d.runways.map(r => {
+        const cls = ['rwy', r.favorable ? 'fav' : '', r.id === state.rwy ? 'sel' : '', r.closed ? 'dis' : ''].join(' ');
+        const hw = r.headwind_pct >= 0 ? `${r.headwind_pct}% headwind` : `${-r.headwind_pct}% tailwind`;
+        return `<div class="${cls}" data-rwy="${esc(r.id)}" title="Final course ${r.crs}°, ${r.wind_off_deg}° off the wind">
+            <div class="id">${esc(r.id)}</div>
+            <div class="ln">crs ${String(r.crs).padStart(3, '0')}° · <span class="hw">${hw}</span></div>
+            <div class="tags">${r.favorable ? '<span class="badge b-wind">INTO WIND</span>' : ''}
+            ${r.in_use ? '<span class="badge b-use">IN USE</span>' : ''}
+            ${r.closed ? '<span class="badge b-closed">CLOSED</span>' : ''}</div></div>`;
+    }).join('') : '<div class="muted">No runway data for this airport</div>';
+}
+$('rwys').addEventListener('click', e => {
+    const el = e.target.closest('[data-rwy]');
+    if (!el || el.classList.contains('dis')) return;
+    state.rwy = state.rwy === el.dataset.rwy ? '' : el.dataset.rwy;
+    renderRwys(); renderSummary(); drawMap();
+});
+$('rwy-auto').addEventListener('change', () => { state.rwy = ''; renderRwys(); renderSummary(); drawMap(); });
+
+function chosenRoute() { return state.opts?.routes.find(r => r.mode === state.route); }
+function chosenEntry() {
+    const d = state.opts;
+    const name = state.star || d.recommended.star;
+    const trans = state.star ? state.trans : d.recommended.transition;
+    const s = d.stars.find(s => s.name === name);
+    if (!s) return null;
+    return { star: name, ...(s.entries.find(e => (e.transition ?? '') === (trans ?? '')) || s.entries[0] || {}) };
+}
+
+function renderSummary() {
+    const d = state.opts, f = d.flight, r = chosenRoute(), e = chosenEntry();
+    const rw = state.rwy ? d.runways.find(x => x.id === state.rwy) : null;
+    const rwyTxt = rw ? `runway <b>${esc(rw.id)}</b> ILS${rw.favorable ? ' (into the wind)' : ' <span style="color:var(--yellow)">(not into the wind)</span>'}${rw.in_use ? '' : ' — not a runway in use'}`
+        : `the runway in use${d.dst.landing_rwys.length ? ` (${esc(d.dst.landing_rwys.join('/'))})` : ''}`;
+    $('summary').innerHTML = `<b>${esc(f.flight)}</b> ${esc(f.dep)} → ${esc(f.dst)} diverts to <b>${esc(d.dst.icao)}</b>`
+        + `${airports[d.dst.icao]?.name ? ` (${esc(airports[d.dst.icao].name)})` : ''}:<br>`
+        + `${r ? (r.mode === 'origin' ? 'filed route from ' + esc(f.dep) : 'direct') : '—'}`
+        + `${e && e.star ? `, ${esc(e.star)}${e.transition ? ' via ' + esc(e.transition) : ''}${state.star ? '' : ' (sim\'s choice)'}` : ', no STAR'}`
+        + `, then ${rwyTxt}.`;
+    $('go').disabled = !r || !r.available;
+}
+
+// ---------------------------------------------------------------- map drawing
+let lastFit = null;
+async function drawMap() {
+    layer.clearLayers();
+    const d = state.opts;
+    if (!d) return;
+    const f = d.flight;
+    const pts = [];
+    // current flight plan, grey
+    try {
+        const fp = await (await fetch(`/api/flightplan/hex/${f.hex}`)).json();
+        const cur = [...(fp.waypoints || []), ...(fp.star_waypoints || [])].map(w => [w.lat, w.lon]);
+        if (fp.dst_lat != null) cur.push([fp.dst_lat, fp.dst_lon]);
+        if (cur.length) L.polyline([[f.lat, f.lon], ...cur], { color: '#8b949e', weight: 2, dashArray: '4 6', opacity: 0.7 }).addTo(layer);
+    } catch { /* no plan */ }
+    L.marker([f.lat, f.lon], { icon: acIcon(f.track) }).bindTooltip(`${f.flight} · ${Math.round(f.alt).toLocaleString()} ft`,
+        { permanent: true, direction: 'right', className: 'lbl', offset: [10, 0] }).addTo(layer);
+    pts.push([f.lat, f.lon]);
+    if (!d.dst) { map.setView([f.lat, f.lon], 7); return; }
+    const r = chosenRoute(), e = chosenEntry();
+    const line = [[f.lat, f.lon], ...(r?.waypoints || []).map(w => [w.lat, w.lon])];
+    for (const w of r?.waypoints || []) {
+        L.circleMarker([w.lat, w.lon], { radius: 3, color: '#58a6ff', weight: 1, fillOpacity: 1 })
+            .bindTooltip(w.id, { direction: 'top', className: 'lbl' }).addTo(layer);
+    }
+    if (e && e.lat != null) line.push([e.lat, e.lon]);
+    line.push([d.dst.lat, d.dst.lon]);
+    L.polyline(line, { color: '#58a6ff', weight: 3 }).addTo(layer);
+    pts.push(...line);
+    // every STAR entry, the chosen one bright
+    for (const s of d.stars) for (const x of s.entries) {
+        const on = e && s.name === e.star && (x.transition ?? '') === (e.transition ?? '');
+        L.circleMarker([x.lat, x.lon], { radius: on ? 7 : 4, color: '#d29922', weight: on ? 3 : 1,
+            fillColor: '#d29922', fillOpacity: on ? 0.9 : 0.35 })
+            .bindTooltip(`${s.name}${x.transition ? ' · ' + x.transition : ''}`, { direction: 'top', className: 'lbl' + (on ? ' rec' : ''), permanent: on })
+            .on('click', () => { state.star = s.name; state.trans = x.transition; renderStars(); renderSummary(); drawMap(); })
+            .addTo(layer);
+    }
+    // runways: an extended final for each end, green if into the wind
+    for (const rw of d.runways) {
+        if (rw.closed) continue;
+        const sel = rw.id === state.rwy;
+        const back = (rw.crs + 180) * Math.PI / 180, len = sel ? 12 : 6;
+        const far = [rw.lat + len / 60 * Math.cos(back), rw.lon + len / 60 * Math.sin(back) / Math.cos(rw.lat * Math.PI / 180)];
+        L.polyline([far, [rw.lat, rw.lon]], { color: rw.favorable ? '#3fb950' : '#6e7681', weight: sel ? 4 : 2,
+            dashArray: sel ? null : '3 4', opacity: sel ? 1 : 0.8 })
+            .bindTooltip(rw.id, { direction: 'center', className: 'lbl' + (rw.favorable ? ' fav' : ''), permanent: sel })
+            .on('click', () => { state.rwy = rw.id; renderRwys(); renderSummary(); drawMap(); })
+            .addTo(layer);
+    }
+    const key = `${f.hex}:${d.dst.icao}:${state.route}`;
+    if (key !== lastFit) { map.fitBounds(L.latLngBounds(pts).pad(0.15)); lastFit = key; }
+}
+
+// ---------------------------------------------------------------- submit
+function setMsg(kind, html) { $('msg').innerHTML = `<div class="msg ${kind}">${html}</div>`; }
+
+$('go').addEventListener('click', async () => {
+    const d = state.opts;
+    const body = { dst: d.dst.icao, route: state.route, reason: $('reason').value.trim() || undefined };
+    if (state.star) { body.star = state.star; if (state.trans) body.transition = state.trans; }
+    if (state.rwy) body.runway = state.rwy;
+    $('go').disabled = true;
+    try {
+        const r = await fetch(`/api/sim/divert/${state.hex}`, { method: 'POST',
+            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const s = await r.json();
+        if (!r.ok) throw new Error(s.error || r.statusText);
+        setMsg('ok', `<b>${esc(s.flight)}</b> diverted from ${esc(s.from)} to <b>${esc(s.dst)}</b>: `
+            + `${s.route === 'origin' ? 'filed route' : 'direct'}, ${esc(s.star || 'no STAR')}${s.transition ? ' via ' + esc(s.transition) : ''}, `
+            + `runway ${esc(s.runway || 'in use')}. ${s.dist_nm} nm to go, ${esc(s.phase)} to ${Number(s.target_alt).toLocaleString()} ft.`);
+        await loadFlights();
+        state.star = ''; state.trans = null; state.rwy = '';
+        await refreshOptions(true);
+    } catch (e) {
+        setMsg('err', esc(e.message));
+    } finally {
+        $('go').disabled = false;
+    }
+});
+
+// ---------------------------------------------------------------- start
+(async () => {
+    await Promise.all([loadAirports(), loadFlights()]);
+    const p = new URLSearchParams(location.search);
+    const hex = (p.get('hex') || '').toLowerCase();
+    if (p.get('dst')) $('dst').value = p.get('dst').toUpperCase();
+    if (/^[0-9a-f]{6}$/.test(hex)) {
+        await selectFlight(hex);
+        if ($('dst').value) refreshOptions(true);
+    }
+})();
+setInterval(loadFlights, 20000);
+</script>
+</body>
+</html>

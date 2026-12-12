@@ -263,5 +263,42 @@
       "KJFK","KEWR","KBOS","KORD","KLAX","KSFO","KIAD","KDFW","KATL","KDEN",
       "KLAS","KMCO","KMIA","KSLC","KSAN","KDTW","KMSP","KMDW","KSJC","KSNA"
     ]
+  },
+  "EIN": {
+    "name": "Aer Lingus",
+    "airports": [
+      "EIDW",
+      "KJFK","KBOS","KORD","KIAD","KSFO","KLAX","KSEA","KMCO","KPHL","KMIA",
+      "KDFW","KCLT","KMSP","KCLE","KDEN","KBDL","CYYZ"
+    ]
+  },
+  "UAE": {
+    "name": "Emirates",
+    "airports": [
+      "OMDB",
+      "KJFK","KEWR","KBOS","KIAD","KORD","KDFW","KIAH","KLAX","KSFO","KSEA",
+      "KMIA","KMCO","CYYZ"
+    ]
+  },
+  "JAL": {
+    "name": "Japan Airlines",
+    "airports": [
+      "RJTT",
+      "KJFK","KORD","KDFW","KLAX","KSFO","KSEA","KBOS","KSAN","PHNL","CYVR"
+    ]
+  },
+  "ANA": {
+    "name": "All Nippon Airways",
+    "airports": [
+      "RJTT",
+      "KJFK","KORD","KIAD","KIAH","KLAX","KSFO","KSEA","PHNL","CYVR"
+    ]
+  },
+  "SIA": {
+    "name": "Singapore Airlines",
+    "airports": [
+      "WSSS",
+      "KJFK","KEWR","KLAX","KSFO","KSEA","KIAH"
+    ]
   }
 }

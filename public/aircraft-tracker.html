@@ -40,7 +40,14 @@
     border-radius: 4px; font-size: 12px; cursor: pointer; font-weight: 500; transition: background 0.15s, color 0.15s, border-color 0.15s;
   }
   #center-btn:hover { background: #132040; }
+  #divert-btn { background: #0d1a30; border: 1px solid #2a3f5f; color: #7ba7d4; padding: 5px 10px;
+    border-radius: 4px; font-size: 12px; cursor: pointer; font-weight: 500; }
+  #divert-btn:hover { background: #132040; color: #c8dff5; }
   #center-btn.active { background: #1a3a6a; border-color: #4a90d9; color: #c8dff5; }
+  .other-ac { cursor: pointer; opacity: 0.85; }
+  #others-toggle, #track-toggle { display: inline-flex; align-items: center; gap: 5px; color: #7ba7d4; font-size: 12px;
+    cursor: pointer; user-select: none; padding: 5px 8px; border: 1px solid #2a3f5f; border-radius: 4px; background: #0d1a30; }
+  #others-toggle input, #track-toggle input { margin: 0; accent-color: #4a90d9; cursor: pointer; }
 
   #main { display: flex; flex: 1; overflow: hidden; }
 
@@ -111,7 +118,12 @@
 
   #trail-info { font-size: 11px; color: #4a6080; margin-top: 6px; }
 
-  /* waypoints table — same styles as flightplan-lookup */
+  /* STAR fix labels on the map */
+.leaflet-tooltip.star-label { background: rgba(15,20,30,0.85); color: #fbbf24; border: 1px solid #b45309;
+  font: 600 10px/1.2 monospace; padding: 1px 4px; box-shadow: none; }
+.leaflet-tooltip.star-label.next { color: #fde047; border-color: #fde047; }
+.leaflet-tooltip.star-label::before { display: none; }
+/* waypoints table — same styles as flightplan-lookup */
   #wpt-pane-header { font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; color: #4a6080; }
   .wpt-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
   .wpt-table th { text-align: left; color: #8b949e; font-weight: 500; font-size: 0.75rem; padding: 4px 8px; border-bottom: 1px solid #30363d; }
@@ -188,6 +200,9 @@
     <input id="hex-input" type="text" placeholder="Hex or callsign (e.g. AAL123)" maxlength="10">
     <button id="track-btn">Track</button>
     <button id="center-btn" title="Keep aircraft centered on map">⊕ Center</button>
+    <button id="divert-btn" title="Divert the tracked flight to another airport">Divert…</button>
+<label id="track-toggle" title="Show the track the aircraft has flown, colored by altitude"><input type="checkbox" id="show-track"> Track</label>
+<label id="others-toggle" class="hdr-toggle" title="Show the other aircraft on the map; click one to track it"><input type="checkbox" id="show-others"> Others</label>
   </div>
 </div>
 
@@ -282,6 +297,8 @@
       <div class="legend-label">Altitude color scale</div>
       <div class="legend-bar"></div>
       <div class="legend-ticks"><span>0</span><span>10k</span><span>20k</span><span>30k</span><span>40k+</span></div>
+      <div class="legend-label" style="margin-top:8px">Icons</div>
+      <div id="icon-legend" style="display:flex;flex-wrap:wrap;gap:4px 10px;font-size:10px;color:#7ba7d4;"></div>
     </div>
   </div>
 
@@ -446,6 +463,8 @@ async function refreshSelector() {
   try {
     const [r] = await Promise.all([fetch(`${API_BASE}/api/aircraft`), refreshPhases()]);
     const data = await r.json();
+    // With nothing tracked, poll() isn't running: draw the others from here
+    if (!targetHex) { lastAircraftList = data.aircraft || []; drawOthers(lastAircraftList); }
     // We only have basic info here — phase/type come from flightplan cache
     // Use cached fp data where available
     allAircraft = data.aircraft
@@ -500,7 +519,7 @@ let flightPlan = null;
 let wptLayer = null;
 let wptMarkers = [];
 let pollTimer = null;
-const MAX_TRAIL = 1000;
+const MAX_TRAIL = 5000;
 let autoCenter = true;
 
 const centerBtn = document.getElementById('center-btn');
@@ -514,6 +533,49 @@ centerBtn.addEventListener('click', () => {
 });
 
 // Plane icon
+// Shape by ADS-B emitter category: light (A1/A2, or VFR with no category),
+// jet (A3/A4, the default), heavy (A5). VFR: dashed white outline; IFR: solid dark.
+const AC_SHAPES = {
+  light: `<path d="M15 7 h2 l0.6 6 h11 v2.6 h-11 l-0.8 7 h4 v2 h-9.6 v-2 h4 l-0.8 -7 h-11 v-2.6 h11 Z"/>
+          <rect x="13.6" y="5.2" width="4.8" height="1.2" rx="0.6"/>`,
+  jet:   `<ellipse cx="16" cy="16" rx="2.2" ry="10"/>
+          <path d="M16 13 L3 20 L5 21 L16 17 L27 21 L29 20 Z"/>
+          <path d="M16 24 L10 28 L11 29 L16 27 L21 29 L22 28 Z"/>`,
+  heavy: `<ellipse cx="16" cy="16" rx="2.8" ry="13"/>
+          <path d="M16 11 L1 20 L2.5 21.5 L16 16 L29.5 21.5 L31 20 Z"/>
+          <path d="M16 25.5 L9 29.5 L10 30.5 L16 28.5 L22 30.5 L23 29.5 Z"/>
+          <rect x="6.3" y="15.3" width="2" height="3.6" rx="0.9"/><rect x="10.3" y="13" width="2" height="3.6" rx="0.9"/>
+          <rect x="19.7" y="13" width="2" height="3.6" rx="0.9"/><rect x="23.7" y="15.3" width="2" height="3.6" rx="0.9"/>`,
+};
+function acKind(a) {
+  const cat = (a && a.category || '').toUpperCase();
+  if (cat === 'A5') return 'heavy';
+  if (cat === 'A1' || cat === 'A2') return 'light';
+  if (!cat && isVfr(a)) return 'light';
+  return 'jet';
+}
+function isVfr(a) {
+  if (!a) return false;
+  const fp = fpCache[a.hex];
+  if (fp && fp.type) return fp.type === 'VFR';
+  return a.squawk === '1200' || a.squawk === '1202';
+}
+function acIcon(a, heading, color, px) {
+  const kind = acKind(a), vfr = isVfr(a);
+  const stroke = vfr ? 'stroke="#fff" stroke-width="1.3" stroke-dasharray="2 1.5"' : 'stroke="#000" stroke-width="0.8"';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 32 32">
+    <g transform="rotate(${Math.round(heading)},16,16)" fill="${color}" ${stroke}>${AC_SHAPES[kind]}</g></svg>`;
+  return L.divIcon({ html: svg, className: '', iconSize: [px, px], iconAnchor: [px / 2, px / 2] });
+}
+(function iconLegend() {
+  const el = document.getElementById('icon-legend');
+  if (!el) return;
+  const item = (a, label) => `<span style="display:inline-flex;align-items:center;gap:3px;">${acIcon(a, 0, '#8aaecc', 18).options.html}${label}</span>`;
+  el.innerHTML = item({ category: 'A1', squawk: '7000' }, 'Light (A1)') + item({ category: 'A3' }, 'Jet (A3/A4)') +
+                 item({ category: 'A5' }, 'Heavy (A5)') + item({ category: 'A1', squawk: '1200' }, 'VFR (dashed)');
+})();
+const iconKey = (a, heading, color) => `${acKind(a)}|${isVfr(a) ? 'v' : 'i'}|${Math.round(heading / 5)}|${color}`;
+
 function planeIcon(heading, color) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
     <g transform="rotate(${heading},16,16)">
@@ -531,18 +593,117 @@ function planeIcon(heading, color) {
 }
 
 // ── Draw trail as colored segments ─────────────────────────────────────────
+// Consecutive segments with the same altitude color and fade step are merged
+// into one polyline, so a long track (history + live) stays cheap to draw.
+let showTrack = localStorage.getItem('tracker.showTrack') !== '0';
 function drawTrail() {
   trailLines.forEach(l => map.removeLayer(l));
   trailLines = [];
+  if (!showTrack || trail.length < 2) return;
+  let run = null;
+  const flush = () => { if (run && run.pts.length > 1) trailLines.push(L.polyline(run.pts, { color: run.col, weight: 3, opacity: run.op }).addTo(map)); };
   for (let i = 1; i < trail.length; i++) {
     const a = trail[i-1], b = trail[i];
     const col = altColor((a.alt+b.alt)/2);
-    const opacity = 0.3 + 0.7 * (i / trail.length);
-    const line = L.polyline([[a.lat,a.lon],[b.lat,b.lon]], {
-      color: col, weight: 3, opacity
-    }).addTo(map);
-    trailLines.push(line);
+    const op = Math.round((0.3 + 0.7 * (i / trail.length)) * 10) / 10;
+    if (run && run.col === col && run.op === op) run.pts.push([b.lat, b.lon]);
+    else { flush(); run = { col, op, pts: [[a.lat, a.lon], [b.lat, b.lon]] }; }
   }
+  flush();
+}
+
+// ── Other aircraft: small icons colored by altitude, click one to track it ─
+let showOthers = localStorage.getItem('tracker.showOthers') === '1';
+const otherLayer = L.layerGroup();
+const otherMarkers = new Map();   // hex -> marker
+function smallPlaneIcon(heading, color) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 32 32">
+    <g transform="rotate(${Math.round(heading)},16,16)">
+      <ellipse cx="16" cy="16" rx="2.2" ry="10" fill="${color}" stroke="#000" stroke-width="1"/>
+      <path d="M16 13 L3 20 L5 21 L16 17 L27 21 L29 20 Z" fill="${color}" stroke="#000" stroke-width="1"/>
+      <path d="M16 24 L10 28 L11 29 L16 27 L21 29 L22 28 Z" fill="${color}" stroke="#000" stroke-width="1"/>
+    </g></svg>`;
+  return L.divIcon({ html: svg, className: 'other-ac', iconSize: [18, 18], iconAnchor: [9, 9] });
+}
+function drawOthers(list) {
+  if (!showOthers) { otherLayer.remove(); return; }
+  if (!map.hasLayer(otherLayer)) otherLayer.addTo(map);
+  const seen = new Set();
+  for (const a of list || []) {
+    if (!a || a.lat == null || a.lon == null || a.hex === targetHex) continue;
+    seen.add(a.hex);
+    const alt = a.alt_baro === 'ground' ? 0 : (a.alt_baro || 0);
+    const key = iconKey(a, a.track || 0, altColor(alt));
+    const px = acKind(a) === 'heavy' ? 22 : acKind(a) === 'light' ? 15 : 18;
+    let m = otherMarkers.get(a.hex);
+    if (!m) {
+      m = L.marker([a.lat, a.lon], { icon: acIcon(a, a.track || 0, altColor(alt), px), zIndexOffset: -100 });
+      m.on('click', () => {
+        document.getElementById('hex-input').value = a.hex;
+        history.replaceState(null, '', '#' + a.hex);
+        startTracking(a.hex);
+      });
+      m._key = key;
+      m.addTo(otherLayer);
+      otherMarkers.set(a.hex, m);
+    } else {
+      m.setLatLng([a.lat, a.lon]);
+      if (m._key !== key) { m.setIcon(acIcon(a, a.track || 0, altColor(alt), px)); m._key = key; }
+    }
+    const fp = fpCache[a.hex];
+    const route = fp && fp.dep && fp.dst ? ` · ${fp.dep}→${fp.dst}` : '';
+    const kindLbl = { light: 'light', jet: 'jet', heavy: 'heavy' }[acKind(a)];
+    m.bindTooltip(`${(a.flight || a.hex).trim()} · ${isVfr(a) ? 'VFR' : 'IFR'} ${kindLbl}${a.category ? ` (${a.category})` : ''} · ` +
+      `${Math.round(alt).toLocaleString()} ft${route}`, { direction: 'top', offset: [0, -8] });
+  }
+  for (const [hex, m] of otherMarkers) {
+    if (!seen.has(hex)) { otherLayer.removeLayer(m); otherMarkers.delete(hex); }
+  }
+}
+const showOthersBox = document.getElementById('show-others');
+showOthersBox.checked = showOthers;
+showOthersBox.addEventListener('change', () => {
+  showOthers = showOthersBox.checked;
+  localStorage.setItem('tracker.showOthers', showOthers ? '1' : '0');
+  drawOthers(lastAircraftList);
+});
+let lastAircraftList = [];
+
+const showTrackBox = document.getElementById('show-track');
+showTrackBox.checked = showTrack;
+showTrackBox.addEventListener('change', () => {
+  showTrack = showTrackBox.checked;
+  localStorage.setItem('tracker.showTrack', showTrack ? '1' : '0');
+  drawTrail();
+});
+
+// ── Flown track from the position history (/api/v2/track) ─────────────────
+const historyLoaded = new Set();
+async function loadHistory(hex, fp) {
+  if (historyLoaded.has(hex)) return;
+  historyLoaded.add(hex);
+  try {
+    // Back to departure (from the flight plan), at most 24 h. The simulator's
+    // dep_time can be on its own clock (ahead of ours): fall back to 12 h then.
+    const dep = fp && fp.dep_time ? fp.dep_time * 1000 : null;
+    const flown = dep ? Date.now() - dep : 0;
+    const minutes = flown > 0 && flown < 86400000 ? Math.max(60, Math.ceil(flown / 60000) + 10) : 720;
+    const r = await fetch(`${API_BASE}/api/v2/track/${hex}?minutes=${minutes}`);
+    if (!r.ok) return;
+    const d = await r.json();
+    const f = d.fields || ['t', 'lat', 'lon', 'alt'], n = f.length, p = d.points || [];
+    const it = f.indexOf('t'), ila = f.indexOf('lat'), ilo = f.indexOf('lon'), ial = f.indexOf('alt');
+    const hist = [];
+    for (let i = 0; i + n <= p.length; i += n) {
+      if (p[i + ila] == null || p[i + ilo] == null) continue;
+      hist.push({ lat: p[i + ila], lon: p[i + ilo], alt: p[i + ial] || 0, ts: p[i + it] });
+    }
+    if (hex !== targetHex || !hist.length) return;
+    hist.sort((a, b) => a.ts - b.ts);
+    const lastT = hist[hist.length - 1].ts;
+    trail = hist.concat(trail.filter(pt => !pt.ts || pt.ts > lastT)).slice(-MAX_TRAIL);
+    drawTrail();
+  } catch (e) { console.error('track history error:', e); }
 }
 
 // ── Draw waypoints from flight plan ───────────────────────────────────────
@@ -577,6 +738,71 @@ function drawWaypoints(fp, currentWptIdx) {
   });
 }
 
+// ── Arrival (STAR) waypoints: amber line and labelled fixes into the airport ─
+let starLayer = null;
+function drawStar(fp, ac) {
+  if (starLayer) { map.removeLayer(starLayer); starLayer = null; }
+  const sw = (fp && fp.star_waypoints || []).filter(w => w && w.lat != null && w.lon != null);
+  if (!sw.length) return;
+  starLayer = L.layerGroup().addTo(map);
+  const nextId = fp.next_fix && fp.next_fix.id;
+  // Where the arrival starts on screen: from the last enroute fix still ahead,
+  // or from the aircraft when the enroute route is done
+  const enr = (fp.waypoints || []).filter(w => w && w.lat != null);
+  const enrEnd = (fp.sid_waypoints || []).length + enr.length;
+  const lastEnr = (fp._nextAll ?? 0) < enrEnd && enr.length ? enr[enr.length - 1] : null;
+  const start = lastEnr ? [lastEnr.lat, lastEnr.lon] : (ac ? [ac.lat, ac.lon] : null);
+  const pts = sw.map(w => [w.lat, w.lon]);
+  if (start) L.polyline([start, pts[0]], { color: '#f59e0b', weight: 1.5, opacity: 0.5, dashArray: '2,6' }).addTo(starLayer);
+  if (fp.dst_lat != null) pts.push([fp.dst_lat, fp.dst_lon]);
+  L.polyline(pts, { color: '#f59e0b', weight: 2.5, opacity: 0.85 }).addTo(starLayer);
+  const label = fp.star ? `${fp.star}` : 'Arrival';
+  sw.forEach((w, i) => {
+    const isNext = w.id === nextId;
+    const m = L.circleMarker([w.lat, w.lon], {
+      radius: isNext ? 6 : 4, color: '#000', weight: 1,
+      fillColor: isNext ? '#fde047' : '#f59e0b', fillOpacity: 1,
+    }).addTo(starLayer);
+    m.bindTooltip(`${w.id}${i === 0 ? ` · ${label}` : ''}`,
+      { permanent: true, direction: 'right', offset: [6, 0], className: 'star-label' + (isNext ? ' next' : '') });
+    m.bindPopup(`<b>${w.id}</b><br>${label}${i === 0 ? ' entry' : ''}<br>${w.lat.toFixed(4)}, ${w.lon.toFixed(4)}`);
+  });
+}
+
+// ── Next fix: index into SID + enroute + STAR ─────────────────────────────
+// The simulator's next_wpt_idx counts its own internal route list (rebuilt and
+// reset to 0 when a plan is repaired), so it can't index the lists shown here.
+// Use the next fix it reports (next_fix); failing that, the fix from which the
+// remaining route to the airport is shortest.
+function allFixes(fp) {
+  return fp ? [
+    ...(fp.sid_waypoints||[]).map(w=>({...w,seg:'sid'})),
+    ...(fp.waypoints||[]).map(w=>({...w,seg:'enroute'})),
+    ...(fp.star_waypoints||[]).map(w=>({...w,seg:'star'}))
+  ].filter(w => w && w.lat != null && w.lon != null) : [];
+}
+function nextFixIndex(fp, wpts, acLat, acLon) {
+  if (!fp || !wpts.length) return 0;
+  const nf = fp.next_fix;
+  if (nf && nf.id) {
+    const hit = wpts.findIndex(w => w.id === nf.id &&
+      (nf.lat == null || (Math.abs(w.lat - nf.lat) < 0.02 && Math.abs(w.lon - nf.lon) < 0.02)));
+    if (hit >= 0) return hit;
+    if (nf.kind && nf.kind !== 'waypoint') return wpts.length;   // runway / airport: route done
+  }
+  if (acLat == null) return 0;
+  // remaining[i] = route length from fix i to the last fix
+  const rem = new Array(wpts.length).fill(0);
+  for (let i = wpts.length - 2; i >= 0; i--)
+    rem[i] = rem[i + 1] + distNm(wpts[i].lat, wpts[i].lon, wpts[i + 1].lat, wpts[i + 1].lon);
+  let best = 0, bestD = Infinity;
+  wpts.forEach((w, i) => {
+    const d = distNm(acLat, acLon, w.lat, w.lon) + rem[i];
+    if (d < bestD - 1e-6) { bestD = d; best = i; }
+  });
+  return best;
+}
+
 // ── Render waypoint list in sidebar ───────────────────────────────────────
 function renderWptList(fp, currentWptIdx) {
   const panel = document.getElementById('waypoints-panel');
@@ -604,13 +830,8 @@ function renderWptList(fp, currentWptIdx) {
   // ETA: use aircraft position + groundspeed from latest poll
   const acLat = fp.ac_lat, acLon = fp.ac_lon, acGs = fp.ac_gs || 0;
   const hasEta = acLat != null && acGs > 50;
-  let closestIdx = 0, closestDist = Infinity;
-  if (hasEta) {
-    allWpts.forEach((w, i) => {
-      const d = distNm(acLat, acLon, w.lat, w.lon);
-      if (d < closestDist) { closestDist = d; closestIdx = i; }
-    });
-  }
+  // First fix still ahead (earlier ones are greyed out as passed)
+  const closestIdx = hasEta ? nextFixIndex(fp, allWpts, acLat, acLon) : 0;
   const cumDist = allWpts.map((w, i) => {
     if (!hasEta || i < closestIdx) return null;
     if (i === closestIdx) return distNm(acLat, acLon, w.lat, w.lon);
@@ -747,12 +968,8 @@ function updateStats(ac, fp) {
 
   // Next waypoint
   const nwptRow = document.getElementById('next-wpt-row');
-  const allWpts = fp ? [
-    ...(fp.sid_waypoints||[]).map(w=>({...w,seg:'sid'})),
-    ...(fp.waypoints||[]).map(w=>({...w,seg:'enroute'})),
-    ...(fp.star_waypoints||[]).map(w=>({...w,seg:'star'}))
-  ] : [];
-  const nIdx = fp ? (fp.next_wpt_idx ?? 0) : 0;
+  const allWpts = allFixes(fp);
+  const nIdx = nextFixIndex(fp, allWpts, ac.lat, ac.lon);
   const nw = allWpts[nIdx];
   const listEl = document.getElementById('next-wpts-list');
   if (nw && ac.lat != null && ac.gs > 0) {
@@ -895,6 +1112,8 @@ async function poll() {
     const r = await fetch(`${API_BASE}/api/aircraft`);
     const data = await r.json();
     if (!data.aircraft) return;
+    lastAircraftList = data.aircraft;
+    drawOthers(lastAircraftList);
     const ac = data.aircraft.find(a =>
       a.hex === targetHex ||
       (a.flight && a.flight.trim().toLowerCase() === targetHex.toLowerCase())
@@ -911,7 +1130,7 @@ async function poll() {
     setStatus('tracking');
 
     // Append trail point
-    const pt = { lat: ac.lat, lon: ac.lon, alt: ac.alt_baro || 0 };
+    const pt = { lat: ac.lat, lon: ac.lon, alt: ac.alt_baro || 0, ts: Date.now() };
     if (!trail.length || trail[trail.length-1].lat !== pt.lat || trail[trail.length-1].lon !== pt.lon) {
       trail.push(pt);
       if (trail.length > MAX_TRAIL) trail.shift();
@@ -921,10 +1140,15 @@ async function poll() {
     // Move/create marker
     const color = altColor(pt.alt);
     if (!acMarker) {
-      acMarker = L.marker([ac.lat, ac.lon], { icon: planeIcon(ac.track||0, color) }).addTo(map);
+      acMarker = L.marker([ac.lat, ac.lon], { icon: acIcon(ac, ac.track||0, color, acKind(ac) === 'heavy' ? 38 : acKind(ac) === 'light' ? 28 : 32) }).addTo(map);
+      acMarker._key = iconKey(ac, ac.track||0, color);
     } else {
       acMarker.setLatLng([ac.lat, ac.lon]);
-      acMarker.setIcon(planeIcon(ac.track||0, color));
+      const k = iconKey(ac, ac.track||0, color);
+      if (acMarker._key !== k) {
+        acMarker.setIcon(acIcon(ac, ac.track||0, color, acKind(ac) === 'heavy' ? 38 : acKind(ac) === 'light' ? 28 : 32));
+        acMarker._key = k;
+      }
     }
 
     // Fetch flight plan
@@ -943,6 +1167,7 @@ async function poll() {
       }
     } catch(e) { console.error('fp fetch error:', e); flightPlan = null; }
     if (flightPlan) { flightPlan.ac_lat = ac.lat; flightPlan.ac_lon = ac.lon; flightPlan.ac_gs = ac.gs; }
+    loadHistory(ac.hex, flightPlan && !flightPlan.error ? flightPlan : null);
     renderSelector();
 
     // Sidebar
@@ -965,8 +1190,12 @@ async function poll() {
     updateStats(ac, flightPlan);
     updateFlightPlan(flightPlan, ac);
 
-    const wptIdx = flightPlan ? (flightPlan.next_wpt_idx ?? flightPlan.wpt_idx ?? 0) : 0;
+    // Next fix as an index into the enroute list (dots on the map)
+    const nAll = nextFixIndex(flightPlan, allFixes(flightPlan), ac.lat, ac.lon);
+    const wptIdx = flightPlan ? nAll - (flightPlan.sid_waypoints || []).length : 0;
+    if (flightPlan) flightPlan._nextAll = nAll;
     drawWaypoints(flightPlan, wptIdx);
+    drawStar(flightPlan, ac);
     renderWptList(flightPlan, wptIdx);
 
     // Keep map centered on aircraft if autoCenter is on
@@ -997,6 +1226,8 @@ function startTracking(query) {
   document.getElementById('waypoints-panel').style.display = 'none';
   document.getElementById('no-track').style.display = 'none';
 
+  if (starLayer) { map.removeLayer(starLayer); starLayer = null; }
+  historyLoaded.clear();
   targetHex = query.trim().toLowerCase();
   setStatus('searching');
   document.getElementById('flight-id').textContent = targetHex;
@@ -1008,6 +1239,10 @@ function startTracking(query) {
 }
 
 // ── UI events ─────────────────────────────────────────────────────────────
+document.getElementById('divert-btn').addEventListener('click', () => {
+  const hex = /^[0-9a-f]{6}$/.test(targetHex || '') ? targetHex : '';
+  window.open(`/divert${hex ? '?hex=' + hex : ''}`, '_blank');
+});
 document.getElementById('track-btn').addEventListener('click', () => {
   const v = document.getElementById('hex-input').value.trim();
   if (v) startTracking(v);

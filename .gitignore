@@ -62,3 +62,6 @@ tools/cifp_current.zip
 
 # Environment variables
 .env
+
+# North Atlantic Tracks cache, fetched by the simulator at every start
+tools/nat-tracks.json

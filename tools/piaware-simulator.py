@@ -598,6 +598,15 @@ def _departure_runways(icao: str):
 
 def _assign_landing_runway(f):
     """Least-loaded landing runway; ties go to the centerline nearest the aircraft."""
+    pin = getattr(f, "_divert_rwy", None)
+    if pin and not _rwy_closed(f.dst_name, pin):
+        # Runway chosen by a divert command: land there even if it is not a
+        # runway the airport is landing on now
+        r = next((x for x in _landing_runways(f.dst_name) if x["id"] == pin), None) \
+            or _rwy_with_course(f.dst_name, pin)
+        if r:
+            _RWY_LOAD[(f.dst_name, r["id"])] = _RWY_LOAD.get((f.dst_name, r["id"]), 0) + 1
+            return r
     rwys = _landing_runways(f.dst_name)
     if not rwys:
         return None
@@ -975,6 +984,10 @@ IFR_AIRPORTS, GA_AIRPORTS = _load_airports()
 # tools/build-canada-airports.py): FAA data has no Canadian runways, so these
 # are merged into the airport, runway, elevation and parallel-runway tables.
 AIRPORTS_CANADA_JSON = os.path.join(os.path.dirname(__file__), "airports-canada.json")
+# International destinations (tools/airports-intl.json, same builder, "intl"
+# set): flown only to and from North American airports, up to INTL_MAX_NM.
+AIRPORTS_INTL_JSON = os.path.join(os.path.dirname(__file__), "airports-intl.json")
+_EXTRA_AIRPORTS = set()   # airports merged from these files (get generated procedures)
 
 def _merge_extra_airports(path: str) -> int:
     try:
@@ -983,6 +996,7 @@ def _merge_extra_airports(path: str) -> int:
     except (OSError, ValueError):
         return 0
     have = {a[0] for a in IFR_AIRPORTS}
+    _EXTRA_AIRPORTS.update(extra)
     for icao, a in extra.items():
         if icao not in have:
             IFR_AIRPORTS.append((icao, a["lat"], a["lon"]))
@@ -997,6 +1011,12 @@ def _merge_extra_airports(path: str) -> int:
 _n_canada = _merge_extra_airports(AIRPORTS_CANADA_JSON)
 if _n_canada:
     print(f"[piaware-sim] {_n_canada} Canadian airports added from airports-canada.json")
+_before_intl = set(_EXTRA_AIRPORTS)
+_n_intl = _merge_extra_airports(AIRPORTS_INTL_JSON)
+INTL_AIRPORTS = _EXTRA_AIRPORTS - _before_intl
+if _n_intl:
+    print(f"[piaware-sim] {_n_intl} international airports added from airports-intl.json: "
+          + ", ".join(sorted(INTL_AIRPORTS)))
 
 
 # ---------------------------------------------------------------------------
@@ -1093,7 +1113,13 @@ AIRLINE_PREFIXES = [
     ("philippine airlines", "PAL"), ("qantas", "QFA"),
     ("british airways", "BAW"),   ("lufthansa", "DLH"),
     ("air france", "AFR"),
+    ("aer lingus", "EIN"),        ("emirates", "UAE"),
+    ("japan airlines", "JAL"),    ("all nippon", "ANA"),
+    ("singapore airlines", "SIA"),
 ]
+# Operator names containing these are never airline fleets (e.g. "United Arab
+# Emirates Air Force", "Emirates Flight Training Academy")
+AIRLINE_OPERATOR_EXCLUDE = ("air force", "training", "academy", "navy", "army")
 
 def _load_airline_networks() -> dict:
     try:
@@ -1141,7 +1167,7 @@ def _distance_nm(lat1, lon1, lat2, lon2):
 # runway helpers it uses need _bearing / _distance_nm.
 _n_gen = 0
 for _icao, _lat, _lon in [a for a in IFR_AIRPORTS if a[0] in RUNWAYS]:
-    if not _icao.startswith("C"):
+    if _icao not in _EXTRA_AIRPORTS:
         continue
     if not (SIDS_STARS.get(_icao, {}).get("sids") or SIDS_STARS.get(_icao, {}).get("stars")):
         SIDS_STARS[_icao] = _generate_procedures(_icao, float(_lat), float(_lon))
@@ -1159,13 +1185,148 @@ AIRPORT_PAIRS = [
 ]
 AIRPORT_PAIRS += [(b, a) for a, b in AIRPORT_PAIRS]
 
+_NA_AIRPORTS = [a for a in IFR_AIRPORTS if a[0] not in INTL_AIRPORTS]
 IFR_PAIRS = [
     (dep, dst)
-    for i, dep in enumerate(IFR_AIRPORTS)
-    for dst in IFR_AIRPORTS[i + 1:]
+    for i, dep in enumerate(_NA_AIRPORTS)
+    for dst in _NA_AIRPORTS[i + 1:]
     if IFR_MIN_NM <= _distance_nm(dep[1], dep[2], dst[1], dst[2]) <= IFR_MAX_NM
 ]
+# International: each destination to and from North American airports
+# (K/C/P idents), great circle up to INTL_MAX_NM (Singapore-New York is ~8,300)
+INTL_MAX_NM = 9000
+INTL_PAIRS = [
+    (na, ia)
+    for ia in IFR_AIRPORTS if ia[0] in INTL_AIRPORTS
+    for na in _NA_AIRPORTS if na[0][0] in "KCP"
+    if IFR_MIN_NM <= _distance_nm(na[1], na[2], ia[1], ia[2]) <= INTL_MAX_NM
+]
+IFR_PAIRS += INTL_PAIRS
 IFR_PAIRS += [(b, a) for a, b in IFR_PAIRS]
+
+
+# ---------------------------------------------------------------------------
+# North Atlantic Tracks (the day's Organised Track System), pulled from the
+# FAA NMS portal at every start (load_nat_tracks) and cached in
+# tools/nat-tracks.json for starts without network. Flights between North
+# America and the European destinations fly the track that adds the least
+# distance, if one is open in their direction, at one of its flight levels.
+# ---------------------------------------------------------------------------
+NAT_URL = "https://nms.aim.faa.gov/datanat/nat.json"
+NAT_CACHE = os.path.join(os.path.dirname(__file__), "nat-tracks.json")
+NAT_EUROPE = {"EIDW", "EGLL", "LFPG", "EDDM"}
+NAT_MAX_DETOUR = 1.15        # use a track only if it adds at most 15% to the great circle
+NAT_TRACKS = []              # [{"id", "points": [{id, lat, lon}] east->west, "east": [ft], "west": [ft]}]
+NAT_INFO = {"source": None, "valid": None, "fetched": None}
+
+
+def _nat_fix_table():
+    """Named fix -> (lat, lon), from the route and procedure data."""
+    table = {}
+    for r in IFR_ROUTES.values():
+        for w in r.get("waypoints", []):
+            if "id" in w and "lat" in w:
+                table.setdefault(w["id"], (w["lat"], w["lon"]))
+    for procs in SIDS_STARS.values():
+        for kind in ("sids", "stars"):
+            for p in procs.get(kind, []):
+                for w in list(p.get("waypoints", [])) + list(p.get("trans_waypoints", [])):
+                    if "id" in w and "lat" in w:
+                        table.setdefault(w["id"], (w["lat"], w["lon"]))
+    return table
+
+
+def _parse_nat(parts) -> list:
+    """Tracks from the NAT message parts (the FAA JSON list)."""
+    text = "\n".join(p.get("condition_message", "") for p in
+                     sorted(parts, key=lambda p: (p.get("part_no") or 0)))
+    fixes = None
+    tracks, cur = [], None
+    for line in (l.strip().rstrip("-") for l in text.replace("\r", "").split("\n")):
+        m = re.match(r"^([A-Z]) ((?:\S+ ?)+)$", line)
+        if m and "/" in m.group(2):
+            pts = []
+            for tok in m.group(2).split():
+                c = re.fullmatch(r"(\d{2})(\d{2})?/(\d{2,3})", tok)
+                if c:
+                    pts.append({"id": tok, "lat": int(c.group(1)) + int(c.group(2) or 0) / 60.0,
+                                "lon": -float(c.group(3))})
+                elif re.fullmatch(r"[A-Z]{2,5}", tok):
+                    if fixes is None:
+                        fixes = _nat_fix_table()
+                    if tok in fixes:   # named entry/exit fix we have coordinates for
+                        pts.append({"id": tok, "lat": fixes[tok][0], "lon": fixes[tok][1]})
+            cur = {"id": m.group(1), "points": pts, "east": [], "west": []}
+            tracks.append(cur)
+        elif cur and (line.startswith("EAST LVLS") or line.startswith("WEST LVLS")):
+            lv = [int(x) * 100 for x in line.split()[2:] if x.isdigit()]
+            cur["east" if line.startswith("EAST") else "west"] = lv
+    return [t for t in tracks if len(t["points"]) >= 2]
+
+
+def load_nat_tracks(fetch=True) -> int:
+    """Pull the current tracks (or use the cache); returns how many."""
+    parts, src = None, None
+    if fetch:
+        try:
+            import urllib.request as _ur
+            req = _ur.Request(NAT_URL, headers={"User-Agent": "piaware-simulator", "Accept": "application/json"})
+            with _ur.urlopen(req, timeout=10) as r:
+                parts = json.load(r)
+            if not isinstance(parts, list) or not parts:
+                raise ValueError("no track message in the response")
+            with open(NAT_CACHE, "w", encoding="utf-8") as fh:
+                json.dump({"fetched": round(_real_time.time()), "url": NAT_URL, "parts": parts}, fh)
+            src, fetched = "FAA NMS", _real_time.time()
+        except Exception as e:
+            print(f"[piaware-sim] NAT tracks: fetch failed ({e}); trying the cache")
+            parts = None
+    if parts is None:
+        try:
+            with open(NAT_CACHE, encoding="utf-8") as fh:
+                c = json.load(fh)
+            parts, src, fetched = c.get("parts") or [], "cache", c.get("fetched")
+        except (OSError, ValueError):
+            print("[piaware-sim] NAT tracks: none available; transatlantic flights fly the great circle")
+            NAT_TRACKS.clear()
+            return 0
+    NAT_TRACKS[:] = _parse_nat(parts)
+    starts = [p.get("start_datetime") for p in parts if p.get("start_datetime")]
+    ends = [p.get("end_datetime") for p in parts if p.get("end_datetime")]
+    NAT_INFO.update(source=src, fetched=fetched,
+                    valid=f"{min(starts)} to {max(ends)}" if starts and ends else None)
+    desc = ", ".join(f"{t['id']}({'E' if t['east'] else ''}{'W' if t['west'] else ''})" for t in NAT_TRACKS)
+    print(f"[piaware-sim] NAT tracks from {src}: {len(NAT_TRACKS)} ({desc}), valid {NAT_INFO['valid']}")
+    return len(NAT_TRACKS)
+
+
+def _pick_nat_track(dep, dst):
+    """(track, points in flying order, flight levels in ft) for a flight
+    between North America and NAT_EUROPE, or None for the great circle."""
+    if not NAT_TRACKS:
+        return None
+    if dep[0] in NAT_EUROPE and dst[0] not in INTL_AIRPORTS:
+        way = "west"
+    elif dst[0] in NAT_EUROPE and dep[0] not in INTL_AIRPORTS:
+        way = "east"
+    else:
+        return None
+    direct = _distance_nm(dep[1], dep[2], dst[1], dst[2])
+    best = []
+    for t in NAT_TRACKS:
+        if not t[way]:
+            continue
+        pts = t["points"] if way == "west" else list(reversed(t["points"]))
+        d = _distance_nm(dep[1], dep[2], pts[0]["lat"], pts[0]["lon"])
+        d += sum(_distance_nm(a["lat"], a["lon"], b["lat"], b["lon"]) for a, b in zip(pts, pts[1:]))
+        d += _distance_nm(pts[-1]["lat"], pts[-1]["lon"], dst[1], dst[2])
+        if d <= direct * NAT_MAX_DETOUR:
+            best.append((d, t, pts))
+    if not best:
+        return None
+    lo = min(b[0] for b in best)
+    d, t, pts = random.choice([b for b in best if b[0] <= lo * 1.03])   # spread over near-equal tracks
+    return t, pts, t[way]
 
 # Build per-airline pair pools from airline-networks.json
 def _build_airline_pair_pools(ifr_pairs: list, networks: dict) -> dict:
@@ -1310,7 +1471,8 @@ def load_fleet():
         reg = ac.get("registration") or ""
         typecode = ac.get("typecode") or ""
         operator = (ac.get("operator") or "").lower()
-        prefix = next((p for frag, p in AIRLINE_PREFIXES if frag in operator), None)
+        prefix = None if any(x in operator for x in AIRLINE_OPERATOR_EXCLUDE) else \
+            next((p for frag, p in AIRLINE_PREFIXES if frag in operator), None)
         if prefix and typecode and len(airline_pool) < 5000:
             airline_pool.append((icao24, prefix, False))
         elif reg.startswith("N") and typecode and typecode[0] in ("C", "P", "B") and len(ga_pool) < 5000:
@@ -1541,6 +1703,15 @@ class IFRFlight:
         # Load airway waypoints for this pair; fall back to direct if none.
         rdata = IFR_ROUTES.get(f"{self.dep_name}:{self.dst_name}", {})
         raw_wpts = rdata.get("waypoints", [])
+        # Transatlantic: fly a North Atlantic Track at one of its levels
+        self.nat_track, self.nat_wpts = None, None
+        nat = _pick_nat_track(dep, dst) if not raw_wpts else None
+        if nat:
+            t, pts, levels = nat
+            self.nat_track = t["id"]
+            self.nat_wpts = [{"id": p["id"], "lat": round(p["lat"], 5), "lon": round(p["lon"], 5)} for p in pts]
+            raw_wpts = self.nat_wpts
+            self.target_alt = float(random.choice(levels))
         self.waypoints = [(w["lat"], w["lon"]) for w in raw_wpts if "lat" in w]
         self.wpt_idx = 0   # index into self.waypoints
 
@@ -1642,6 +1813,10 @@ class IFRFlight:
                 new_star = self.star
             else:
                 new_star, self.star_trans = _pick_generated_star(self.dst_name, self.lat, self.lon)
+        dv = getattr(self, "divert", None)
+        if dv and dv.get("star"):
+            # Keep the STAR and entry chosen by the divert command
+            new_star, self.star_trans = dv["star"], dv.get("transition")
         full_sw = _star_waypoints_full(self.dst_name, new_star,
                                        getattr(self, 'star_trans', None),
                                        self.dst_lat, self.dst_lon) if new_star else []
@@ -1796,6 +1971,11 @@ class IFRFlight:
         if pin and any(r["id"] == pin for r in rwys):
             rwys = [r for r in rwys if r["id"] == pin]
         self._rwy_pin = None
+        dpin = getattr(self, "_divert_rwy", None)       # runway chosen by a divert
+        if dpin and not _rwy_closed(self.dst_name, dpin):
+            r = next((x for x in rwys if x["id"] == dpin), None) or _rwy_with_course(self.dst_name, dpin)
+            if r:
+                rwys = [r]
         for r in rwys:
             sides = [r["side"]] if r.get("side") is not None else [1.0, -1.0]
             for s in sides:
@@ -2144,6 +2324,8 @@ class IFRFlight:
         self.lat += (nm / 60.0) * math.cos(math.radians(self.track))
         self.lon += (nm / 60.0) * math.sin(math.radians(self.track)) / max(
             0.2, math.cos(math.radians(self.lat)))
+        if self.lon >= 180.0 or self.lon < -180.0:      # across the dateline
+            self.lon = (self.lon + 540.0) % 360.0 - 180.0
         self.messages += random.randint(1, 4)
         # Hard ceiling — clamp altitude and force descent if exceeded
         if self.alt > IFR_ALT_CEILING and self.phase not in (_DESCEND, _APPROACH, _LANDED):
@@ -2178,6 +2360,9 @@ class IFRFlight:
             "phase": self.phase, "wpt_idx": self.wpt_idx,
             # The live list, which flight-plan repair trims: wpt_idx indexes it
             "waypoints": [[round(a, 6), round(b, 6)] for a, b in self.waypoints],
+            "nat_track": getattr(self, "nat_track", None), "nat_wpts": getattr(self, "nat_wpts", None),
+            "divert": getattr(self, "divert", None), "divert_wpts": getattr(self, "divert_wpts", None),
+            "divert_rwy": getattr(self, "_divert_rwy", None),
             "sid": self.sid, "sid_trans": getattr(self, "sid_trans", None),
             "star": self.star, "star_trans": getattr(self, "star_trans", None),
             "rwy": self.rwy,
@@ -2200,8 +2385,11 @@ class IFRFlight:
         obj.target_alt = d["target_alt"]; obj.gs = d["gs"]
         obj.track = d["track"]; obj.baro_rate = d["baro_rate"]
         obj.phase = d["phase"]; obj.wpt_idx = d.get("wpt_idx", 0)
+        obj.nat_track, obj.nat_wpts = d.get("nat_track"), d.get("nat_wpts")
+        obj.divert, obj.divert_wpts = d.get("divert"), d.get("divert_wpts")
+        obj._divert_rwy = d.get("divert_rwy")
         rdata = IFR_ROUTES.get(f"{obj.dep_name}:{obj.dst_name}", {})
-        raw_wpts = rdata.get("waypoints", [])
+        raw_wpts = rdata.get("waypoints", []) or (obj.nat_wpts or [])
         obj.waypoints = [(w["lat"], w["lon"]) for w in raw_wpts if "lat" in w]
         wpt_ids = [w["id"] for w in raw_wpts if "id" in w]
         first_wpt = next((w for w in raw_wpts if "lat" in w), None)
@@ -2257,6 +2445,18 @@ class IFRFlight:
         """Compute and cache the parts of flightplan_json that never change mid-flight."""
         key = f"{self.dep_name}:{self.dst_name}"
         rdata = IFR_ROUTES.get(key, {})
+        nat_wpts = getattr(self, "nat_wpts", None)
+        if getattr(self, "divert", None):
+            # Diverted: the route flown from the divert point
+            dw = getattr(self, "divert_wpts", None) or []
+            rdata = {"waypoints": dw,
+                     "route": f"{self.dep_name} " + (" ".join(w["id"] for w in dw) if dw else "DCT")
+                              + f" {self.dst_name}"}
+        elif not rdata and nat_wpts:
+            # Route along a North Atlantic Track
+            rdata = {"waypoints": nat_wpts,
+                     "route": f"{self.dep_name} " + " ".join(w["id"] for w in nat_wpts)
+                              + f" NAT{self.nat_track} {self.dst_name}"}
         route = rdata.get("route", f"{self.dep_name} DCT {self.dst_name}")
         route_parts = route.split()
         first_enroute = route_parts[1] if len(route_parts) > 2 else None
@@ -2276,6 +2476,8 @@ class IFRFlight:
             "dst_lon": self.dst_lon,
             "squawk": self.squawk,
             "route": route,
+            "nat_track": getattr(self, "nat_track", None),
+            "divert": getattr(self, "divert", None),
             "sid": self.sid,
             "sid_alt": _proc_alt(self.dep_name, self.sid, "sids"),
             "star": self.star,
@@ -2497,7 +2699,8 @@ class Simulation:
 
         restricted = {k: len(v) for k, v in AIRLINE_PAIR_POOLS.items() if len(v) < len(IFR_PAIRS)}
         print(f"[piaware-sim] {len(AIRPORT_PAIRS)} VFR pairs ({VFR_MIN_NM}–{VFR_MAX_NM} nm), "
-              f"{len(IFR_PAIRS)} IFR pairs ({IFR_MIN_NM}–{IFR_MAX_NM} nm); "
+              f"{len(IFR_PAIRS)} IFR pairs ({IFR_MIN_NM}–{IFR_MAX_NM} nm, "
+              f"{2 * len(INTL_PAIRS)} international up to {INTL_MAX_NM} nm); "
               f"airline network pools: { {k: v for k, v in restricted.items()} }")
         vfr_hr = round(vfr_per_minute * 60)
         ifr_hr = round(ifr_per_minute * 60)
@@ -2657,7 +2860,9 @@ class Simulation:
             if f.rwy is not None and f.phase != _APPROACH:
                 # Drop a stale assignment (e.g. from an older saved state)
                 current = {r["id"]: r for r in _landing_runways(f.dst_name)}
-                if f.rwy["id"] not in current:
+                if f.rwy["id"] == getattr(f, "_divert_rwy", None) and not _rwy_closed(f.dst_name, f.rwy["id"]):
+                    pass                     # runway chosen by a divert command
+                elif f.rwy["id"] not in current:
                     f.rwy = None
                 else:
                     f.rwy = current[f.rwy["id"]]
@@ -3209,6 +3414,22 @@ class Simulation:
     INSERT_MAX = 1000                    # flights per request
     INSERT_AIRLINES = ["AAL", "UAL", "DAL", "SKW", "SWA", "JBU", "ASA", "ENY", "RPA", "FFT"]
 
+    @classmethod
+    def _insert_airline(cls, dep, dst):
+        """An airline for an inserted flight that serves both airports in
+        airline-networks.json (so no Southwest into O'Hare); then any airline
+        in that file serving both; then one serving dst; then any."""
+        def serves(p, *apts):
+            net = _AIRLINE_NETWORKS_RAW.get(p)
+            return isinstance(net, dict) and all(a in net.get("airports", []) for a in apts)
+        everyone = [p for p in _AIRLINE_NETWORKS_RAW if not p.startswith("_")]
+        for pool, apts in ((cls.INSERT_AIRLINES, (dep, dst)), (everyone, (dep, dst)),
+                           (cls.INSERT_AIRLINES, (dst,))):
+            ok = [p for p in pool if serves(p, *apts)]
+            if ok:
+                return random.choice(ok)
+        return random.choice(cls.INSERT_AIRLINES)
+
     @staticmethod
     def _airport_pos(icao):
         icao = (icao or "").upper()
@@ -3280,7 +3501,7 @@ class Simulation:
                     for _ in range(count):          # an item goes in whole or not at all
                         dep = str(it.get("dep") or "").upper()
                         if not dep:
-                            dep = random.choice([a[0] for a in IFR_AIRPORTS if a[0] != dst])
+                            dep = random.choice([a[0] for a in _NA_AIRPORTS if a[0] != dst])
                         ppos = self._airport_pos(dep)
                         if not ppos:
                             raise ValueError(f"unknown departure airport {dep!r}")
@@ -3294,7 +3515,7 @@ class Simulation:
                                     break
                             used.add(hx)
                             pair = ((dep, ppos[0], ppos[1]), (dst, dpos[0], dpos[1]))
-                            f = IFRFlight(hx, random.choice(self.INSERT_AIRLINES),
+                            f = IFRFlight(hx, self._insert_airline(dep, dst),
                                           self.lat, self.lon, pair_pool=[pair])
                             f._queued_at = now
                             f._inserted_dep = True
@@ -3337,7 +3558,7 @@ class Simulation:
                                     break
                         used.add(hx)
                         flight = str(it.get("flight") or
-                                     f"{random.choice(self.INSERT_AIRLINES)}{random.randint(100, 4999)}").upper()[:8]
+                                     f"{self._insert_airline(dep, dst)}{random.randint(100, 4999)}").upper()[:8]
                         squawk = str(it.get("squawk") or allocate_squawk())
                         _assigned_squawks.add(squawk)
                         d = {
@@ -3570,6 +3791,200 @@ class Simulation:
         status.update({"changed": True, "affected": moved + broke_off,
                        "moved": moved, "broke_off": broke_off, "to": to})
         return status, None
+
+    # ---- Divert ------------------------------------------------------------
+    DIVERT_FAVORABLE_DEG = 60     # runway within this of the wind direction: landing into the wind
+
+    def _find_ifr(self, hexid):
+        hexid = str(hexid or "").lower()
+        return next((f for f in self.ifr_flights if f.hex == hexid), None)
+
+    @staticmethod
+    def _divert_route(f, dst, dpos, mode):
+        """Waypoints {id, lat, lon} still ahead of the aircraft for a route mode:
+        'origin' = the filed airway route from the airport it took off from to
+        dst, joined where it passes closer to dst than the aircraft is;
+        'direct' = none. Returns (waypoints, None) or (None, why not)."""
+        if mode == "direct":
+            return [], None
+        if mode != "origin":
+            return None, "route must be 'origin' or 'direct'"
+        r = IFR_ROUTES.get(f"{f.dep_name}:{dst}")
+        if not r or not r.get("waypoints"):
+            return None, f"no filed route from {f.dep_name} to {dst}"
+        here = _distance_nm(f.lat, f.lon, dpos[0], dpos[1])
+        wpts = [w for w in r["waypoints"] if "lat" in w]
+        # Join at the first fix that is closer to dst than we are and not behind us
+        for i, w in enumerate(wpts):
+            if _distance_nm(w["lat"], w["lon"], dpos[0], dpos[1]) < here - 5:
+                ahead = abs((_bearing(f.lat, f.lon, w["lat"], w["lon"]) - _bearing(f.lat, f.lon, dpos[0], dpos[1])
+                             + 540) % 360 - 180) < 90
+                if ahead:
+                    return [{"id": x.get("id", "?"), "lat": x["lat"], "lon": x["lon"]} for x in wpts[i:]], None
+        return [], None          # past every fix: what is left is direct
+
+    @staticmethod
+    def _star_entries(icao, p):
+        """[(transition or None, entry fix dict)] of a STAR."""
+        out = [(tid, w[0]) for tid, w in (p.get("transition_routes") or {}).items() if w]
+        if not out:
+            out = [(tw["id"], tw) for tw in p.get("trans_waypoints", []) if "lat" in tw]
+        if p.get("waypoints") and not _has_generated_procs(icao):
+            out.append((None, p["waypoints"][0]))      # straight onto the common route
+        return out
+
+    def divert_options(self, hexid, dst=None):
+        """What a divert of this flight to dst could look like: the route
+        choices, every open STAR entry (with the one the sim would pick), and
+        every runway end with its alignment to the wind. Without dst, just the
+        flight. Returns (dict, None) or (None, error)."""
+        with self.lock:
+            f = self._find_ifr(hexid)
+            if f is None:
+                return None, "no airborne IFR flight with that hex"
+            out = {"flight": {"hex": f.hex, "flight": f.flight.strip(), "dep": f.dep_name, "dst": f.dst_name,
+                              "phase": f.phase, "lat": round(f.lat, 5), "lon": round(f.lon, 5),
+                              "alt": round(f.alt), "gs": round(f.gs), "track": round(f.track),
+                              "star": f.star, "rwy": f.rwy["id"] if f.rwy else None,
+                              "divert": getattr(f, "divert", None)}}
+            if not dst:
+                return out, None
+            dst = str(dst).upper()
+            dpos = self._airport_pos(dst)
+            if not dpos:
+                return None, f"unknown airport {dst}"
+            wind = _prevailing_wind(dpos[0], dpos[1])
+            routes = []
+            for mode, label in (("origin", f"Filed route from {f.dep_name}"), ("direct", "Direct from present position")):
+                w, why = self._divert_route(f, dst, dpos, mode)
+                dist = None
+                if w is not None:
+                    pts = [(f.lat, f.lon)] + [(x["lat"], x["lon"]) for x in w] + [dpos]
+                    dist = round(sum(_distance_nm(a[0], a[1], b[0], b[1]) for a, b in zip(pts, pts[1:])))
+                routes.append({"mode": mode, "label": label, "available": w is not None, "reason": why,
+                               "waypoints": w or [], "dist_nm": dist})
+            # STARs: entries, from where the chosen route would leave off
+            r0 = next((r for r in routes if r["available"] and r["waypoints"]), None)
+            frm = (r0["waypoints"][-1]["lat"], r0["waypoints"][-1]["lon"]) if r0 else (f.lat, f.lon)
+            if _has_generated_procs(dst):
+                rec = _pick_generated_star(dst, frm[0], frm[1])
+            else:
+                rec = _pick_star_by_direction(dst, dpos[0], dpos[1], frm[0], frm[1])
+            landing = {r["id"] for r in _landing_runways(dst)} if RUNWAYS.get(dst) else set()
+            stars = []
+            for p in SIDS_STARS.get(dst, {}).get("stars", []):
+                entries = []
+                for tid, e in self._star_entries(dst, p):
+                    entries.append({"transition": tid, "fix": e.get("id"), "lat": e["lat"], "lon": e["lon"],
+                                    "dist_nm": round(_distance_nm(f.lat, f.lon, e["lat"], e["lon"])),
+                                    "recommended": p["name"] == rec[0] and tid == rec[1]})
+                entries.sort(key=lambda e: e["dist_nm"])
+                stars.append({"name": p["name"], "open": _star_open(dst, p["name"]),
+                              "runways": _star_runways(p), "generated": _has_generated_procs(dst),
+                              "recommended": p["name"] == rec[0], "entries": entries})
+            stars.sort(key=lambda s: (not s["recommended"], not s["open"],
+                                      s["entries"][0]["dist_nm"] if s["entries"] else 1e9))
+            rwys = []
+            for r in RUNWAYS.get(dst, []):
+                rc = _rwy_with_course(dst, r["id"])
+                if not rc:
+                    continue
+                off = abs((rc["crs"] - wind + 540) % 360 - 180)
+                rwys.append({"id": r["id"], "crs": round(rc["crs"]), "closed": _rwy_closed(dst, r["id"]),
+                             "in_use": r["id"] in landing,
+                             "wind_off_deg": round(off),
+                             "headwind_pct": round(100 * math.cos(math.radians(off))),
+                             "favorable": off <= self.DIVERT_FAVORABLE_DEG,
+                             "lat": round(r["lat"], 6), "lon": round(r["lon"], 6)})
+            rwys.sort(key=lambda r: (r["closed"], not r["favorable"], r["wind_off_deg"], r["id"]))
+            out.update({"dst": {"icao": dst, "lat": dpos[0], "lon": dpos[1],
+                                "elev": AIRPORT_ELEV.get(dst, 0), "wind_from": round(wind),
+                                "landing_rwys": sorted(landing),
+                                "dist_nm": round(_distance_nm(f.lat, f.lon, dpos[0], dpos[1]))},
+                        "routes": routes, "stars": stars, "runways": rwys,
+                        "recommended": {"star": rec[0], "transition": rec[1],
+                                        "runway": next((r["id"] for r in rwys if not r["closed"]), None)}})
+            return out, None
+
+    def divert(self, hexid, spec):
+        """Divert an airborne IFR flight. spec: {dst, route: origin|direct,
+        star, transition, runway, reason}; star/transition/runway optional
+        (the sim picks). Returns (status, None) or (None, error)."""
+        if not isinstance(spec, dict):
+            return None, "body must be an object"
+        dst = str(spec.get("dst") or "").upper()
+        mode = str(spec.get("route") or "direct").lower()
+        star, trans = spec.get("star") or None, spec.get("transition") or None
+        rid = spec.get("runway") or None
+        reason = str(spec.get("reason") or "")[:120]
+        with self.lock:
+            f = self._find_ifr(hexid)
+            if f is None:
+                return None, "no airborne IFR flight with that hex"
+            if f.phase == _LANDED:
+                return None, "flight has landed"
+            dpos = self._airport_pos(dst)
+            if not dpos:
+                return None, f"unknown airport {dst or '(none)'}"
+            route, why = self._divert_route(f, dst, dpos, mode)
+            if route is None:
+                return None, why
+            procs = {p["name"]: p for p in SIDS_STARS.get(dst, {}).get("stars", [])}
+            if star:
+                star = str(star).upper()
+                if star not in procs:
+                    return None, f"{dst} has no STAR {star}"
+                if trans and trans not in {t for t, _ in self._star_entries(dst, procs[star])}:
+                    return None, f"{star} has no transition {trans}"
+            else:
+                frm = (route[-1]["lat"], route[-1]["lon"]) if route else (f.lat, f.lon)
+                star, trans = (_pick_generated_star(dst, *frm) if _has_generated_procs(dst)
+                               else _pick_star_by_direction(dst, dpos[0], dpos[1], *frm))
+            if rid:
+                rid = _norm_rwy_id(dst, rid)
+                if not any(r["id"] == rid for r in RUNWAYS.get(dst, [])):
+                    return None, f"{dst} has no runway {spec.get('runway')}"
+                if _rwy_closed(dst, rid):
+                    return None, f"runway {rid} at {dst} is closed"
+            old = f.dst_name
+            sw = _star_waypoints_full(dst, star, trans, dpos[0], dpos[1]) if star else []
+            f.dst_name, f.dst_lat, f.dst_lon = dst, dpos[0], dpos[1]
+            f.star, f.star_trans = star, trans
+            f.waypoints = [(w["lat"], w["lon"]) for w in route] + [(w["lat"], w["lon"]) for w in sw]
+            f.wpt_idx = 0
+            if sw:
+                f.star_entry_lat, f.star_entry_lon = sw[0]["lat"], sw[0]["lon"]
+            f.nat_track = f.nat_wpts = None
+            f.divert_wpts = route
+            f._divert_rwy = rid
+            f.divert = {"from": old, "to": dst, "route": mode, "star": star, "transition": trans,
+                        "runway": rid, "at": round(time.time()), "reason": reason or None}
+            # Off the old arrival: no runway, hold, intercept or go-around state
+            f.rwy = None
+            for a, v in (("_ils_side", None), ("_fix_orbit", False), ("_holding", False), ("_released", False),
+                         ("_in_zone", False), ("_ga_fix", None), ("_ga_from", None), ("_on_centerline", False),
+                         ("gs_cap", None), ("_rwy_pin", None), ("_prev_desired", None)):
+                setattr(f, a, v)
+            far = _distance_nm(f.lat, f.lon, dpos[0], dpos[1])
+            if f.phase in (_APPROACH, _GO_AROUND):
+                f.phase = _DESCEND
+            if far > IFR_TOD_NM and f.phase in (_DESCEND, _CRUISE, _CLIMB):
+                f.target_alt = float(min(IFR_CRUISE_ALT[0] if far < 400 else 34000, IFR_ALT_CEILING))
+                f.phase = _CLIMB if f.alt < f.target_alt else _CRUISE
+            f._fp_cache = f._fp_cache_key = None
+            dist = round(sum(_distance_nm(a[0], a[1], b[0], b[1]) for a, b in
+                             zip([(f.lat, f.lon)] + f.waypoints + [dpos], f.waypoints + [dpos])))
+            st = {"hex": f.hex, "flight": f.flight.strip(), "from": old, "dst": dst, "route": mode,
+                  "star": star, "transition": trans, "runway": rid, "phase": f.phase,
+                  "target_alt": round(f.target_alt), "dist_nm": dist,
+                  "waypoints": [w["id"] for w in route] + [w.get("id") for w in sw]}
+        print(f"[DIVERT {time.strftime('%H:%M:%S')}] {st['flight']} {f.dep_name}->{old} diverted to {dst}: "
+              f"{'filed route' if mode == 'origin' else 'direct'}, {star or 'no STAR'}"
+              f"{'.' + trans if trans else ''}, rwy {rid or 'as assigned'}, {dist} nm"
+              + (f" ({reason})" if reason else ""), flush=True)
+        _log_incident("divert", f, dst=dst, frm=old, route=mode, star=star, transition=trans,
+                      rwy=rid, reason=reason or None)
+        return st, None
 
     def _rebalance_arrivals(self, icao, added):
         """A landing runway was added: clear the runway of every arrival not
@@ -3840,6 +4255,15 @@ def make_handler(sim, verbose):
                     self.send_error(404, "No runway data for that airport")
                     return
                 body = json.dumps(st)
+            elif path.startswith("/data/divert/"):
+                # /data/divert/<hex>?dst=KMDW: route, STAR entry and runway choices
+                from urllib.parse import urlparse, parse_qs
+                q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                st, err = sim.divert_options(path[len("/data/divert/"):], q.get("dst"))
+                if err:
+                    self._send_json(404 if "no airborne" in err else 400, {"error": err})
+                    return
+                body = json.dumps(st)
             elif path.startswith("/data/airport/") and path.endswith("/load"):
                 body = sim.airport_load_json(path[len("/data/airport/"):-len("/load")])
                 if body is None:
@@ -4041,6 +4465,15 @@ def make_handler(sim, verbose):
                                                  to=cmd.get("to"))
                 self._send_json(400 if err else 200, {"error": err} if err else st)
                 return
+            if path.startswith("/data/divert/"):
+                # {"dst": "KMDW", "route": "origin"|"direct", "star": ..., "transition": ..., "runway": ...}
+                cmd = self._read_json()
+                if cmd is None:
+                    return
+                st, err = sim.divert(path[len("/data/divert/"):], cmd)
+                self._send_json((404 if "no airborne" in err else 400) if err else 200,
+                                {"error": err} if err else st)
+                return
             if path == "/data/flights":
                 # Insert flights: see Simulation.insert_flights for the body format
                 try:
@@ -4144,6 +4577,7 @@ def main():
             _os.remove(STATE_PATH)
             print("[piaware-sim] --flush: cleared saved state, starting with empty skies")
 
+    load_nat_tracks()          # today's North Atlantic Tracks (cache if offline)
     ga_fleet, airline_fleet = load_fleet()
     sim = Simulation(ga_fleet, airline_fleet, args.lat, args.lon,
                      vfr_per_minute=vfr_pm,
