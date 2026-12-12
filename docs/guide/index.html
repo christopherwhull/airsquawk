@@ -154,14 +154,16 @@ python tools/piaware-simulator.py --port 8080 --vfr-per-minute 10 --ifr-per-minu
 <p>The other tabs share a time window bar: <b>1h</b> to <b>All</b>, a window menu, or a start and end time.</p>
 <div class="grid2">
   <figure><a href="img/dashboard-airlines.png"><img src="img/dashboard-airlines.png" alt="Airlines tab" loading="lazy"></a>
-    <figcaption><b>Airlines</b>: flights and aircraft per airline; click an airline for its flights.</figcaption></figure>
+    <figcaption><b>Airlines</b> with the <b>4h</b> window selected: flights and aircraft per airline.</figcaption></figure>
+  <figure><a href="img/dashboard-airline-drilldown.png"><img src="img/dashboard-airline-drilldown.png" alt="Airline drill-down" loading="lazy"></a>
+    <figcaption>Click an airline (here SkyWest) for its flights in the window; active flights are green.</figcaption></figure>
   <figure><a href="img/dashboard-flights.png"><img src="img/dashboard-flights.png" alt="Flights tab" loading="lazy"></a>
-    <figcaption><b>Flights</b>: each flight with its times, positions, maximum altitude and slant range.</figcaption></figure>
+    <figcaption><b>Flights</b>, sorted by duration (click a heading; click again to reverse).</figcaption></figure>
   <figure><a href="img/dashboard-positions.png"><img src="img/dashboard-positions.png" alt="Positions tab" loading="lazy"></a>
-    <figcaption><b>Positions</b>: counts from live memory, the cache and S3, and a time series.</figcaption></figure>
-  <figure><a href="img/dashboard-reception.png"><img src="img/dashboard-reception.png" alt="Reception tab" loading="lazy"></a>
-    <figcaption><b>Reception</b>: range by bearing and by altitude, and a 3D plot.</figcaption></figure>
+    <figcaption><b>Positions</b> with the <b>Cache</b> source card selected: counts and a time series.</figcaption></figure>
 </div>
+<figure><a href="img/dashboard-reception.png"><img src="img/dashboard-reception.png" alt="Reception tab" loading="lazy"></a>
+  <figcaption><b>Reception</b>: range by bearing and by altitude, and a 3D plot.</figcaption></figure>
 <figure><a href="img/dashboard-cache.png"><img src="img/dashboard-cache.png" alt="Cache Status tab" loading="lazy"></a>
   <figcaption><b>Cache Status</b>: what the heatmap cache holds, and buttons to clear it or the airline database cache.
   The <b>Squawk</b> tab (not shown) lists squawk code changes by VFR, IFR low, IFR high and emergency codes.</figcaption></figure>
@@ -181,6 +183,9 @@ python tools/piaware-simulator.py --port 8080 --vfr-per-minute 10 --ifr-per-minu
   <figure><a href="img/heatmap-v2-pages-menu.jpg"><img src="img/heatmap-v2-pages-menu.jpg" alt="Pages menu" loading="lazy"></a>
     <figcaption>The <b>Pages</b> menu. With an aircraft selected, the tracker, flight plan and divert links open on it.</figcaption></figure>
 </div>
+<figure><a href="img/heatmap-v2-search.jpg"><img src="img/heatmap-v2-search.jpg" alt="Heatmap v2 search on the IFR low chart" loading="lazy"></a>
+  <figcaption>The <b>4h</b> window, the <b>IFR Low</b> base map and <b>Labels</b> on. Typing a callsign in the search box
+    and pressing Enter zooms to the aircraft and selects it: here SKW4020 climbing out on its divert to Milwaukee.</figcaption></figure>
 <p>The older <b>classic heatmap</b> (<code>/heatmap-leaflet</code>) is still available with its own controls:</p>
 <figure><a href="img/heatmap-classic.jpg"><img src="img/heatmap-classic.jpg" alt="Classic heatmap" loading="lazy"></a>
   <figcaption>Classic Leaflet heatmap viewer.</figcaption></figure>
@@ -191,17 +196,17 @@ python tools/piaware-simulator.py --port 8080 --vfr-per-minute 10 --ifr-per-minu
 <p class="lead">Open the tracker from any hex code or callsign link, or with <code>/tracker?hex=a76235</code>,
   <code>?q=AAL1503</code> or <code>#a76235</code>. The left list filters by IFR/VFR, phase and altitude. The waypoint
   table splits the route into departure (SID), en-route and arrival (STAR) fixes with leg distance, bearing and ETA.</p>
-<figure><a href="img/tracker-route.jpg"><img src="img/tracker-route.jpg" alt="Tracker on an IFR chart" loading="lazy"></a>
-  <figcaption>AAL1503 after a divert to Boston, on the FAA IFR low chart: its filed route through HUFFR and the JFUND2
-    arrival. <b>Track</b> shows the path flown, <b>Others</b> shows the other aircraft, <b>Divert…</b> opens the
-    divert page.</figcaption></figure>
+<figure><a href="img/tracker-divert.jpg"><img src="img/tracker-divert.jpg" alt="Tracker on an IFR chart" loading="lazy"></a>
+  <figcaption>SKW4020 after its divert to Milwaukee, on the FAA IFR low chart, with the list filtered to <b>IFR</b> and
+    <b>Cruise</b>. The waypoint table shows the CIITY3 departure, the filed route and the GOPAC3 arrival via CHZHD.
+    <b>Track</b> shows the path flown, <b>Others</b> shows the other aircraft, <b>Divert…</b> opens the divert page.</figcaption></figure>
 <figure><a href="img/tracker-approach.jpg"><img src="img/tracker-approach.jpg" alt="Tracker on approach" loading="lazy"></a>
-  <figcaption>An arrival on the ILS to O'Hare.</figcaption></figure>
+  <figcaption>The list filtered to <b>Appr</b>: DAL1853 on the ILS to runway 28C at O'Hare after the BENKY6 arrival.</figcaption></figure>
 <h4>Flight Plan Lookup</h4>
 <p>Look up a flight plan by tail number, callsign or hex. It shows the route, runways, phase and progress, and when a
   flight has landed, its landing record (runway, time and flight time).</p>
 <figure><a href="img/flightplan-lookup.png"><img src="img/flightplan-lookup.png" alt="Flight Plan Lookup" loading="lazy"></a>
-  <figcaption>Flight Plan Lookup for a British Airways flight from Heathrow to O'Hare.</figcaption></figure>
+  <figcaption>Flight Plan Lookup after searching for SKW4020: the diverted plan to Milwaukee.</figcaption></figure>
 
 <!-- ───────────────────────────── Arrivals ───────────────────────────── -->
 <h2 id="arrivals">Arrival Sequence</h2>
@@ -209,7 +214,8 @@ python tools/piaware-simulator.py --port 8080 --vfr-per-minute 10 --ifr-per-minu
 <p class="lead">Arrivals in landing order with phase, assigned runway, altitude, speed, distance, progress and ETA.
   Holding aircraft are marked. Each callsign opens the tracker.</p>
 <figure><a href="img/arrival-sequence.png"><img src="img/arrival-sequence.png" alt="Arrival sequence" loading="lazy"></a>
-  <figcaption>Arrivals to O'Hare.</figcaption></figure>
+  <figcaption>Arrivals to O'Hare after inserting 12 flights and closing runway 09C/27C: ASA4133 was on 27C and goes
+    around, and the new arrivals from Denver and Atlanta are sequenced onto 28C.</figcaption></figure>
 
 <!-- ───────────────────────────── Insert ───────────────────────────── -->
 <h2 id="insert">Insert Flights</h2>
@@ -217,8 +223,19 @@ python tools/piaware-simulator.py --port 8080 --vfr-per-minute 10 --ifr-per-minu
 <p class="lead">Pick a destination and add rows: an origin (or blank for random), a count, a start distance and altitude
   range. Flights start on the side of the destination facing their origin. The right side shows the destination's
   arrival load, runways and next arrivals.</p>
-<figure><a href="img/insert-flights.png"><img src="img/insert-flights.png" alt="Insert flights" loading="lazy"></a>
-  <figcaption>Insert Flights. The API is <code>POST /api/sim/flights</code>.</figcaption></figure>
+<figure><a href="img/insert-form.png"><img src="img/insert-form.png" alt="Insert flights form filled in" loading="lazy"></a>
+  <figcaption>Six arrivals from Denver and six from Atlanta to O'Hare, 30–90 nm out at 6,000–14,000 ft. The load panel
+    shows the 12 new flights striped against capacity before they are added.</figcaption></figure>
+<figure><a href="img/insert-done.png"><img src="img/insert-done.png" alt="Flights inserted" loading="lazy"></a>
+  <figcaption>After <b>Insert flights</b>: the new flights with their distance, altitude and phase (each callsign opens
+    the tracker). The API is <code>POST /api/sim/flights</code>.</figcaption></figure>
+<h4>Runways, spacing and speeds</h4>
+<p>Below the load panel, the <b>Runways</b> card controls the destination: landing spacing, approach speeds, each
+  runway (close or open, start or stop an approach, move its arrivals) and each published STAR. Type a reason first and
+  it is kept with the change.</p>
+<figure><a href="img/insert-runways.png"><img src="img/insert-runways.png" alt="Runways card" loading="lazy"
+  style="max-width:690px"></a>
+  <figcaption>O'Hare's Runways card with closures in place, arrivals moved to 28C by command, and the STAR list.</figcaption></figure>
 <ul>
   <li>Each flight gets an airline that serves both airports (no Southwest into O'Hare). For an international flight, the
     airline of the overseas airport.</li>
@@ -232,8 +249,11 @@ python tools/piaware-simulator.py --port 8080 --vfr-per-minute 10 --ifr-per-minu
 <p class="lead">Divert any airborne IFR flight. Pick the flight, the new airport, then the route, STAR entry and ILS
   runway. The map shows the current route (grey), the divert route (blue), STAR entries (amber) and runways into the
   wind (green).</p>
-<figure><a href="img/divert.jpg"><img src="img/divert.jpg" alt="Divert page" loading="lazy"></a>
-  <figcaption>Diverting AAL1503 from Houston to Boston: the filed route from Boise is joined at HUFFR.</figcaption></figure>
+<figure><a href="img/divert-filled.jpg"><img src="img/divert-filled.jpg" alt="Divert page filled in" loading="lazy"></a>
+  <figcaption>Diverting SKW4020 (San Francisco to O'Hare) to Milwaukee: filed route from KSFO, the GOPAC3 arrival
+    entered at CHZHD, and runway 25L, which is into the wind. The reason is typed in, ready to divert.</figcaption></figure>
+<figure><a href="img/divert-done.jpg"><img src="img/divert-done.jpg" alt="Divert done" loading="lazy"></a>
+  <figcaption>After <b>Divert</b>: the confirmation, and the map redrawn with the new route as the current plan.</figcaption></figure>
 <table>
   <tr><th>Choice</th><th>Options</th></tr>
   <tr><td>Route</td><td><b>Filed route</b> from the departure airport, joined at the earliest fix within 60° of the way
@@ -244,7 +264,7 @@ python tools/piaware-simulator.py --port 8080 --vfr-per-minute 10 --ifr-per-minu
   <tr><td>ILS runway</td><td>Any open runway. Runways within 60° of the wind are marked <b>into the wind</b> with their
     headwind share. Default: the runway in use.</td></tr>
 </table>
-<figure><a href="img/divert-full.jpg"><img src="img/divert-full.jpg" alt="Divert page, all steps" loading="lazy"></a>
+<figure><a href="img/divert-filled-full.jpg"><img src="img/divert-filled-full.jpg" alt="Divert page, all steps" loading="lazy"></a>
   <figcaption>The whole divert page: STARs grouped with their entries, runway tiles and the summary.</figcaption></figure>
 
 <!-- ───────────────────────────── International ───────────────────────────── -->

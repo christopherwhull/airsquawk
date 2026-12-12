@@ -42,7 +42,7 @@ a.ac-link:hover { color: var(--accent); border-bottom-color: var(--accent); }
 
 /* Simulated-data banner */
 #sim-warning {
-  background: rgba(210, 153, 34, 0.12); color: #e3b341; border-bottom: 1px solid rgba(210, 153, 34, 0.35);
+  background: #241f14; color: #e3b341;   /* opaque: it stays on top while the page scrolls */ border-bottom: 1px solid rgba(210, 153, 34, 0.35);
   text-align: center; padding: 4px 12px; font-size: 11px; font-weight: 600; letter-spacing: 0.03em;
   position: sticky; top: 0; z-index: 1001; margin: 0;
 }

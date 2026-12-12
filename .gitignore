@@ -45,6 +45,7 @@ __pycache__/
 # Generated tracker outputs
 *.kml
 *.jpg
+!docs/guide/img/*.jpg
 *.record
 piaware.reception.*
 aircraft-tracker-outputs/
