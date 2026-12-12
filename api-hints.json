@@ -1,6 +1,6 @@
 {
   "name": "airsquawk-api",
-  "version": "2.6.0",
+  "version": "3.0.0",
   "description": "Hints for using and changing the AirSquawk HTTP APIs: the dashboard server on :3002 and the PiAware simulator on :8080. Full reference: API_DOCUMENTATION.md.",
   "hints": {
     "general": [

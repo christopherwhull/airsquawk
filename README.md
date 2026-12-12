@@ -760,6 +760,14 @@ If you prefer a different location, set the corresponding environment variables 
 
 ## Version History
 
+### v3.0.0 (2026-12-12)
+- **International routes**: Dublin, Heathrow, Munich, Paris CDG, Dubai, Haneda and Singapore, flown on the day's **North Atlantic Tracks** (pulled from the FAA at every sim start) and on **US airways** with SIDs and STARs at the North American end
+- **Divert** (`/divert`, `/api/sim/divert/:hex`): send an airborne flight to another airport by its filed route or direct, onto a chosen STAR entry and ILS runway, with runways into the wind highlighted
+- **ATC controls**: landing spacing, approach speeds, STAR open/close and moving a runway's arrivals; published STARs picked by arrival direction
+- **Dashboard redesigned** in the heatmap v2 style; a **Pages** menu on the dashboard and heatmap v2; every hex code and callsign links to the tracker
+- Inserted flights get an airline that serves their airports
+- See [CHANGELOG.md](CHANGELOG.md) for the full list
+
 ### v2.6.0 (2026-12-11)
 - **Simulator ATC**: go-around phase, landing separation incidents, departures that wait 60 s after a landing, and runway and approach commands (`/api/sim/runways`)
 - **Insert flights** (`/insert-flights`, `POST /api/sim/flights`): arrivals in the air or departures on the ground, with live airport load, a Runways card and an airport diagram

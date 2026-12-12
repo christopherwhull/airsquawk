@@ -525,7 +525,7 @@ is returned. 404 if no airborne IFR flight has that hex.
 |---|---|
 | `flight` | `hex`, `flight`, `dep`, `dst`, `phase`, `lat`, `lon`, `alt`, `gs`, `track`, `star`, `rwy`, and `divert` if it has been diverted |
 | `dst` | `icao`, `lat`, `lon`, `elev`, `wind_from` (degrees), `landing_rwys` (in use now), `dist_nm` (direct) |
-| `routes` | `origin`: the filed route from the airport it took off from, joined at the first fix ahead (a North Atlantic Track for transatlantic flights). `direct`: from where it is. Each has `available`, `reason` (when not available), `waypoints` and `dist_nm` |
+| `routes` | `origin`: the filed route from the airport it took off from, joined at its earliest fix within 60° of the way to `dst` that keeps the trip within 8% of the shortest join, so there is no long dogleg (a North Atlantic Track and US airways for international flights). `direct`: from where it is. Each has `available`, `reason` (when not available), `waypoints` and `dist_nm` |
 | `stars` | Every STAR: `name`, `open`, `runways`, `generated`, `recommended`, and `entries` (`transition`, entry `fix`, `lat`, `lon`, `dist_nm`, `recommended`). `transition: null` is the common route |
 | `runways` | Every runway end: `id`, `crs` (final course), `closed`, `in_use`, `wind_off_deg`, `headwind_pct` (negative = tailwind), `favorable` (within 60° of the wind: landing into it) |
 | `recommended` | What the sim would pick: `star`, `transition`, `runway` |

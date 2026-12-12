@@ -2,7 +2,17 @@
 
 All notable changes to the Aircraft Dashboard project will be documented in this file.
 
-## [Unreleased - next]
+## [3.0.0] - 2026-12-12
+
+A new major version: the simulator flies international routes (North Atlantic
+Tracks and US airways), flights can be diverted, ATC has spacing, speed and
+STAR controls, and the dashboard is redesigned in the heatmap v2 style with a
+Pages menu on every page. Rules: [docs/SIM_ATC.md](docs/SIM_ATC.md).
+
+### Changed
+- **Dashboard redesigned** (`public/index.html`, `public/style.css`): header bar with the Pages menu, segmented tabs and time controls, stat tiles and compact tables. The old logo header and teal theme are gone
+- **Every aircraft hex code and callsign links to the tracker** (`/tracker?hex=`, or `?q=` by callsign) on the dashboard, arrival sequence, insert flights, flight plan lookup, divert and heatmap v2. Arrival sequence and insert flights linked to Flight Plan Lookup before
+- The tracker opens on `?hex=` or `?q=` as well as `#hex`
 
 ### Added
 - **Self-documenting API**: routes carry their description inline (`lib/route-docs.js`). `GET /api` lists every route with its description, and `GET /api/openapi.json` serves the same as OpenAPI 3. The simulator-proxy routes, flight-plan routes and API v2 are described so far.
@@ -20,6 +30,7 @@ All notable changes to the Aircraft Dashboard project will be documented in this
 
 ### Fixed
 - `GET /api/aircraft/:icao24` (aircraft database) could never run: `GET /api/aircraft/:hex` (simulator) matched first and returned 404 or 502. The simulator route now falls through to the database when it doesn't have the aircraft or isn't running.
+- A filed-route divert joined the route at its first fix ahead, which could mean a long dogleg (Colorado to Boston went 350 nm north to Wyoming first). It now joins at the earliest fix on the way that keeps the trip within 8% of the shortest join
 - Inserted flights got a random airline, such as Southwest into O'Hare or to Singapore. They now get one that serves the airports
 - Published STARs and transitions are picked by the direction a flight arrives from, not by wind alone
 - Simulator: flights stuck at their destination's approach altitude far from it, stale landing runways, the watchdog skipping them, climbs past top of descent, and restored waypoint indexes pointing at the wrong fix.

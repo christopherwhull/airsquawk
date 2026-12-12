@@ -3989,6 +3989,7 @@ class Simulation:
 
     # ---- Divert ------------------------------------------------------------
     DIVERT_FAVORABLE_DEG = 60     # runway within this of the wind direction: landing into the wind
+    DIVERT_JOIN_SLACK = 1.08      # filed-route divert: join the earliest fix within 8% of the shortest trip
 
     def _find_ifr(self, hexid):
         hexid = str(hexid or "").lower()
@@ -4015,14 +4016,28 @@ class Simulation:
         else:
             return None, f"no filed route from {f.dep_name} to {dst}"
         here = _distance_nm(f.lat, f.lon, dpos[0], dpos[1])
-        # Join at the first fix that is closer to dst than we are and not behind us
+        to_dst = _bearing(f.lat, f.lon, dpos[0], dpos[1])
+        # Join the route at its earliest fix that keeps the trip (direct to the fix,
+        # then along the route) within DIVERT_JOIN_SLACK of the shortest join. Only
+        # fixes closer to dst than we are and within 60° of the way to dst: no long
+        # dogleg sideways, and no going back for an early fix.
+        rest = [0.0] * (len(wpts) + 1)       # route length from fix i to dst
+        for i in range(len(wpts) - 1, -1, -1):
+            nxt = (wpts[i + 1]["lat"], wpts[i + 1]["lon"]) if i + 1 < len(wpts) else dpos
+            rest[i] = rest[i + 1] + _distance_nm(wpts[i]["lat"], wpts[i]["lon"], nxt[0], nxt[1])
+        cands = []
         for i, w in enumerate(wpts):
-            if _distance_nm(w["lat"], w["lon"], dpos[0], dpos[1]) < here - 5:
-                ahead = abs((_bearing(f.lat, f.lon, w["lat"], w["lon"]) - _bearing(f.lat, f.lon, dpos[0], dpos[1])
-                             + 540) % 360 - 180) < 90
-                if ahead:
-                    return [{"id": x.get("id", "?"), "lat": x["lat"], "lon": x["lon"]} for x in wpts[i:]], None
-        return [], None          # past every fix: what is left is direct
+            if _distance_nm(w["lat"], w["lon"], dpos[0], dpos[1]) >= here - 5:
+                continue
+            off = abs((_bearing(f.lat, f.lon, w["lat"], w["lon"]) - to_dst + 540) % 360 - 180)
+            if off > 60:
+                continue
+            cands.append((_distance_nm(f.lat, f.lon, w["lat"], w["lon"]) + rest[i], i))
+        if not cands:
+            return [], None      # past every fix, or none on the way: what is left is direct
+        shortest = min(c[0] for c in cands)
+        join = min(i for total, i in cands if total <= shortest * Simulation.DIVERT_JOIN_SLACK)
+        return [{"id": x.get("id", "?"), "lat": x["lat"], "lon": x["lon"]} for x in wpts[join:]], None
 
     @staticmethod
     def _star_entries(icao, p):

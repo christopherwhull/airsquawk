@@ -233,7 +233,7 @@ airport. The API is `GET /api/sim/divert/<hex>?dst=<ICAO>` for the choices and
 
 | Choice | Options |
 |---|---|
-| Route | **Filed route** from the airport it took off from, joined at the first fix ahead (a North Atlantic Track for transatlantic flights), or **direct** from where it is |
+| Route | **Filed route** from the airport it took off from, or **direct** from where it is. The filed route is joined at its earliest fix that lies within 60° of the way to the new airport and keeps the trip within 8% of the shortest join (`DIVERT_JOIN_SLACK`), so there is no long dogleg back to an early fix. International flights use their North Atlantic Track and US airways |
 | STAR entry | Any STAR transition or the common route. Default: the entry the sim would pick for the direction it arrives from |
 | ILS runway | Any open runway end. Ends within 60° of the wind are marked **into the wind**. Default: the runway in use |
 
