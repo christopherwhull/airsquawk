@@ -12,6 +12,26 @@ http://localhost:3002/api/
 ## Authentication
 Most endpoints do not require authentication. The `/api/restart` endpoint supports optional token-based authentication.
 
+## Self-documenting routes
+
+The server lists its own routes, so this page does not have to be the only source of truth:
+
+- `GET /api` returns every route with its description: summary, path and query parameters, example request body, example response and error codes. Filters: `?tag=simulator`, `?q=<text>` (path or summary), `?undocumented=1`. It also reports `shadowed`: routes that can never run because an earlier route matches the same path.
+- `GET /api/openapi.json` returns the same as an OpenAPI 3 document, for Swagger UI, Postman or client generators.
+
+Descriptions live next to each route, as an object between the path and the handler (see `lib/route-docs.js` for the fields):
+
+```js
+app.get('/api/sim/runways/:icao', {
+    summary: 'Runway status at a simulator airport',
+    tags: ['simulator'],
+    params: { icao: 'airport ICAO, e.g. KORD' },
+    responses: { 404: 'No runway data for that airport' },
+}, handler);
+```
+
+`__tests__/route-docs.test.js` fails if a route is shadowed, if a simulator, flight-plan or API v2 route loses its description, or if the number of undescribed routes goes up. New routes need a description. When you describe an existing one, lower `MAX_UNDOCUMENTED` in that test.
+
 ---
 
 ## Core Data Endpoints
@@ -71,6 +91,8 @@ Returns aircraft position density aggregated into a 1 nautical mile grid.
 
 ### GET `/api/aircraft/:icao24`
 Returns detailed information for a specific aircraft.
+
+The same path first serves live simulator state: when the simulator has that aircraft, you get its `aircraft.json` record. When it doesn't, or the simulator isn't running, the request falls through to this aircraft-database lookup.
 
 **Parameters:**
 - `icao24` (string, required): Aircraft ICAO24 identifier

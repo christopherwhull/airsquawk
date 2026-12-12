@@ -22,6 +22,8 @@ const aircraftTypesDB = require('./lib/aircraft-types-db');
 const S3JobRunner = require('./lib/s3-job-runner');
 
 const app = express();
+// Record every route (and its inline description) for GET /api and /api/openapi.json
+require('./lib/route-docs').installRouteDocs(app);
 const server = http.createServer(app);
 const io = socketIo(server);
 

@@ -4,6 +4,8 @@
   "description": "Hints for using and changing the AirSquawk HTTP APIs: the dashboard server on :3002 and the PiAware simulator on :8080. Full reference: API_DOCUMENTATION.md.",
   "hints": {
     "general": [
+      "The server documents itself: GET /api lists every route with its description (filters ?tag=, ?q=, ?undocumented=1) and GET /api/openapi.json is the same as OpenAPI 3. Prefer those over this file for the current route list.",
+      "Describe a route inline, as an object between the path and the handler (fields in lib/route-docs.js). __tests__/route-docs.test.js fails on shadowed routes and on new undescribed routes.",
       "Dashboard base URL: http://localhost:3002. Routes live in lib/api-routes.js (v1) and lib/api-v2.js (v2); pages are registered in server.js.",
       "Simulator base URL: http://localhost:8080. Routes live in make_handler() in tools/piaware-simulator.py; all responses are JSON with Access-Control-Allow-Origin: *.",
       "The /api/sim/*, /api/aircraft, /api/flightplan*, /api/incidents and /api/ils routes on :3002 proxy the simulator. They return 503 (sim routes) or 502 (others) with {error, detail} when the simulator is down.",
@@ -51,7 +53,7 @@
     },
     "simulator_via_dashboard": {
       "GET /api/aircraft": "all simulator aircraft (cached)",
-      "GET /api/aircraft/:hex": "one simulator aircraft",
+      "GET /api/aircraft/:hex": "one simulator aircraft; falls through to the aircraft database when the simulator lacks it",
       "GET /api/flightplans": "all flight plans (5 s cache); ?fields=hex,phase,atc trims each plan (max 20 fields) because the full list is large",
       "GET /api/flightplan/hex/:hex": "one flight plan by hex (cached)",
       "GET /api/flightplan/:reg": "one flight plan by registration or callsign",
@@ -99,7 +101,7 @@
       ]
     },
     "gotchas": [
-      "Route order matters in Express: GET /api/aircraft/:hex (simulator lookup) is registered before GET /api/aircraft/:icao24 (aircraft DB), so the second never matches. Use POST /api/aircraft/batch for DB info.",
+      "Route order matters in Express: a route only reaches a later one on the same path by calling next(). GET /api/aircraft/:hex (simulator) does this, marked fallthrough: true, so GET /api/aircraft/:icao24 (aircraft DB) answers when the simulator lacks the aircraft or is down.",
       "The full /api/flightplans list is large; pass ?fields= from UI code.",
       "Simulator startup can take over two minutes; proxied calls return 502/503 until :8080 answers.",
       "Simulator responses on errors use send_error (HTML body) for GET 404s but JSON {error} for POST validation errors.",

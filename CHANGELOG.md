@@ -2,6 +2,17 @@
 
 All notable changes to the Aircraft Dashboard project will be documented in this file.
 
+## [Unreleased - next]
+
+### Added
+- **Self-documenting API**: routes carry their description inline (`lib/route-docs.js`). `GET /api` lists every route with its description, and `GET /api/openapi.json` serves the same as OpenAPI 3. The simulator-proxy routes, flight-plan routes and API v2 are described so far.
+- `__tests__/route-docs.test.js`: fails on shadowed routes, on simulator/v2 routes losing their description, or on the count of undescribed routes going up.
+- `project.json` and `api-hints.json` hints files.
+
+### Fixed
+- `GET /api/aircraft/:icao24` (aircraft database) could never run: `GET /api/aircraft/:hex` (simulator) matched first and returned 404 or 502. The simulator route now falls through to the database when it doesn't have the aircraft or isn't running.
+- Simulator: flights stuck at their destination's approach altitude far from it, stale landing runways, the watchdog skipping them, climbs past top of descent, and restored waypoint indexes pointing at the wrong fix.
+
 ## [2.6.0] - 2026-12-11
 
 Full rules: [docs/SIM_ATC.md](docs/SIM_ATC.md). How the sim differs from real

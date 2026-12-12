@@ -48,6 +48,7 @@
       ".gitignore ignores *.json and *.py by default; new tracked JSON or Python files need a ! exception in .gitignore.",
       "Prefer Python scripts called from npm scripts for helpers; do not add new PowerShell (.ps1) scripts (see devNotes in package.json).",
       "Keep CHANGELOG.md, README.md version history and package.json version in step when releasing; releases get an annotated tag vX.Y.Z and a GitHub release.",
+      "Give every new route an inline description object (lib/route-docs.js); GET /api and /api/openapi.json are generated from them, and __tests__/route-docs.test.js enforces it.",
       "Update API_DOCUMENTATION.md and docs/SIM_ATC.md when API or simulator behaviour changes."
     ],
     "gotchas": [
