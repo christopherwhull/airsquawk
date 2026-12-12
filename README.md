@@ -760,6 +760,17 @@ If you prefer a different location, set the corresponding environment variables 
 
 ## Version History
 
+### v2.6.0 (2026-12-11)
+- **Simulator ATC**: go-around phase, landing separation incidents, departures that wait 60 s after a landing, and runway and approach commands (`/api/sim/runways`)
+- **Insert flights** (`/insert-flights`, `POST /api/sim/flights`): arrivals in the air or departures on the ground, with live airport load, a Runways card and an airport diagram
+- **Canada**: ten major Canadian airports with generated (not published) SIDs and STARs
+- **`--speed N`**: run the simulator N times faster with unchanged ATC rules
+- **Tracker, arrivals board and heatmap v2**: holding, next fix and runway details; incident log at `/api/incidents`
+- **Docs**: [docs/SIM_ATC.md](docs/SIM_ATC.md) and [docs/SIM_VS_NAS.md](docs/SIM_VS_NAS.md)
+
+### v2.5.0 (2026-12-11)
+- **API v2** with the streaming heatmap and aircraft tracker, S3 worker threads, and server load fixes
+
 ### v2.4.1 (2026-12-10)
 - **Arrival board stability**: `/api/flightplans` now serves from Node's in-memory cache instead of proxying to the simulator's bulk endpoint, eliminating "Fetch failed" errors caused by the simulator's single-threaded server blocking on large responses
 - **Flightplan cache TTL**: raised from 5 s to 60 s so arrivals stay on the board for the full approach without disappearing between polls

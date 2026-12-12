@@ -2,9 +2,10 @@
 
 All notable changes to the Aircraft Dashboard project will be documented in this file.
 
-## [Unreleased]
+## [2.6.0] - 2026-12-11
 
-Full rules: [docs/SIM_ATC.md](docs/SIM_ATC.md).
+Full rules: [docs/SIM_ATC.md](docs/SIM_ATC.md). How the sim differs from real
+operations: [docs/SIM_VS_NAS.md](docs/SIM_VS_NAS.md).
 
 ### Added
 - **Go-around phase**: a go-around flies runway heading, climbs to at least 3,000 ft AGL and goes 5 nm, then rejoins from the least-loaded intercept fix at least 10 nm away. It shows as "Go Around" on every page
@@ -24,6 +25,22 @@ Full rules: [docs/SIM_ATC.md](docs/SIM_ATC.md).
 - **Incident log**: `tools/incidents.ndjson`, read with `/api/incidents`. It records go-arounds, separation, conflicts, off-airport landings, and runway and approach changes
 - **Arrivals board holding**: shows each holder's place in the queue, time held and release estimate
 - **Heatmap v2**: the "Headed to" next fix for the selected aircraft, and ILS feathers on active runways (`/api/ils`)
+- **`/api/flightplans?fields=`**: trims each plan to the keys listed (about 66 KB instead of 780 KB for the tracker's phase poll)
+- **Endpoint tester**: `tools/test_endpoints.py` covers the API v2 and simulator endpoints
+
+### Documentation
+- **`docs/SIM_ATC.md`**: the simulator's ATC rules, runway control, flight insertion, Canadian procedures and `--speed`
+- **`docs/SIM_VS_NAS.md`**: how the simulator differs from real National Airspace System operations
+- **README**: the simulator options table now lists the real options, and the simulator description no longer claims a range limit, direction-of-flight altitudes or emergencies, which this sim doesn't have
+
+## [2.5.0] - 2026-12-11
+
+### Added
+- **API v2** and the streaming heatmap (`/heatmap-v2`), and the aircraft tracker page
+- **S3 worker threads** for heavy S3 jobs, off the main server thread
+
+### Fixed
+- Server load issues under heavy traffic
 
 ## [2.4.1] - 2026-12-10
 
