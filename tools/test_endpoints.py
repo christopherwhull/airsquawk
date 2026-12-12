@@ -113,19 +113,22 @@ def main():
         except Exception:
             pass
 
-    # Try to obtain a sample hex from /api/positions
-    ok, r = test_get(requests, f"{base}/api/positions?hours=1")
+    # Try to obtain a sample hex from /api/positions: the most recently seen
+    # aircraft, so /api/flight and /api/track have data for it. The endpoint
+    # returns {aircraftCount, positions: [...]} (older servers: a bare list).
+    ok, r = test_get(requests, f"{base}/api/positions?hours=1", timeout=30)
     if ok and r is not None:
         try:
             body = r.json()
-            if isinstance(body, list) and len(body) > 0:
-                # position records often include 'hex' or 'icao24'
-                first = body[0]
-                if isinstance(first, dict):
-                    for k in ('hex', 'icao24'):
-                        if k in first:
-                            sample_hex = first[k]
-                            break
+            recs = body.get('positions', []) if isinstance(body, dict) else body
+            recs = [p for p in (recs or []) if isinstance(p, dict)]
+            if recs:
+                newest = max(recs, key=lambda p: p.get('timestamp') or 0)
+                for k in ('hex', 'icao24', 'icao'):
+                    if newest.get(k):
+                        sample_hex = newest[k]
+                        break
+            print(f"   sample aircraft for per-aircraft tests: {sample_hex}")
         except Exception:
             pass
 
@@ -191,6 +194,43 @@ def main():
             tests_passed += 1
     except Exception:
         print("⚠️  Skipping /api/flights/batch POST (error building payload)")
+
+    # ------------------------------------------------------------------
+    # Self-documenting API: GET /api and GET /api/openapi.json
+    # ------------------------------------------------------------------
+    print("\n-- Self-documenting API --")
+    tests_total += 1
+    ok, r = test_get(requests, f"{base}/api", timeout=20)
+    if ok and r is not None:
+        try:
+            body = r.json()
+            routes = body.get('routes') or []
+            problems = []
+            if not routes or body.get('count') != len(routes):
+                problems.append(f"count {body.get('count')} vs {len(routes)} routes listed")
+            if body.get('shadowed'):
+                problems.append(f"shadowed routes: {body['shadowed']}")
+            if not any(rt.get('path') == '/api/sim/flights' and rt.get('documented') for rt in routes):
+                problems.append("POST /api/sim/flights missing or undescribed")
+            if problems:
+                print("❌ /api - " + "; ".join(problems))
+            else:
+                print(f"✅ /api lists {body['count']} routes, {body.get('documented')} described, none shadowed")
+                tests_passed += 1
+        except Exception as e:
+            print(f"❌ /api - bad JSON: {e}")
+    tests_total += 1
+    ok, r = test_get(requests, f"{base}/api/openapi.json", timeout=20)
+    if ok and r is not None:
+        try:
+            doc = r.json()
+            if str(doc.get('openapi', '')).startswith('3.') and doc.get('paths'):
+                print(f"✅ /api/openapi.json is OpenAPI {doc['openapi']} with {len(doc['paths'])} paths")
+                tests_passed += 1
+            else:
+                print("❌ /api/openapi.json - not an OpenAPI 3 document")
+        except Exception as e:
+            print(f"❌ /api/openapi.json - bad JSON: {e}")
 
     # ------------------------------------------------------------------
     # API v2 (streaming heatmap, live snapshot, per-aircraft track)
@@ -260,6 +300,49 @@ def main():
             tests_total += 1
             ok, _ = test_get(requests, base + ep, timeout=30)
             tests_passed += ok
+
+        # Flight-plan lookups for flights that aren't flying: an unknown hex
+        # gets 404; the most recent landing (from the local landings log) gets
+        # 410 with its landing record.
+        tests_total += 1
+        try:
+            r = requests.get(f"{base}/api/flightplan/hex/000000", timeout=15)
+            if r.status_code == 404:
+                print("✅ /api/flightplan/hex/000000 - unknown hex gives 404")
+                tests_passed += 1
+            else:
+                print(f"❌ /api/flightplan/hex/000000 - expected 404, got {r.status_code}")
+        except Exception as e:
+            print(f"❌ /api/flightplan/hex/000000 - request failed: {e}")
+        landed_hex = None
+        try:
+            log = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'landings.ndjson')
+            with open(log, encoding='utf-8') as fh:
+                for line in fh:
+                    pass                              # keep the last line
+            landed = json.loads(line)
+            landed_hex = landed.get('hex')
+        except Exception:
+            pass
+        if not landed_hex:
+            print("⚠️  No local landings log - skipping the landed-flight (410) check")
+        else:
+            tests_total += 1
+            try:
+                r = requests.get(f"{base}/api/flightplan/hex/{landed_hex}", timeout=15)
+                body = r.json() if r.headers.get('content-type', '').startswith('application/json') else {}
+                if r.status_code == 410 and body.get('status') == 'landed' and body.get('landing', {}).get('hex') == landed_hex:
+                    lr = body['landing']
+                    print(f"✅ /api/flightplan/hex/{landed_hex} - landed flight gives 410 "
+                          f"({lr.get('flight')} {lr.get('dep')}->{lr.get('dst')} rwy {lr.get('rwy')})")
+                    tests_passed += 1
+                elif r.status_code == 200:
+                    print(f"✅ /api/flightplan/hex/{landed_hex} - hex is flying again (reused); 200 accepted")
+                    tests_passed += 1
+                else:
+                    print(f"❌ /api/flightplan/hex/{landed_hex} - expected 410 with the landing record, got {r.status_code}")
+            except Exception as e:
+                print(f"❌ /api/flightplan/hex/{landed_hex} - request failed: {e}")
 
         def expect_400(label, url, payload):
             nonlocal_counts[0] += 1
