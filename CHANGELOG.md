@@ -8,6 +8,7 @@ All notable changes to the Aircraft Dashboard project will be documented in this
 - **Self-documenting API**: routes carry their description inline (`lib/route-docs.js`). `GET /api` lists every route with its description, and `GET /api/openapi.json` serves the same as OpenAPI 3. The simulator-proxy routes, flight-plan routes and API v2 are described so far.
 - `__tests__/route-docs.test.js`: fails on shadowed routes, on simulator/v2 routes losing their description, or on the count of undescribed routes going up.
 - `project.json` and `api-hints.json` hints files.
+- **Landed flights**: `GET /api/flightplan/hex/:hex` (and the simulator's `/data/flightplan/:hex`) return 410 with the landing record (runway, time, flight time, procedures) for a flight that has landed, instead of a bare 404. The simulator keeps the latest 2,000 landings, primed from `tools/landings.ndjson` on start. The Flight Plan Lookup page shows "has landed" with those details, including when a flight lands while you watch.
 
 ### Fixed
 - `GET /api/aircraft/:icao24` (aircraft database) could never run: `GET /api/aircraft/:hex` (simulator) matched first and returned 404 or 502. The simulator route now falls through to the database when it doesn't have the aircraft or isn't running.

@@ -114,10 +114,32 @@ _INCIDENTS_LOCK = threading.Lock()
 
 
 _RECENT_LANDINGS = collections.deque(maxlen=20000)   # (ts, dst, rwy), for airport load
+# Latest landing record per hex, so a flight-plan lookup for a flight that has
+# just landed can say so (HTTP 410 with the record) instead of a bare 404.
+_LANDED_BY_HEX = collections.OrderedDict()
+_LANDED_BY_HEX_MAX = 2000
+_LANDED_LOCK = threading.Lock()
+
+
+def _remember_landing(rec):
+    hx = rec.get("hex")
+    if not hx:
+        return
+    with _LANDED_LOCK:
+        _LANDED_BY_HEX.pop(hx, None)
+        _LANDED_BY_HEX[hx] = rec
+        while len(_LANDED_BY_HEX) > _LANDED_BY_HEX_MAX:
+            _LANDED_BY_HEX.popitem(last=False)
+
+
+def _landing_for_hex(hexid):
+    with _LANDED_LOCK:
+        return _LANDED_BY_HEX.get(hexid)
 
 
 def _load_recent_landings():
-    """Prime recent landings (last 2 h) from the landings log for /data/airport/<icao>/load."""
+    """Prime recent landings from the landings log: the last 2 h for
+    /data/airport/<icao>/load, and the latest per hex for flight-plan lookups."""
     cutoff = time.time() - 7200
     try:
         with open(LANDINGS_LOG, encoding="utf-8") as fh:
@@ -128,6 +150,7 @@ def _load_recent_landings():
                     continue
                 if r.get("ts", 0) >= cutoff:
                     _RECENT_LANDINGS.append((r["ts"], r.get("dst"), r.get("rwy")))
+                _remember_landing(r)
     except FileNotFoundError:
         pass
 
@@ -2191,6 +2214,7 @@ def _log_landings(flights):
             }
             fh.write(json.dumps(rec) + '\n')
             _RECENT_LANDINGS.append((rec['ts'], rec['dst'], rec['rwy']))
+            _remember_landing(rec)
             ts = time.strftime('%H:%M:%S')
             print(f'[LANDED {ts}] {rec["flight"]} {rec["dep"]}->{rec["dst"]}'
                   + (f' rwy={rec["rwy"]}' if rec['rwy'] else '')
@@ -3283,7 +3307,13 @@ def make_handler(sim, verbose):
                 hexid = path[len("/data/flightplan/"):].lower()
                 body = sim.flightplan_for_hex(hexid)
                 if body is None:
-                    self.send_error(404, "No active flight plan for that hex")
+                    landed = _landing_for_hex(hexid)
+                    if landed is not None:
+                        # Gone: it landed. Say where and when instead of a bare 404.
+                        self._send_json(410, {"error": "Flight has landed", "status": "landed",
+                                              "hex": hexid, "landing": landed})
+                    else:
+                        self._send_json(404, {"error": "No active flight plan for that hex", "hex": hexid})
                     return
             elif path == "/data/ils":
                 body = sim.ils_json()

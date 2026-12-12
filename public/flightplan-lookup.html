@@ -239,6 +239,17 @@
     color: var(--text);
   }
 
+  .landed-msg {
+    padding: 24px;
+    color: var(--text);
+    border: 1px solid rgba(63,185,80,0.35);
+    background: rgba(63,185,80,0.06);
+    border-radius: var(--radius);
+    text-align: center;
+  }
+  .landed-msg strong { color: var(--green); }
+  .landed-msg table { margin: 10px auto 0; text-align: left; }
+  .landed-msg td:first-child { padding-right: 14px; color: var(--muted); }
   .error-msg {
     text-align: center;
     color: var(--red);
@@ -313,6 +324,10 @@ async function lookup() {
       ? `/api/flightplan/hex/${encodeURIComponent(hexParam)}`
       : `/api/flightplan/${encodeURIComponent(q)}`;
     const res = await fetch(url);
+    if (res.status === 410) {
+      result.innerHTML = renderLanded(await res.json().catch(() => ({})), q);
+      return;
+    }
     if (res.status === 404) {
       result.innerHTML = `<div class="error-msg"><strong>${q.toUpperCase()}</strong> is not currently airborne.</div>`;
       return;
@@ -359,6 +374,13 @@ async function lookup() {
     const refreshFp = async () => {
       try {
         const r = await fetch(`/api/flightplan/hex/${encodeURIComponent(fp.hex)}`);
+        if (r.status === 410) {
+          // It landed while we were watching: stop polling and say so
+          if (window._liveInterval) { clearInterval(window._liveInterval); window._liveInterval = null; }
+          const landed = await r.json().catch(() => ({}));
+          document.getElementById('result').insertAdjacentHTML('afterbegin', renderLanded(landed, fp.flight || fp.hex));
+          return;
+        }
         if (r.ok) {
           const updated = await r.json();
           fp.next_wpt_idx = updated.next_wpt_idx;
@@ -379,6 +401,30 @@ async function lookup() {
   } finally {
     btn.disabled = false;
   }
+}
+
+// 410 from /api/flightplan/hex/:hex: the flight has landed
+function renderLanded(gone, q) {
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const l = gone.landing || {};
+  const name = esc(l.flight || q || gone.hex || '').toUpperCase();
+  const when = l.arr_time ? new Date(l.arr_time * 1000).toLocaleString() : '';
+  let dur = '';
+  if (l.duration_s) {
+    const h = Math.floor(l.duration_s / 3600), m = Math.round((l.duration_s % 3600) / 60);
+    dur = h ? `${h} h ${m} min` : `${m} min`;
+  }
+  const rows = [
+    ['Route', l.dep && l.dst ? `${esc(l.dep)} → ${esc(l.dst)}` : ''],
+    ['Runway', l.rwy ? `${esc(l.rwy)}${l.landed_via === 'ils' ? ' (ILS)' : ''}` : (l.landed_via === 'direct' ? 'no runway (direct)' : '')],
+    ['Landed', when ? `${esc(when)} <small>(sim clock)</small>` : ''],
+    ['Flight time', esc(dur)],
+    ['Departure / arrival', [l.sid, l.star].filter(Boolean).map(esc).join(' / ')],
+  ].filter(([, v]) => v);
+  return `<div class="landed-msg"><strong>${name}</strong> has landed`
+    + (l.dst ? ` at ${esc(l.dst)}` : '') + '.'
+    + (rows.length ? `<table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>` : '')
+    + '</div>';
 }
 
 function renderFlightplan(fp) {
