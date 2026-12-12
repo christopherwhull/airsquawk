@@ -1454,6 +1454,14 @@ class IFRFlight:
             if dist < capture:
                 self.wpt_idx += 1
                 continue
+            # Skip a fix that lies well back up the route: much farther from
+            # the destination than the aircraft already is (a stale index
+            # from an older saved state can point at one 1000+ nm behind).
+            d_ac_dst = _distance_nm(self.lat, self.lon, self.dst_lat, self.dst_lon)
+            d_w_dst = _distance_nm(wlat, wlon, self.dst_lat, self.dst_lon)
+            if d_w_dst > d_ac_dst + 100.0 and d_w_dst > 1.5 * d_ac_dst:
+                self.wpt_idx += 1
+                continue
             # Skip waypoints that are genuinely behind: >150° off nose AND
             # already closer to departure than the aircraft is (truly past).
             brg = _bearing(self.lat, self.lon, wlat, wlon)
@@ -1614,6 +1622,12 @@ class IFRFlight:
             if self.alt >= self.target_alt:
                 self.baro_rate = 0
                 self.phase = _CRUISE
+            elif (dist_to_dst <= IFR_TOD_NM and getattr(self, "_dep_crs", None) is None
+                  and _distance_nm(self.lat, self.lon, self.dep_lat, self.dep_lon) > 40.0):
+                # Already inside top of descent (e.g. recovering from a low
+                # cruise): stop climbing and start down.
+                self.baro_rate = 0
+                self.phase = _DESCEND
 
         elif self.phase == _CRUISE:
             self.baro_rate = 0
@@ -1623,6 +1637,13 @@ class IFRFlight:
                 self.phase = _DESCEND
             elif dist_to_dst <= IFR_TOD_NM:
                 self.phase = _DESCEND
+            else:
+                # Terrain clearance en route, and recover aircraft left below
+                # their cruise altitude (e.g. bounced from descent back to
+                # cruise far from the destination): climb back up.
+                self.target_alt = max(self.target_alt or 0.0, msa_for(self.lat, self.lon))
+                if self.alt < self.target_alt - 100.0:
+                    self.phase = _CLIMB
 
         elif self.phase == _GO_AROUND:
             elev = AIRPORT_ELEV.get(self.dst_name, 0)
@@ -1888,6 +1909,8 @@ class IFRFlight:
             "target_alt": self.target_alt, "gs": self.gs,
             "track": self.track, "baro_rate": self.baro_rate,
             "phase": self.phase, "wpt_idx": self.wpt_idx,
+            # The live list, which flight-plan repair trims: wpt_idx indexes it
+            "waypoints": [[round(a, 6), round(b, 6)] for a, b in self.waypoints],
             "sid": self.sid, "sid_trans": getattr(self, "sid_trans", None),
             "star": self.star, "star_trans": getattr(self, "star_trans", None),
             "rwy": self.rwy,
@@ -1927,9 +1950,16 @@ class IFRFlight:
             obj.star, obj.star_trans = _pick_generated_star(obj.dst_name, obj.dep_lat, obj.dep_lon)
         # Append STAR waypoints if they haven't already been baked in
         # (old state files have waypoints without STAR appended)
-        star_wpts = _star_waypoints(obj.dst_name, obj.star)
-        if star_wpts:
-            obj.waypoints.extend(star_wpts)
+        saved_wpts = d.get("waypoints")
+        if isinstance(saved_wpts, list) and all(
+                isinstance(w, (list, tuple)) and len(w) == 2 for w in saved_wpts):
+            # wpt_idx indexes the list as it was saved (possibly trimmed by
+            # flight-plan repair), so restore exactly that list.
+            obj.waypoints = [(float(a), float(b)) for a, b in saved_wpts]
+        else:
+            star_wpts = _star_waypoints(obj.dst_name, obj.star)
+            if star_wpts:
+                obj.waypoints.extend(star_wpts)
         obj.rwy = d.get("rwy")
         obj.dep_rwy = d.get("dep_rwy")
         obj._dep_crs = None
@@ -2315,6 +2345,13 @@ class Simulation:
             if _distance_nm(f.lat, f.lon, f.dst_lat, f.dst_lon) > self.ARR_ZONE_NM:
                 f.gs_cap = None
                 f._holding = False
+                # A runway belongs to the arrival zone only: a stale one far
+                # out pins the descent floor to the field and hides the
+                # aircraft from the watchdog.
+                if f.rwy is not None and f.phase != _APPROACH:
+                    f.rwy = None
+                    f._ils_side = None
+                    f._fix_orbit = False
                 continue
             # Landing runway is assigned on entering the arrival zone, so each
             # runway is sequenced on its own.
@@ -2505,7 +2542,9 @@ class Simulation:
                     # Leave arrivals under ATC control alone: vectors to the
                     # intercept fix, holds, fix orbits and go-arounds all point
                     # away from the airport on purpose.
-                    if (f.rwy is not None or getattr(f, "_holding", False)
+                    # (an assigned runway counts only inside the arrival zone,
+                    #  covered by the distance test below)
+                    if (getattr(f, "_holding", False)
                             or getattr(f, "_ga_from", None)
                             or getattr(f, "_dep_crs", None) is not None
                             or _distance_nm(f.lat, f.lon, f.dep_lat, f.dep_lon) <= 30.0
