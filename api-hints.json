@@ -1,0 +1,109 @@
+{
+  "name": "airsquawk-api",
+  "version": "2.6.0",
+  "description": "Hints for using and changing the AirSquawk HTTP APIs: the dashboard server on :3002 and the PiAware simulator on :8080. Full reference: API_DOCUMENTATION.md.",
+  "hints": {
+    "general": [
+      "Dashboard base URL: http://localhost:3002. Routes live in lib/api-routes.js (v1) and lib/api-v2.js (v2); pages are registered in server.js.",
+      "Simulator base URL: http://localhost:8080. Routes live in make_handler() in tools/piaware-simulator.py; all responses are JSON with Access-Control-Allow-Origin: *.",
+      "The /api/sim/*, /api/aircraft, /api/flightplan*, /api/incidents and /api/ils routes on :3002 proxy the simulator. They return 503 (sim routes) or 502 (others) with {error, detail} when the simulator is down.",
+      "Simulator timestamps ('now', incident 'ts') are sim-clock epoch seconds; with --speed N the sim clock runs N times faster than the wall clock. aircraft.json also carries sim_now and sim_speed. Exception: the dashboard's /api/flightplans 'now' is the Node server's wall clock.",
+      "Avoid scanning S3 on high-frequency UI calls; prefer the cached and batch endpoints."
+    ],
+    "dashboard_v1": {
+      "GET /api/health": "liveness check",
+      "GET /api/server-status": "runtime status",
+      "GET /api/config": "client-safe config values",
+      "GET /api/receiver-location": "receiver lat/lon",
+      "GET /api/piaware-status": "connectivity to the configured PiAware (or simulator) feed",
+      "GET /api/positions": "recent positions; ?hours=N, or ?live=1&recentSec=120&trail=3 for recently seen aircraft with their last few points",
+      "GET /api/track": "track points for one aircraft; ?hex= (or ?icao=) &minutes=N",
+      "GET /api/flight": "single flight details; ?icao= or ?hex=",
+      "GET /api/flights": "flights list; ?window=, ?gap=",
+      "POST /api/flights/batch": "enrich many flights in one call, e.g. {\"icao24\": [\"abc123\"]}",
+      "POST /api/aircraft/batch": "aircraft DB info for many icao24s in one call",
+      "GET /api/heatmap-data": "1 nm grid cells; ?hours=N",
+      "GET /api/heatmap": "heatmap data for the Leaflet page",
+      "GET /api/heatmap-stats": "heatmap statistics",
+      "GET /api/heatmap-cache-clear": "clear the heatmap cache",
+      "GET /api/position-timeseries-live": "time-bucketed position counts; ?minutes=N&resolution=M (or startTime/endTime)",
+      "GET /api/historical-stats": "?hours=, ?resolution=, ?startTime=, ?endTime=",
+      "GET /api/reception-range": "?hours=N",
+      "GET /api/airline-stats": "?window=",
+      "GET /api/squawk-transitions": "squawk change aggregates; ?startTime=&endTime= or ?hours=&window=",
+      "GET /api/squawk": "squawk lookup; ?hex=",
+      "GET /api/aircraft-types": "aircraft type list",
+      "GET /api/airlines": "airline list",
+      "GET /api/airline-database": "airline database",
+      "GET /api/aircraft-database/status": "aircraft DB load status",
+      "GET /api/cache-status": "cache inspection",
+      "GET /api/v1logos/:airlineCode": "logo image",
+      "GET /api/v2logos/:airlineCode": "logo image (v2 storage)",
+      "GET /api/airport/:icao": "{icao, name}; 404 if unknown",
+      "POST /api/restart": "restart the server; needs RESTART_API_TOKEN set on the server and sent as 'Authorization: Bearer <token>', an X-Restart-Token header or body.token"
+    },
+    "dashboard_v2": {
+      "GET /api/v2": "API index; responses carry an X-API-Version header",
+      "GET /api/v2/live": "live aircraft",
+      "GET /api/v2/heatmap": "?hours=N; flat cells array",
+      "GET /api/v2/track/:hex": "?minutes=N; flat points array",
+      "socket.io namespace /v2": "sends 'snapshot' on connect then per-field 'delta' frames each tick; the client may emit 'resync'. Used by /heatmap-v2. See wiki/API.md."
+    },
+    "simulator_via_dashboard": {
+      "GET /api/aircraft": "all simulator aircraft (cached)",
+      "GET /api/aircraft/:hex": "one simulator aircraft",
+      "GET /api/flightplans": "all flight plans (5 s cache); ?fields=hex,phase,atc trims each plan (max 20 fields) because the full list is large",
+      "GET /api/flightplan/hex/:hex": "one flight plan by hex (cached)",
+      "GET /api/flightplan/:reg": "one flight plan by registration or callsign",
+      "GET /api/ils": "active ILS approaches: runways in use, feather geometry, intercept fixes",
+      "GET /api/incidents": "incident types include conflict, separation, go_around, off_airport_landing; ?since=<epoch>&type=conflict,go_around&airport=KORD&flight=UAL12&limit=200 (limit 1-5000, newest first, returns total and per-type counts)",
+      "GET /api/sim/airports": "simulator airports with names merged in (for pickers)",
+      "GET /api/sim/airport/:icao/load": "arrival load per runway: inbound, approach, holding, landed in the last 15 and 60 min",
+      "GET /api/sim/runways/:icao": "runway status: open/closed, approaches, in use",
+      "POST /api/sim/runways": "{\"airport\": \"KORD\", \"runway\": \"27L\", \"action\": \"open|close|approach_on|approach_off|approach_reset\", \"reason\": \"optional, 120 chars\"}. Closing sends aircraft on that approach around and re-assigns the rest next tick.",
+      "POST /api/sim/flights": "insert flights; body passed straight to the simulator's POST /data/flights (see insert_flights below)",
+      "POST /api/sim/restart": "save state and restart the simulator process"
+    },
+    "simulator_direct": {
+      "GET /data/aircraft.json": "dump1090/PiAware-style feed: {now, aircraft: [...], sim_now, sim_speed}",
+      "GET /data/receiver.json": "receiver version and lat/lon",
+      "GET /data/flightplans.json": "every flight plan",
+      "GET /data/flightplan/:hex": "one flight plan; 404 if none",
+      "GET /data/flightplan/reg/:reg": "flight plan by registration or callsign",
+      "GET /data/aircraft/:hex": "one aircraft",
+      "GET /data/ils, /data/airports, /data/runways/:icao, /data/airport/:icao/load, /data/incidents": "same data the dashboard proxies above",
+      "GET / or /status": "{simulator, aircraft count}",
+      "POST /data/runways": "runway and approach commands (same body as /api/sim/runways)",
+      "POST /data/flights": "insert flights",
+      "POST /api/restart": "save state and re-exec the simulator with the same arguments",
+      "other /api/* and /tile/*": "the simulator forwards these to :3002 and :3004"
+    },
+    "insert_flights": {
+      "body": "one flight object, a list of them, or {\"flights\": [...]}; at most 1000 flights per request",
+      "fields": {
+        "dst": "destination ICAO (required; must be a simulator airport)",
+        "dep": "departure ICAO (default: a random other airport)",
+        "count": "how many to make from this item (default 1)",
+        "lat, lon": "start position; default is a random point on the dep->dst line between min_nm and max_nm from dst (35-120 nm), within +/- spread_deg (18)",
+        "alt / alt_min / alt_max": "feet; default random 6000-17000 (5000-10000 inside 50 nm)",
+        "gs": "knots (default 300)",
+        "phase": "descend | cruise (default: descend within 200 nm of dst, else cruise) | departure (on the ground at dep, queued for takeoff under the departure rules with a filed SID/route/STAR; position, alt and gs ignored)",
+        "airborne_s": "seconds since departure to report (default 2400)",
+        "flight, hex, squawk": "optional; generated if missing. count must be 1 to set flight or hex"
+      },
+      "response": "{\"inserted\": n, \"flights\": [summaries], \"errors\": [{\"index\", \"error\"}]}; HTTP 200 if any were inserted, else 400. An item goes in whole or not at all.",
+      "examples": [
+        {"dst": "CYYZ", "dep": "KORD", "count": 3},
+        {"dep": "CYVR", "dst": "KSEA", "phase": "departure"},
+        {"flights": [{"dst": "KORD", "min_nm": 40, "max_nm": 80, "count": 10}]}
+      ]
+    },
+    "gotchas": [
+      "Route order matters in Express: GET /api/aircraft/:hex (simulator lookup) is registered before GET /api/aircraft/:icao24 (aircraft DB), so the second never matches. Use POST /api/aircraft/batch for DB info.",
+      "The full /api/flightplans list is large; pass ?fields= from UI code.",
+      "Simulator startup can take over two minutes; proxied calls return 502/503 until :8080 answers.",
+      "Simulator responses on errors use send_error (HTML body) for GET 404s but JSON {error} for POST validation errors.",
+      "When an API changes, update API_DOCUMENTATION.md and the API tester page."
+    ]
+  }
+}

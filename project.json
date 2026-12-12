@@ -1,0 +1,69 @@
+{
+  "name": "airsquawk",
+  "version": "2.6.0",
+  "description": "Aircraft Dashboard: turns ADS-B data from a PiAware receiver (or the bundled PiAware simulator) into live maps, heatmaps and flight analytics.",
+  "hints": {
+    "overview": [
+      "Node/Express dashboard server (server.js, routes in lib/api-routes.js and lib/api-v2.js) serving the pages in public/.",
+      "Data comes from a PiAware receiver or tools/piaware-simulator.py, which serves the same /data/aircraft.json feed plus simulator-only endpoints.",
+      "Positions and flights are stored in S3-compatible storage (SeaweedFS/MinIO); config.json holds endpoints and bucket names."
+    ],
+    "run": {
+      "everything": "start-all.cmd  (or: python -X utf8 tools/start-all.py; add --no-sim for a real receiver)",
+      "dashboard": "npm start",
+      "simulator": "python tools/piaware-simulator.py --port 8080",
+      "simulator_drain": "python tools/piaware-simulator.py --port 8080 --vfr-per-minute 0 --ifr-per-minute 0 --max-flights 500",
+      "simulator_fast": "add --speed 10 to run the simulator clock 10x faster than real time",
+      "tests": "npm test  (Jest, __tests__/); python tools/test_all.py for integration checks"
+    },
+    "ports": {
+      "dashboard": 3002,
+      "geotiff_tiles": 3003,
+      "tile_proxy": 3004,
+      "piaware_or_simulator": 8080,
+      "s3": 9000
+    },
+    "pages": {
+      "/": "main dashboard (public/index.html)",
+      "/heatmap-v2.html": "streaming heatmap using API v2 and socket.io namespace /v2, with ILS symbols",
+      "/heatmap-leaflet.html": "v1 Leaflet heatmap",
+      "/insert-flights.html": "insert simulator flights, open/close runways, airport diagram",
+      "/arrival-sequence.html": "arrival board and landing sequence",
+      "/flightplan-lookup.html": "simulator flight plan lookup"
+    },
+    "simulator": [
+      "Steps once per second; saves tools/sim_state.json once per real minute and restores it on start (including the sim clock and each flight's live waypoint list).",
+      "Endpoints on :8080: /data/aircraft.json, /data/flightplans.json, /data/flightplan, /data/runways, /data/airports, /data/ils, /data/incidents, POST /data/flights (insert). The dashboard proxies inserts at POST /api/sim/flights.",
+      "Flight phases: climb, cruise, descend, approach, go_around, landed. Arrivals get a landing runway inside the 60 nm arrival zone; the runway is cleared again outside it.",
+      "Runway rules: 90 s landing slots, departures need 60 s since the last departure and 60 s since a landing on that runway.",
+      "Canadian airports use generated SIMARR/SIMDEP procedures marked generated: true. They are not published procedures and must stay labelled that way.",
+      "Behaviour and limits are documented in docs/SIM_ATC.md; differences from real NAS operations are in docs/SIM_VS_NAS.md."
+    ],
+    "data_files": [
+      "Licensed or downloaded nav data (tools/ifr-routes.json, tools/sids-stars.json, tools/runways.json) is local only and gitignored; never commit it.",
+      "Do not extract navigation data from Microsoft Flight Simulator or other licensed products.",
+      "Runtime logs tools/incidents.ndjson and tools/landings.ndjson and tools/sim_state.json backups are local and not committed."
+    ],
+    "conventions": [
+      ".gitignore ignores *.json and *.py by default; new tracked JSON or Python files need a ! exception in .gitignore.",
+      "Prefer Python scripts called from npm scripts for helpers; do not add new PowerShell (.ps1) scripts (see devNotes in package.json).",
+      "Keep CHANGELOG.md, README.md version history and package.json version in step when releasing; releases get an annotated tag vX.Y.Z and a GitHub release.",
+      "Update API_DOCUMENTATION.md and docs/SIM_ATC.md when API or simulator behaviour changes."
+    ],
+    "gotchas": [
+      "The simulator's 'time' name is a sim clock object; use _real_time for wall-clock timing (state saves, tick measurement).",
+      "Simulator startup can take over two minutes while route and procedure data loads; wait for :8080 before testing.",
+      "Restarting the simulator reloads tools/sim_state.json; stop it with Ctrl+C so the latest state is saved.",
+      "Some STAR choices ignore the arrival direction, so a flight can be routed past the airport to a STAR entry on the far side."
+    ],
+    "docs": {
+      "readme": "README.md",
+      "api": "API_DOCUMENTATION.md",
+      "configuration": "CONFIGURATION.md",
+      "simulator_atc": "docs/SIM_ATC.md",
+      "simulator_vs_nas": "docs/SIM_VS_NAS.md",
+      "ai_helper": "docs/AI_HELPER.md",
+      "changelog": "CHANGELOG.md"
+    }
+  }
+}
