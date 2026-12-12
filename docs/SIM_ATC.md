@@ -256,6 +256,14 @@ LFPG, OMDB, RJTT and WSSS. They get generated SIDs and STARs like the Canadian a
 - **Airlines:** Aer Lingus (EIN), Emirates (UAE), JAL, ANA and Singapore Airlines
   (SIA), plus BA, Lufthansa and Air France, each to its own gateways.
 - Longitudes wrap at the dateline.
+- **US airways at the North American end:** out of a US airport, the flight follows
+  the start of one of that airport's filed routes, up to the fix nearest where it
+  leaves for the ocean (the track entry, or the far airport). Into a US airport, it
+  joins a filed route to that airport at the fix nearest where it arrives. Each leg
+  may add at most 8% to flying direct (`INTL_US_DETOUR`). The SID and STAR are then
+  picked from these fixes, as for domestic flights. The route reads like
+  `EGLL 53/30 53/40 53/50 NATE PBERG RAKAM CFQHD DIXSN KORD`. Flights saved before
+  this get the legs still ahead of them when the sim loads.
 
 ### North Atlantic Tracks
 

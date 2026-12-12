@@ -13,6 +13,8 @@ All notable changes to the Aircraft Dashboard project will be documented in this
 - **North Atlantic Tracks**: pulled from the FAA NMS portal at every sim start (cached in `tools/nat-tracks.json`); transatlantic flights fly a track open in their direction at one of its levels
 - **ATC controls**: landing spacing (`/api/sim/spacing`), approach speeds (`/api/sim/speeds`), STAR open/close and moving a runway's arrivals (`/api/sim/runways`)
 - **Tracker**: arrival waypoints, flown track (toggle), other aircraft (toggle), icons by size class and IFR/VFR
+- **International flights fly US airways** at the North American end (filed-route fixes, then the SID or STAR picked from them), around the North Atlantic Track or great circle
+- **Dashboard** restyled in the heatmap v2 theme, with the same **Pages** menu; heatmap v2 has the menu too, and its links for a selected aircraft open the tracker, flight plan or divert page on it (`/tracker?hex=`)
 - `tools/test_endpoints.py`: divert choices and refused diverts, spacing, speeds and international airport names
 - **Landed flights**: `GET /api/flightplan/hex/:hex` (and the simulator's `/data/flightplan/:hex`) return 410 with the landing record (runway, time, flight time, procedures) for a flight that has landed, instead of a bare 404. The simulator keeps the latest 2,000 landings, primed from `tools/landings.ndjson` on start. The Flight Plan Lookup page shows "has landed" with those details, including when a flight lands while you watch.
 

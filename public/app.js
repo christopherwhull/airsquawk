@@ -1,3 +1,20 @@
+// --- Aircraft links: every hex code and callsign opens the tracker ---
+function _escHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function trackerUrl(hex, callsign) {
+    const h = String(hex || '').trim().toLowerCase();
+    if (/^~?[0-9a-f]{6}$/.test(h)) return `/tracker?hex=${encodeURIComponent(h)}`;
+    const cs = String(callsign || '').trim();
+    return cs ? `/tracker?q=${encodeURIComponent(cs)}` : null;
+}
+/** HTML for text linked to the tracker for that aircraft (by hex, else callsign). */
+function trackerLink(text, hex, callsign) {
+    const t = String(text ?? '').trim();
+    const url = t && t !== 'N/A' ? trackerUrl(hex, callsign ?? text) : null;
+    return url ? `<a class="ac-link" href="${url}" title="Track ${_escHtml(t)}">${_escHtml(t)}</a>` : _escHtml(t || 'N/A');
+}
+
 // --- Reception Tab Loader ---
 async function loadReceptionRange(hoursBack = null) {
     try {
@@ -146,7 +163,7 @@ function drawBearingChart(bearingData, maxRange) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     
     // Draw background circles at 25nm intervals
-    ctx.strokeStyle = '#555';
+    ctx.strokeStyle = '#2a3f5f';
     ctx.lineWidth = 1;
     const ringInterval = 25; // nm
     const numRings = Math.ceil(maxRange / ringInterval);
@@ -161,7 +178,7 @@ function drawBearingChart(bearingData, maxRange) {
     }
     
     // Draw compass directions
-    ctx.fillStyle = '#e0e0e0';
+    ctx.fillStyle = '#e0e6f0';
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -236,7 +253,7 @@ function drawAltitudeChart(altitudeData, maxRange) {
     const barWidth = chartWidth / altitudes.length;
     
     // Draw axes
-    ctx.strokeStyle = '#333';
+    ctx.strokeStyle = '#1e2d4a';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(padLeft, padTop);
@@ -396,7 +413,7 @@ function draw3DReceptionPlot(sectors) {
         opacity: 0.8,
         line: {
             width: 4,
-            color: '#333'
+            color: '#1e2d4a'
         },
         hoverinfo: 'none'
     };
@@ -917,10 +934,10 @@ function updateAircraftTable(aircraft) {
         
         // Create cells individually for better control
         const hexCell = document.createElement('td');
-        hexCell.textContent = ac.hex;
-        
+        hexCell.innerHTML = trackerLink(ac.hex, ac.hex);
+
         const flightCell = document.createElement('td');
-        flightCell.textContent = ac.flight || 'N/A';
+        flightCell.innerHTML = trackerLink(ac.flight || 'N/A', ac.hex, ac.flight);
         
         const airlineCell = document.createElement('td');
         airlineCell.textContent = airlineDisplay;
@@ -1146,7 +1163,7 @@ async function loadAirlineStats(hoursBack = null) {
                 const timeAgo = formatTimeAgo(airline.lastSeen);
                 row.style.cursor = 'pointer';
                 row.style.transition = 'background-color 0.2s';
-                row.onmouseenter = () => row.style.backgroundColor = '#2a2a2a';
+                row.onmouseenter = () => row.style.backgroundColor = '#131a2e';
                 row.onmouseleave = () => row.style.backgroundColor = '';
                 row.onclick = () => loadAirlineFlights(airline.code, airline.name, windowVal);
                 
@@ -1301,12 +1318,12 @@ async function loadAirlineFlights(airlineCode, airlineName, windowVal) {
             const endTime = new Date(flight.end_time);
             const duration = Math.round((endTime - startTime) / 60000); // minutes
             
-            row.style.backgroundColor = isActive ? '#1a3a1a' : '#1e1e1e';
+            row.style.backgroundColor = isActive ? '#12301e' : '#0d1225';
             
             // Create cells with data attributes for proper sorting
             const callsignCell = document.createElement('td');
-            callsignCell.style.color = '#e0e0e0';
-            callsignCell.innerHTML = `<strong>${flight.callsign || 'N/A'}</strong>`;
+            callsignCell.style.color = '#e0e6f0';
+            callsignCell.innerHTML = `<strong>${trackerLink(flight.callsign || 'N/A', flight.icao || flight.hex, flight.callsign)}</strong>`;
             
             const hexCell = document.createElement('td');
             hexCell.style.color = '#bbb';
@@ -1945,7 +1962,7 @@ function drawPositionsTimeSeriesGraph(memoryData) {
     const maxOtherMetrics = Math.max(maxAircraft, maxFlights, maxAirlines);
     
     // Draw axes
-    ctx.strokeStyle = '#555';
+    ctx.strokeStyle = '#2a3f5f';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(padding.left, padding.top);
@@ -1954,7 +1971,7 @@ function drawPositionsTimeSeriesGraph(memoryData) {
     ctx.stroke();
     
     // Draw Y-axis labels - Left axis (Positions)
-    ctx.fillStyle = '#42a5f5';
+    ctx.fillStyle = '#4a90d9';
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'right';
     for (let i = 0; i <= 5; i++) {
@@ -1963,7 +1980,7 @@ function drawPositionsTimeSeriesGraph(memoryData) {
         ctx.fillText(value.toLocaleString(), padding.left - 10, y + 4);
         
         // Grid lines
-        ctx.strokeStyle = '#333';
+        ctx.strokeStyle = '#1e2d4a';
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(padding.left, y);
@@ -1972,7 +1989,7 @@ function drawPositionsTimeSeriesGraph(memoryData) {
     }
     
     // Draw Y-axis labels - Right axis (Aircraft/Flights/Airlines)
-    ctx.fillStyle = '#e0e0e0';
+    ctx.fillStyle = '#e0e6f0';
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'left';
     for (let i = 0; i <= 5; i++) {
@@ -2016,7 +2033,7 @@ function drawPositionsTimeSeriesGraph(memoryData) {
     };
     
     // Draw lines for selected metrics
-    if (showPositions) drawLine('positions', '#42a5f5', 'Positions', true);
+    if (showPositions) drawLine('positions', '#4a90d9', 'Positions', true);
     if (showAircraft) drawLine('aircraft', '#4caf50', 'Aircraft', false);
     if (showFlights) drawLine('flights', '#ff9800', 'Flights', false);
     if (showAirlines) drawLine('airlines', '#f44336', 'Airlines', false);
@@ -2027,7 +2044,7 @@ function drawPositionsTimeSeriesGraph(memoryData) {
     let legendY = padding.top + 10;
     
     if (showPositions) {
-        ctx.fillStyle = '#42a5f5';
+        ctx.fillStyle = '#4a90d9';
         ctx.fillRect(canvas.width - padding.right + 10, legendY - 10, 20, 3);
         ctx.fillText('Positions', canvas.width - padding.right + 35, legendY);
         legendY += 25;
@@ -2054,7 +2071,7 @@ function drawPositionsTimeSeriesGraph(memoryData) {
     ctx.save();
     ctx.translate(15, canvas.height / 2);
     ctx.rotate(-Math.PI / 2);
-    ctx.fillStyle = '#42a5f5';
+    ctx.fillStyle = '#4a90d9';
     ctx.font = 'bold 14px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('Positions', 0, 0);
@@ -2063,14 +2080,14 @@ function drawPositionsTimeSeriesGraph(memoryData) {
     ctx.save();
     ctx.translate(canvas.width - 15, canvas.height / 2);
     ctx.rotate(Math.PI / 2);
-    ctx.fillStyle = '#e0e0e0';
+    ctx.fillStyle = '#e0e6f0';
     ctx.font = 'bold 14px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('Aircraft / Flights / Airlines', 0, 0);
     ctx.restore();
     
     // Title
-    ctx.fillStyle = '#e0e0e0';
+    ctx.fillStyle = '#e0e6f0';
     ctx.font = 'bold 16px sans-serif';
     ctx.textAlign = 'center';
     const titleText = positionDataSources.startTime && positionDataSources.endTime 
@@ -2165,7 +2182,7 @@ async function loadPositionStatsLive() {
         const h = canvas.height - padTop - padBottom;
 
         ctx.strokeStyle = '#ccc';
-        ctx.fillStyle = '#444';
+        ctx.fillStyle = '#2a3f5f';
         ctx.font = '12px sans-serif';
 
         for (let i = 0; i <= 4; i++) {
@@ -2258,7 +2275,7 @@ async function loadPositionStatsLive() {
         selectedMetrics.forEach(metric => {
             ctx.fillStyle = colors[metric];
             ctx.fillRect(legendX, padTop + h + 10, 10, 10);
-            ctx.fillStyle = '#333';
+            ctx.fillStyle = '#1e2d4a';
             ctx.fillText(labels[metric], legendX + 15, padTop + h + 18);
             legendX += ctx.measureText(labels[metric]).width + 30;
         });
@@ -2307,7 +2324,7 @@ async function loadCachePositionStats() {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         
         // Draw title
-        ctx.fillStyle = '#333';
+        ctx.fillStyle = '#1e2d4a';
         ctx.font = 'bold 14px sans-serif';
         ctx.fillText('Position Cache Distribution', 10, 20);
         
@@ -2324,7 +2341,7 @@ async function loadCachePositionStats() {
         ctx.fillStyle = '#1976d2';
         const posBar = Math.min((totalCachedPositions / 10000) * barHeight, barHeight);
         ctx.fillRect(startX, startY - posBar, barWidth, posBar);
-        ctx.fillStyle = '#333';
+        ctx.fillStyle = '#1e2d4a';
         ctx.font = '12px sans-serif';
         ctx.fillText('Positions', startX + 15, startY + 20);
         ctx.fillText(totalCachedPositions, startX + 25, startY + 40);
@@ -2333,7 +2350,7 @@ async function loadCachePositionStats() {
         ctx.fillStyle = '#2e7d32';
         const aircraftBar = Math.min((uniqueAircraft / 100) * barHeight, barHeight);
         ctx.fillRect(startX + 120, startY - aircraftBar, barWidth, aircraftBar);
-        ctx.fillStyle = '#333';
+        ctx.fillStyle = '#1e2d4a';
         ctx.fillText('Aircraft', startX + 135, startY + 20);
         ctx.fillText(uniqueAircraft, startX + 145, startY + 40);
         
@@ -2341,7 +2358,7 @@ async function loadCachePositionStats() {
         ctx.fillStyle = '#f57c00';
         const avgBar = Math.min((avgPerAircraft / 20) * barHeight, barHeight);
         ctx.fillRect(startX + 240, startY - avgBar, barWidth, avgBar);
-        ctx.fillStyle = '#333';
+        ctx.fillStyle = '#1e2d4a';
         ctx.fillText('Avg/AC', startX + 255, startY + 20);
         ctx.fillText(avgPerAircraft, startX + 255, startY + 40);
         
@@ -2417,7 +2434,7 @@ async function loadPositionStats() {
             const endTime = new Date(endElem.value);
             const startStr = startTime.toLocaleString();
             const endStr = endTime.toLocaleString();
-            ctx.fillStyle = '#333';
+            ctx.fillStyle = '#1e2d4a';
             ctx.font = 'bold 12px sans-serif';
             ctx.fillText(`Range: ${startStr} → ${endStr}`, 10, 15);
         }
@@ -2479,7 +2496,7 @@ async function loadPositionStats() {
 
         // --- Draw Axes and Grids ---
         ctx.strokeStyle = '#ccc';
-        ctx.fillStyle = '#444';
+        ctx.fillStyle = '#2a3f5f';
         ctx.font = '12px sans-serif';
 
         // Primary Y-axis (Left)
@@ -2584,7 +2601,7 @@ async function loadPositionStats() {
         selectedMetrics.forEach(metric => {
             ctx.fillStyle = colors[metric];
             ctx.fillRect(legendX, padTop + h + 10, 10, 10);
-            ctx.fillStyle = '#333';
+            ctx.fillStyle = '#1e2d4a';
             ctx.fillText(labels[metric], legendX + 15, padTop + h + 18);
             legendX += ctx.measureText(labels[metric]).width + 30;
         });
@@ -2677,7 +2694,7 @@ async function loadSquawkTransitions(hoursBack = null) {
             const timeRangeText = `${startDate.toLocaleString()} to ${endDate.toLocaleString()}`;
             
             summaryDiv.innerHTML = `
-                <div style="padding: 12px; background: #1e1e1e; border-radius: 4px; margin: 12px 0; border-left: 4px solid #42a5f5; color: #e0e0e0;">
+                <div style="padding: 12px; background: #0d1225; border-radius: 4px; margin: 12px 0; border-left: 4px solid #4a90d9; color: #e0e6f0;">
                     <strong style="color: #fff;">Total Transitions: ${data.totalTransitions ?? 0}</strong>
                     <div style="font-size: 12px; color: #bbb; margin-top: 6px;">Time Range: ${timeRangeText}</div>
                 </div>
@@ -2696,8 +2713,8 @@ async function loadSquawkTransitions(hoursBack = null) {
                 minute: '2-digit',
                 hour12: false 
             });
-            const reg = t.registration || t.hex || 'Unknown';
-            const flightText = t.flight ? ` (${t.flight})` : ' (N/A)';
+            const reg = (t.registration || t.hex) ? trackerLink(t.registration || t.hex, t.hex, t.flight) : 'Unknown';
+            const flightText = t.flight ? ` (${trackerLink(t.flight, t.hex, t.flight)})` : ' (N/A)';
             const typeText = t.type ? ` [${t.type}]` : '';
             const typeDesc = t.aircraft_model ? ` - ${t.aircraft_model}` : '';
             const timeSince = t.minutesSinceLast ? ` <span style="color: #999; font-size: 11px;">(${t.minutesSinceLast} min)</span>` : '';
@@ -2708,19 +2725,19 @@ async function loadSquawkTransitions(hoursBack = null) {
             const airlineName = t.airlineName || '';
             const airlineDisplay = airlineName ? `${airlineCode} - ${airlineName}` : (airlineCode || 'N/A');
             
-            return `<li style="margin: 8px 0; padding: 12px; background: #1e1e1e; border-radius: 4px; border-left: 3px solid #42a5f5; color: #e0e0e0;">
+            return `<li style="margin: 8px 0; padding: 12px; background: #0d1225; border-radius: 4px; border-left: 3px solid #4a90d9; color: #e0e6f0;">
                 <div style="display: flex; justify-content: space-between; align-items: center;">
                     <div>
                         <span style="color: #999; font-size: 12px;">${timeStr}</span> | 
                         <strong style="color: #fff;">${reg}</strong>${flightText}${typeText}${typeDesc}
                     </div>
-                    <div style="font-weight: bold; color: #42a5f5;">
+                    <div style="font-weight: bold; color: #4a90d9;">
                         ${t.from} → ${t.to}${timeSince}
                     </div>
                 </div>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 11px; color: #bbb; margin-top: 8px;">
                     <div>
-                        <span style="color: #888;">Flight:</span> <strong style="color: #fff;">${t.flight || 'N/A'}</strong>
+                        <span style="color: #888;">Flight:</span> <strong style="color: #fff;">${trackerLink(t.flight || 'N/A', t.hex, t.flight)}</strong>
                     </div>
                     <div>
                         <span style="color: #888;">Type:</span> <strong style="color: #fff;">${t.type || 'N/A'}</strong>
@@ -2779,7 +2796,7 @@ async function loadSquawkTransitions(hoursBack = null) {
         const specialList = document.getElementById('special-transitions');
         const otherList = document.getElementById('other-transitions');
         
-        const emptyMessage = '<li style="color: #999; padding: 20px; text-align: center; background: #2a2a2a; border-radius: 4px;">No transitions in this category</li>';
+        const emptyMessage = '<li style="color: #999; padding: 20px; text-align: center; background: #131a2e; border-radius: 4px;">No transitions in this category</li>';
         
         if (vfrList) {
             vfrList.innerHTML = vfr.length > 0 ? vfr.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)).map(formatTransition).join('') : emptyMessage;
@@ -3042,8 +3059,8 @@ async function loadFlights(hoursBack = null) {
             // Ensure a global cache of preloaded logo images so we can reuse them across re-renders
             if (!window._logoImgCache) window._logoImgCache = {};
             // Build row elements to allow graceful image preload/fade-in and avoid layout blinks
-            const hexCell = document.createElement('td'); hexCell.textContent = fl.icao || '';
-            const callsignCell = document.createElement('td'); callsignCell.textContent = fl.callsign || '';
+            const hexCell = document.createElement('td'); hexCell.innerHTML = fl.icao ? trackerLink(fl.icao, fl.icao) : '';
+            const callsignCell = document.createElement('td'); callsignCell.innerHTML = fl.callsign ? trackerLink(fl.callsign, fl.icao, fl.callsign) : '';
             const airlineCodeCell = document.createElement('td'); airlineCodeCell.textContent = fl.airline_code || '';
             const airlineNameCell = document.createElement('td'); airlineNameCell.textContent = fl.airline_name || '';
             const airlineLogoCell = document.createElement('td');

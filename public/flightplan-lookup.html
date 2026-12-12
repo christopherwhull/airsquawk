@@ -569,7 +569,7 @@ function renderFlightplan(fp) {
   return `
     <div class="card">
       <div class="card-header">
-        <span class="callsign">${fp.flight}</span>
+        <a class="callsign" href="/tracker?hex=${encodeURIComponent(fp.hex)}" title="Track ${fp.flight}" style="color:inherit;text-decoration:none;">${fp.flight}</a>
         <span class="badge ${badgeClass}">${fp.type}</span>
       </div>
 
@@ -603,7 +603,7 @@ function renderFlightplan(fp) {
         </div>
         <div class="meta-item">
           <div class="key">Hex</div>
-          <div class="val">${fp.hex}</div>
+          <div class="val"><a href="/tracker?hex=${encodeURIComponent(fp.hex)}" title="Track ${fp.hex}" style="color:inherit;">${fp.hex}</a></div>
         </div>
         <div class="meta-item">
           <div class="key">Waypoints</div>

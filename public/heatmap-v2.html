@@ -81,6 +81,22 @@
   #panel .fp .nx .k { margin-right: 4px; }
   #panel .fp .nx b { color: #e3b341; font-weight: 700; letter-spacing: 0.02em; }
 
+  /* Pages menu */
+  #nav { position: relative; }
+  #nav-btn { background: #131a2e; border: 1px solid #2a3f5f; color: #c8dff5; padding: 4px 10px; border-radius: 4px;
+             font-size: 12px; cursor: pointer; }
+  #nav-btn:hover, #nav.open #nav-btn { background: #1e4d8c; border-color: #4a90d9; }
+  #nav-menu { display: none; position: absolute; left: 0; top: calc(100% + 6px); z-index: 1000; min-width: 250px;
+              background: rgba(13,18,37,0.98); border: 1px solid #2a3f5f; border-radius: 6px; padding: 6px 0;
+              box-shadow: 0 8px 24px rgba(0,0,0,0.45); }
+  #nav.open #nav-menu { display: block; }
+  #nav-menu .grp { color: #4a6a8f; font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; padding: 6px 14px 3px; }
+  #nav-menu a { display: flex; justify-content: space-between; gap: 12px; padding: 5px 14px; color: #c8dff5; text-decoration: none; }
+  #nav-menu a:hover { background: #18223c; color: #fff; }
+  #nav-menu a.cur { color: #4a90d9; pointer-events: none; }
+  #nav-menu a small { color: #4a6a8f; }
+  #nav-menu a .for { color: #e3b341; font-weight: 600; }
+
   .leaflet-container { background: #0a0e1a; }
   .leaflet-control-attribution { background: rgba(10,14,26,0.7) !important; color: #4a5a7a !important; }
   .leaflet-control-attribution a { color: #5a7aa0 !important; }
@@ -89,6 +105,24 @@
 <body>
 <div id="header">
   <h1>✈ Heatmap <span>v2</span></h1>
+  <div id="nav">
+    <button id="nav-btn" title="Go to another page (Alt+P)">☰ Pages ▾</button>
+    <div id="nav-menu">
+      <div class="grp">Maps</div>
+      <a href="/heatmap-v2" class="cur">Heatmap v2 <small>this page</small></a>
+      <a href="/heatmap-leaflet">Heatmap (classic)</a>
+      <a href="/" >Dashboard</a>
+      <div class="grp">Flights</div>
+      <a href="/tracker" data-hex="hex">Aircraft Tracker <small class="for"></small></a>
+      <a href="/flightplan-lookup.html" data-hex="hex">Flight Plan Lookup <small class="for"></small></a>
+      <a href="/arrival-sequence.html">Arrival Sequence</a>
+      <div class="grp">Simulator</div>
+      <a href="/insert-flights">Insert Flights</a>
+      <a href="/divert" data-hex="hex">Divert a Flight <small class="for"></small></a>
+      <div class="grp">Reference</div>
+      <a href="/api" target="_blank">API routes <small>JSON</small></a>
+    </div>
+  </div>
   <div class="ctl">Window
     <div class="seg" id="win-seg">
       <button data-h="1">1h</button><button data-h="4">4h</button><button data-h="12">12h</button><button data-h="24">24h</button><button data-h="168">7d</button>
@@ -556,7 +590,17 @@ map.on('click', (e) => {
 const panel = document.getElementById('panel');
 const setText = (id, v) => { document.getElementById(id).textContent = (v === null || v === undefined || v === '') ? '–' : v; };
 function fillPanel(r) {
-    setText('p-cs', r.f || r.h.toUpperCase());
+    const csEl = document.getElementById('p-cs');
+    const csTxt = (r.f || r.h.toUpperCase()).trim();
+    if (csEl.dataset.v !== r.h + csTxt) {
+        csEl.dataset.v = r.h + csTxt;
+        csEl.innerHTML = '';
+        const a = document.createElement('a');
+        a.href = `/tracker?hex=${encodeURIComponent(r.h)}`; a.target = '_blank';
+        a.title = `Track ${csTxt}`; a.textContent = csTxt;
+        a.style.cssText = 'color:inherit;text-decoration:none';
+        csEl.appendChild(a);
+    }
     setText('p-al', r.al || '');
     setText('p-alt', fmtAlt(r.a));
     setText('p-gs', r.g != null ? `${r.g} kt` : null);
@@ -653,6 +697,31 @@ async function loadFlightplan(hex) {
     } catch (e) { /* keep last shown status */ }
 }
 document.getElementById('p-close').onclick = deselect;
+
+// ── Pages menu: links for the selected aircraft carry its hex ──────────────
+(() => {
+    const nav = document.getElementById('nav');
+    const links = [...nav.querySelectorAll('a[data-hex]')];
+    links.forEach(a => { a.dataset.base = a.getAttribute('href'); });
+    function refresh() {
+        const hex = selectedHex;
+        const cs = hex && aircraft.has(hex) ? (aircraft.get(hex).rec.f || hex).trim() : hex;
+        for (const a of links) {
+            a.href = hex ? `${a.dataset.base}?hex=${encodeURIComponent(hex)}` : a.dataset.base;
+            a.querySelector('.for').textContent = hex ? cs : '';
+        }
+    }
+    function toggle(open) {
+        nav.classList.toggle('open', open ?? !nav.classList.contains('open'));
+        if (nav.classList.contains('open')) refresh();
+    }
+    document.getElementById('nav-btn').addEventListener('click', e => { e.stopPropagation(); toggle(); });
+    document.addEventListener('click', e => { if (!nav.contains(e.target)) toggle(false); });
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape') toggle(false);
+        if (e.altKey && (e.key === 'p' || e.key === 'P')) { e.preventDefault(); toggle(); }
+    });
+})();
 
 document.getElementById('search').addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;

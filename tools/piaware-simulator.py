@@ -1372,6 +1372,95 @@ def _nat_ahead(dep, dst, lat, lon, key=None):
     ahead = [{"id": p["id"], "lat": round(p["lat"], 5), "lon": round(p["lon"], 5)} for p in ahead]
     return t, pts, ahead, levels
 
+
+# International flights fly filed US airways at the North American end: out of
+# a US airport along the start of one of its filed routes, and into one along
+# the end of a filed route to it. Each leg may add at most INTL_US_DETOUR to
+# flying direct between the airport and the ocean part (track or great circle).
+INTL_US_DETOUR = 1.08
+_ROUTES_FROM, _ROUTES_TO = {}, {}
+
+
+def _route_index():
+    if _ROUTES_FROM or not IFR_ROUTES:
+        return
+    for k, r in IFR_ROUTES.items():
+        a, _, b = k.partition(":")
+        w = [{"id": p.get("id", "?"), "lat": round(p["lat"], 5), "lon": round(p["lon"], 5)}
+             for p in r.get("waypoints", []) if "lat" in p]
+        if w and a and b:
+            _ROUTES_FROM.setdefault(a, []).append(w)
+            _ROUTES_TO.setdefault(b, []).append(w)
+
+
+def _path_nm(pts) -> float:
+    return sum(_distance_nm(a[0], a[1], b[0], b[1]) for a, b in zip(pts, pts[1:]))
+
+
+def _us_leg_out(dep, target) -> list:
+    """Airway fixes out of dep (icao, lat, lon) toward target (lat, lon): the
+    start of a route filed from dep, up to its fix nearest target. The route
+    that gets furthest toward target within INTL_US_DETOUR wins. [] if none."""
+    _route_index()
+    direct = _distance_nm(dep[1], dep[2], target[0], target[1])
+    best, best_key = [], None
+    for w in _ROUTES_FROM.get(dep[0], []):
+        i = min(range(len(w)), key=lambda k: _distance_nm(w[k]["lat"], w[k]["lon"], target[0], target[1]))
+        pre = w[:i + 1]
+        left = _distance_nm(pre[-1]["lat"], pre[-1]["lon"], target[0], target[1])
+        if left > direct - 50:
+            continue
+        length = _path_nm([(dep[1], dep[2])] + [(p["lat"], p["lon"]) for p in pre] + [target])
+        if length > direct * INTL_US_DETOUR:
+            continue
+        key = (round(left / 25), length)
+        if best_key is None or key < best_key:
+            best, best_key = pre, key
+    return best
+
+
+def _us_leg_in(source, dst) -> list:
+    """Airway fixes into dst (icao, lat, lon) from source (lat, lon): the end of
+    a route filed to dst, from its fix nearest source. [] if none."""
+    _route_index()
+    direct = _distance_nm(source[0], source[1], dst[1], dst[2])
+    best, best_key = [], None
+    for w in _ROUTES_TO.get(dst[0], []):
+        i = min(range(len(w)), key=lambda k: _distance_nm(w[k]["lat"], w[k]["lon"], source[0], source[1]))
+        suf = w[i:]
+        gap = _distance_nm(source[0], source[1], suf[0]["lat"], suf[0]["lon"])
+        if gap > direct - 50:
+            continue
+        length = _path_nm([source] + [(p["lat"], p["lon"]) for p in suf] + [(dst[1], dst[2])])
+        if length > direct * INTL_US_DETOUR:
+            continue
+        key = (round(gap / 25), length)
+        if best_key is None or key < best_key:
+            best, best_key = suf, key
+    return best
+
+
+def _is_intl(dep_icao, dst_icao) -> bool:
+    return dep_icao in INTL_AIRPORTS or dst_icao in INTL_AIRPORTS
+
+
+def _intl_plan(dep, dst, ocean=None, track=None):
+    """(waypoints, route string) for an international flight: US airways out of
+    a North American departure, the ocean part (North Atlantic Track points, or
+    nothing for a great circle), US airways into a North American destination."""
+    ocean = ocean or []
+    out = [] if dep[0] in INTL_AIRPORTS else _us_leg_out(
+        dep, (ocean[0]["lat"], ocean[0]["lon"]) if ocean else (dst[1], dst[2]))
+    src = ((ocean[-1]["lat"], ocean[-1]["lon"]) if ocean else
+           (out[-1]["lat"], out[-1]["lon"]) if out else (dep[1], dep[2]))
+    inn = [] if dst[0] in INTL_AIRPORTS else _us_leg_in(src, dst)
+    parts = [dep[0]] + [w["id"] for w in out]
+    parts += [w["id"] for w in ocean] + ([f"NAT{track}"] if ocean and track else [])
+    parts += [w["id"] for w in inn] + [dst[0]]
+    if len(parts) == 2:
+        parts.insert(1, "DCT")
+    return out + list(ocean) + inn, " ".join(parts)
+
 # Build per-airline pair pools from airline-networks.json
 def _build_airline_pair_pools(ifr_pairs: list, networks: dict) -> dict:
     pools = {}
@@ -1756,6 +1845,13 @@ class IFRFlight:
             self.nat_wpts = [{"id": p["id"], "lat": round(p["lat"], 5), "lon": round(p["lon"], 5)} for p in pts]
             raw_wpts = self.nat_wpts
             self.target_alt = float(random.choice(levels))
+        # International: US airways and a standard departure / arrival at the
+        # North American end, around the ocean part
+        self.intl_wpts = self.intl_route = None
+        if not rdata.get("waypoints") and _is_intl(self.dep_name, self.dst_name):
+            full, self.intl_route = _intl_plan(dep, dst, self.nat_wpts, self.nat_track)
+            if full:
+                self.intl_wpts = raw_wpts = full
         self.waypoints = [(w["lat"], w["lon"]) for w in raw_wpts if "lat" in w]
         self.wpt_idx = 0   # index into self.waypoints
 
@@ -1833,6 +1929,28 @@ class IFRFlight:
         self._prev_desired = None
         self._fp_cache = None
         self._fp_cache_key = None
+
+    def adopt_intl_plan(self) -> bool:
+        """An international flight saved without US airway legs (before they
+        existed) gets the part of the airway plan still ahead of it."""
+        if (getattr(self, "intl_route", None) or getattr(self, "divert", None)
+                or IFR_ROUTES.get(f"{self.dep_name}:{self.dst_name}")
+                or not _is_intl(self.dep_name, self.dst_name)):
+            return False
+        dep, dst = (self.dep_name, self.dep_lat, self.dep_lon), (self.dst_name, self.dst_lat, self.dst_lon)
+        full, rstr = _intl_plan(dep, dst, getattr(self, "nat_wpts", None), getattr(self, "nat_track", None))
+        if not full:
+            return False
+        here = _distance_nm(self.lat, self.lon, self.dst_lat, self.dst_lon)
+        to_dst = _bearing(self.lat, self.lon, self.dst_lat, self.dst_lon)
+        ahead = [(p["lat"], p["lon"]) for p in full
+                 if _distance_nm(p["lat"], p["lon"], self.dst_lat, self.dst_lon) < here - 5]
+        while ahead and abs((_bearing(self.lat, self.lon, *ahead[0]) - to_dst + 540) % 360 - 180) > 100:
+            ahead.pop(0)
+        self.intl_wpts, self.intl_route = full, rstr
+        self.waypoints, self.wpt_idx = ahead, 0
+        self._fp_cache = self._fp_cache_key = None
+        return True
 
     def repair_flightplan(self):
         """Re-apply STAR and waypoint sanity fixes to a flight loaded from state."""
@@ -2405,6 +2523,7 @@ class IFRFlight:
             # The live list, which flight-plan repair trims: wpt_idx indexes it
             "waypoints": [[round(a, 6), round(b, 6)] for a, b in self.waypoints],
             "nat_track": getattr(self, "nat_track", None), "nat_wpts": getattr(self, "nat_wpts", None),
+            "intl_wpts": getattr(self, "intl_wpts", None), "intl_route": getattr(self, "intl_route", None),
             "divert": getattr(self, "divert", None), "divert_wpts": getattr(self, "divert_wpts", None),
             "divert_rwy": getattr(self, "_divert_rwy", None),
             "sid": self.sid, "sid_trans": getattr(self, "sid_trans", None),
@@ -2432,8 +2551,9 @@ class IFRFlight:
         obj.nat_track, obj.nat_wpts = d.get("nat_track"), d.get("nat_wpts")
         obj.divert, obj.divert_wpts = d.get("divert"), d.get("divert_wpts")
         obj._divert_rwy = d.get("divert_rwy")
+        obj.intl_wpts, obj.intl_route = d.get("intl_wpts"), d.get("intl_route")
         rdata = IFR_ROUTES.get(f"{obj.dep_name}:{obj.dst_name}", {})
-        raw_wpts = rdata.get("waypoints", []) or (obj.nat_wpts or [])
+        raw_wpts = rdata.get("waypoints", []) or obj.intl_wpts or obj.nat_wpts or []
         obj.waypoints = [(w["lat"], w["lon"]) for w in raw_wpts if "lat" in w]
         wpt_ids = [w["id"] for w in raw_wpts if "id" in w]
         first_wpt = next((w for w in raw_wpts if "lat" in w), None)
@@ -2496,6 +2616,9 @@ class IFRFlight:
             rdata = {"waypoints": dw,
                      "route": f"{self.dep_name} " + (" ".join(w["id"] for w in dw) if dw else "DCT")
                               + f" {self.dst_name}"}
+        elif not rdata and getattr(self, "intl_route", None):
+            # International: US airways around the ocean part
+            rdata = {"waypoints": self.intl_wpts or [], "route": self.intl_route}
         elif not rdata and nat_wpts:
             # Route along a North Atlantic Track
             rdata = {"waypoints": nat_wpts,
@@ -3402,6 +3525,7 @@ class Simulation:
                 elif d["type"] == "IFR":
                     f = IFRFlight.from_state(d)
                     if f.phase != _APPROACH:  # don't rebuild plan for aircraft already on approach
+                        f.adopt_intl_plan()
                         f.repair_flightplan()
                     _assigned_squawks.add(f.squawk)
                     self.ifr_flights.append(f)
@@ -3625,14 +3749,22 @@ class Simulation:
                             "wpt_idx": 999, "rwy": None, "dep_rwy": None,
                             "dep_time": now - float(it.get("airborne_s", 2400)),
                         }
-                        # Transatlantic with no airway route: fly the rest of a North Atlantic Track
-                        nat = None if IFR_ROUTES.get(f"{dep}:{dst}") else \
-                            _nat_ahead((dep, *ppos), (dst, *dpos), lat, lon)
+                        # International with no airway route: the rest of a North Atlantic
+                        # Track (if one applies) and US airways at the North American end
+                        nat = None
+                        if not IFR_ROUTES.get(f"{dep}:{dst}") and _is_intl(dep, dst):
+                            nat = _nat_ahead((dep, *ppos), (dst, *dpos), lat, lon)
+                            full, rstr = _intl_plan((dep, *ppos), (dst, *dpos), nat[1] if nat else None,
+                                                    nat[0]["id"] if nat else None)
+                            ahead = [p for p in full if _distance_nm(p["lat"], p["lon"], dpos[0], dpos[1]) < dist - 5]
+                            if full:
+                                d.update(intl_wpts=full, intl_route=rstr)
+                            if ahead:
+                                d.update(wpt_idx=0, waypoints=[[p["lat"], p["lon"]] for p in ahead],
+                                         track=_bearing(lat, lon, ahead[0]["lat"], ahead[0]["lon"]))
                         if nat:
-                            t, pts, ahead, levels = nat
-                            d.update(nat_track=t["id"], nat_wpts=pts, wpt_idx=0,
-                                     waypoints=[[p["lat"], p["lon"]] for p in ahead],
-                                     track=_bearing(lat, lon, ahead[0]["lat"], ahead[0]["lon"]))
+                            t, pts, _, levels = nat
+                            d.update(nat_track=t["id"], nat_wpts=pts)
                             if alt >= 28000 and "alt" not in it:
                                 d["alt"] = d["target_alt"] = float(random.choice(levels))
                             elif alt >= 28000:
@@ -3873,14 +4005,16 @@ class Simulation:
         if mode != "origin":
             return None, "route must be 'origin' or 'direct'"
         r = IFR_ROUTES.get(f"{f.dep_name}:{dst}")
-        if not r or not r.get("waypoints"):
-            # Transatlantic: the filed route is a North Atlantic Track
-            nat = _nat_ahead((f.dep_name, f.dep_lat, f.dep_lon), (dst, dpos[0], dpos[1]), f.lat, f.lon, f.hex)
-            if nat:
-                return nat[2], None
+        if r and r.get("waypoints"):
+            wpts = [w for w in r["waypoints"] if "lat" in w]
+        elif _is_intl(f.dep_name, dst):
+            # International: US airways around the ocean part (a North Atlantic Track)
+            dep, dd = (f.dep_name, f.dep_lat, f.dep_lon), (dst, dpos[0], dpos[1])
+            nat = _nat_ahead(dep, dd, f.lat, f.lon, f.hex)
+            wpts, _ = _intl_plan(dep, dd, nat[1] if nat else None, nat[0]["id"] if nat else None)
+        else:
             return None, f"no filed route from {f.dep_name} to {dst}"
         here = _distance_nm(f.lat, f.lon, dpos[0], dpos[1])
-        wpts = [w for w in r["waypoints"] if "lat" in w]
         # Join at the first fix that is closer to dst than we are and not behind us
         for i, w in enumerate(wpts):
             if _distance_nm(w["lat"], w["lon"], dpos[0], dpos[1]) < here - 5:
@@ -4021,7 +4155,7 @@ class Simulation:
             f.wpt_idx = 0
             if sw:
                 f.star_entry_lat, f.star_entry_lon = sw[0]["lat"], sw[0]["lon"]
-            f.nat_track = f.nat_wpts = None
+            f.nat_track = f.nat_wpts = f.intl_wpts = f.intl_route = None
             f.divert_wpts = route
             f._divert_rwy = rid
             f.divert = {"from": old, "to": dst, "route": mode, "star": star, "transition": trans,

@@ -272,7 +272,7 @@ function renderBoard(rows) {
     const dist = distNm != null ? `${Math.round(distNm)} nm` : '—';
     const pct  = distNm != null ? Math.max(0, Math.min(100, (1 - distNm / maxDist) * 100)) : 0;
     const type = fp.type || 'VFR';
-    const lookupUrl = `flightplan-lookup.html?q=${encodeURIComponent(fp.flight)}&hex=${fp.hex}`;
+    const lookupUrl = fp.hex ? `/tracker?hex=${encodeURIComponent(fp.hex)}` : `/tracker?q=${encodeURIComponent(fp.flight)}`;
 
     html += `<tr${hold ? ' class="holding"' : ''}>
       <td style="color:var(--muted);font-size:0.8rem">${i + 1}</td>

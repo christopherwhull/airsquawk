@@ -364,7 +364,7 @@ async function insert() {
         if (d.inserted) {
             setMsg(errs.length ? 'err' : 'ok', `Inserted <b>${d.inserted}</b> flight${d.inserted === 1 ? '' : 's'} to ${esc(dst)}.` +
                    (errs.length ? '<br>' + errs.join('<br>') : ''));
-            const rows = d.flights.map(f => `<tr><td><a href="flightplan-lookup.html?hex=${esc(f.hex)}" target="_blank">${esc(f.flight)}</a></td>
+            const rows = d.flights.map(f => `<tr><td><a href="/tracker?hex=${encodeURIComponent(f.hex)}" target="_blank" title="Track ${esc(f.flight)}">${esc(f.flight)}</a></td>
                 <td>${esc(f.dep)} → ${esc(f.dst)}</td><td class="r">${f.dist_nm} nm</td>
                 <td class="r">${Number(f.alt).toLocaleString()} ft</td><td>${esc(PHASE[f.phase] || f.phase)}</td></tr>`).join('');
             $('log').innerHTML = `<table>${rows}</table>`;
@@ -452,7 +452,7 @@ function renderLoad(d) {
         <td class="r">${r.inbound}</td><td class="r">${r.approach}</td>
         <td class="r" style="color:${r.holding ? 'var(--purple)' : 'inherit'}">${r.holding}</td>
         <td class="r">${r.landed_15m}</td><td class="r">${r.landed_60m}</td></tr>`).join('');
-    const nx = d.next_arrivals.map(a => `<tr><td class="cs">${esc(a.flight)}</td><td style="color:var(--muted)">${esc(a.dep)}</td>
+    const nx = d.next_arrivals.map(a => `<tr><td class="cs"><a href="/tracker?${a.hex ? 'hex=' + encodeURIComponent(a.hex) : 'q=' + encodeURIComponent(a.flight)}" target="_blank" title="Track ${esc(a.flight)}" style="color:inherit">${esc(a.flight)}</a></td><td style="color:var(--muted)">${esc(a.dep)}</td>
         <td>${a.holding ? '<span class="holdtag">Holding</span>' : esc(PHASE[a.phase] || a.phase)}</td>
         <td>${a.rwy ? `<span class="rwbadge">${esc(a.rwy)}</span>` : ''}</td>
         <td class="r">${a.dist_nm} nm</td><td class="r">${a.holding ? '≈ ' : ''}${fmtEta(a.eta_s)}</td></tr>`).join('');

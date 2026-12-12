@@ -408,7 +408,7 @@ function renderSummary() {
     const rw = state.rwy ? d.runways.find(x => x.id === state.rwy) : null;
     const rwyTxt = rw ? `runway <b>${esc(rw.id)}</b> ILS${rw.favorable ? ' (into the wind)' : ' <span style="color:var(--yellow)">(not into the wind)</span>'}${rw.in_use ? '' : ' — not a runway in use'}`
         : `the runway in use${d.dst.landing_rwys.length ? ` (${esc(d.dst.landing_rwys.join('/'))})` : ''}`;
-    $('summary').innerHTML = `<b>${esc(f.flight)}</b> ${esc(f.dep)} → ${esc(f.dst)} diverts to <b>${esc(d.dst.icao)}</b>`
+    $('summary').innerHTML = `<b><a href="/tracker?hex=${encodeURIComponent(f.hex)}" target="_blank" title="Track ${esc(f.flight)}" style="color:inherit">${esc(f.flight)}</a></b> ${esc(f.dep)} → ${esc(f.dst)} diverts to <b>${esc(d.dst.icao)}</b>`
         + `${airports[d.dst.icao]?.name ? ` (${esc(airports[d.dst.icao].name)})` : ''}:<br>`
         + `${r ? (r.mode === 'origin' ? 'filed route from ' + esc(f.dep) : 'direct') : '—'}`
         + `${e && e.star ? `, ${esc(e.star)}${e.transition ? ' via ' + esc(e.transition) : ''}${state.star ? '' : ' (sim\'s choice)'}` : ', no STAR'}`
@@ -484,7 +484,7 @@ $('go').addEventListener('click', async () => {
             headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
         const s = await r.json();
         if (!r.ok) throw new Error(s.error || r.statusText);
-        setMsg('ok', `<b>${esc(s.flight)}</b> diverted from ${esc(s.from)} to <b>${esc(s.dst)}</b>: `
+        setMsg('ok', `<b><a href="/tracker?hex=${encodeURIComponent(s.hex)}" target="_blank" title="Track ${esc(s.flight)}" style="color:inherit">${esc(s.flight)}</a></b> diverted from ${esc(s.from)} to <b>${esc(s.dst)}</b>: `
             + `${s.route === 'origin' ? 'filed route' : 'direct'}, ${esc(s.star || 'no STAR')}${s.transition ? ' via ' + esc(s.transition) : ''}, `
             + `runway ${esc(s.runway || 'in use')}. ${s.dist_nm} nm to go, ${esc(s.phase)} to ${Number(s.target_alt).toLocaleString()} ft.`);
         await loadFlights();
