@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AirSquawk 3.0 — User Guide</title>
+<meta name="description" content="AirSquawk user guide: dashboard, heatmap, aircraft tracker, simulator ATC, international routes and diverts, with screenshots.">
+<style>
+  :root {
+    --bg: #0a0e1a; --panel: #0d1225; --panel-2: #131a2e; --hover: #18223c;
+    --line: #1e2d4a; --line-2: #2a3f5f; --text: #e0e6f0; --text-2: #c8dff5;
+    --muted: #8fa3c0; --dim: #4a6a8f; --head: #7ba7d4; --accent: #4a90d9; --accent-bg: #1e4d8c;
+    --good: #3fb950; --warn: #e3b341;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 64px; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 'Segoe UI', system-ui, -apple-system, sans-serif; }
+  a { color: var(--accent); }
+  code { font: 13px Consolas, 'SFMono-Regular', monospace; background: var(--panel-2); border: 1px solid var(--line);
+         padding: 1px 5px; border-radius: 4px; color: var(--text-2); }
+  pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; overflow-x: auto; }
+  pre code { background: none; border: none; padding: 0; }
+
+  header.top { position: sticky; top: 0; z-index: 10; background: var(--panel); border-bottom: 1px solid var(--line);
+               display: flex; align-items: center; gap: 18px; padding: 10px 22px; }
+  header.top .brand { font-size: 13px; font-weight: 600; color: var(--head); letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
+  header.top .brand span { color: #4a5a7a; font-weight: 500; }
+  header.top nav { display: flex; gap: 4px; flex-wrap: wrap; font-size: 13px; }
+  header.top nav a { color: var(--muted); text-decoration: none; padding: 3px 9px; border-radius: 4px; }
+  header.top nav a:hover { background: var(--hover); color: var(--text-2); }
+  header.top .gh { margin-left: auto; font-size: 13px; white-space: nowrap; }
+
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 22px 60px; }
+  .hero { padding: 44px 0 20px; }
+  .hero h1 { font-size: 34px; margin: 0 0 8px; color: #fff; }
+  .hero h1 small { font-size: 15px; color: var(--accent); font-weight: 600; margin-left: 10px; vertical-align: middle;
+                   border: 1px solid var(--accent-bg); background: rgba(74,144,217,.12); padding: 2px 8px; border-radius: 12px; }
+  .hero p { color: var(--muted); max-width: 760px; font-size: 16px; margin: 0; }
+  .warn { margin-top: 18px; padding: 8px 12px; border: 1px solid rgba(210,153,34,.35); background: rgba(210,153,34,.1);
+          border-radius: 6px; color: var(--warn); font-size: 13px; max-width: 760px; }
+
+  h2 { font-size: 13px; color: var(--head); text-transform: uppercase; letter-spacing: .1em; margin: 56px 0 4px;
+       padding-top: 14px; border-top: 1px solid var(--line); }
+  h3 { font-size: 22px; color: #fff; margin: 10px 0 8px; }
+  h4 { font-size: 15px; color: var(--text-2); margin: 22px 0 6px; }
+  p, li { color: var(--text); }
+  .lead { color: var(--muted); max-width: 820px; }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; margin: 18px 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+  .card b { color: #fff; display: block; margin-bottom: 4px; }
+  .card span { color: var(--muted); font-size: 14px; }
+  a.card { text-decoration: none; transition: border-color .15s, background .15s; }
+  a.card:hover { border-color: var(--accent); background: var(--hover); }
+
+  figure { margin: 18px 0 26px; }
+  figure a { display: block; border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; background: var(--panel);
+             transition: border-color .15s; }
+  figure a:hover { border-color: var(--accent); }
+  figure img { display: block; width: 100%; height: auto; }
+  figcaption { color: var(--muted); font-size: 13px; margin-top: 7px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .grid2 figure { margin: 10px 0; }
+
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+          overflow: hidden; font-size: 14px; margin: 12px 0 20px; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid #1a2640; vertical-align: top; }
+  th { background: var(--panel-2); color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+  td:first-child { white-space: nowrap; }
+  .pill { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 4px; }
+  .get { color: #58a6ff; background: rgba(88,166,255,.14); }
+  .post { color: var(--good); background: rgba(63,185,80,.14); }
+
+  footer { border-top: 1px solid var(--line); margin-top: 60px; padding-top: 18px; color: var(--dim); font-size: 13px; }
+
+  /* Click-to-enlarge */
+  #lb { position: fixed; inset: 0; background: rgba(5,8,16,.92); display: none; align-items: center; justify-content: center;
+        z-index: 100; cursor: zoom-out; padding: 24px; }
+  #lb.on { display: flex; }
+  #lb img { max-width: 100%; max-height: 100%; border: 1px solid var(--line-2); border-radius: 6px; }
+
+  @media (max-width: 800px) { .grid2 { grid-template-columns: 1fr; } header.top nav { display: none; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">✈ AirSquawk <span>Guide</span></div>
+  <nav>
+    <a href="#start">Start</a>
+    <a href="#dashboard">Dashboard</a>
+    <a href="#heatmap">Heatmap</a>
+    <a href="#tracker">Tracker</a>
+    <a href="#arrivals">Arrivals</a>
+    <a href="#insert">Insert</a>
+    <a href="#divert">Divert</a>
+    <a href="#international">International</a>
+    <a href="#atc">ATC</a>
+    <a href="#api">API</a>
+  </nav>
+  <a class="gh" href="https://github.com/christopherwhull/airsquawk">GitHub ↗</a>
+</header>
+
+<div class="wrap">
+<section class="hero">
+  <h1>AirSquawk <small>v3.0.0</small></h1>
+  <p>A live aircraft dashboard for PiAware/ADS-B data, with a built-in air traffic simulator: arrivals, departures,
+     holding, go-arounds, international routes on the North Atlantic Tracks, and diverts. This guide walks through every
+     page with screenshots.</p>
+  <div class="warn">⚠ The screenshots show <b>simulated data</b>. Every aircraft, flight and identifier is computer-generated
+     and does not represent real traffic.</div>
+</section>
+
+<div class="cards">
+  <a class="card" href="#dashboard"><b>Dashboard</b><span>Live aircraft, airlines, flights, positions and reception statistics.</span></a>
+  <a class="card" href="#heatmap"><b>Heatmap v2</b><span>Streaming traffic density with live aircraft, trails and ILS feathers.</span></a>
+  <a class="card" href="#tracker"><b>Aircraft Tracker</b><span>One aircraft: telemetry, route, SID and STAR fixes on aviation charts.</span></a>
+  <a class="card" href="#divert"><b>Divert</b><span>Send a flight to another airport by route, STAR entry and runway.</span></a>
+  <a class="card" href="#international"><b>International</b><span>Seven overseas airports, North Atlantic Tracks and US airways.</span></a>
+  <a class="card" href="#api"><b>API</b><span>Self-documenting REST API: <code>/api</code> and OpenAPI.</span></a>
+</div>
+
+<!-- ───────────────────────────── Start ───────────────────────────── -->
+<h2 id="start">Getting started</h2>
+<h3>Run the dashboard and the simulator</h3>
+<p class="lead">The dashboard is a Node.js server on port 3002. The simulator is a Python program that serves
+  PiAware-style data on port 8080; the dashboard reads from it and proxies its controls.</p>
+<pre><code>npm install
+npm start                                   # dashboard on http://localhost:3002
+
+python tools/piaware-simulator.py --port 8080 --vfr-per-minute 10 --ifr-per-minute 10 --max-flights 50</code></pre>
+<p>The dashboard and heatmap v2 have a <b>☰ Pages</b> menu (or <code>Alt+P</code>) to move between pages. Every aircraft hex code and
+  callsign is a link that opens the <a href="#tracker">tracker</a> on that aircraft.</p>
+
+<table>
+  <tr><th>Page</th><th>Address</th><th>What it is for</th></tr>
+  <tr><td>Dashboard</td><td><code>/</code></td><td>Tables and statistics, by tab</td></tr>
+  <tr><td>Heatmap v2</td><td><code>/heatmap-v2</code></td><td>Map of traffic density and live aircraft</td></tr>
+  <tr><td>Aircraft Tracker</td><td><code>/tracker?hex=…</code></td><td>Follow one aircraft and its flight plan</td></tr>
+  <tr><td>Flight Plan Lookup</td><td><code>/flightplan-lookup.html?hex=…</code></td><td>A flight plan by callsign, tail or hex</td></tr>
+  <tr><td>Arrival Sequence</td><td><code>/arrival-sequence.html?airport=KORD</code></td><td>Arrivals board for one airport</td></tr>
+  <tr><td>Insert Flights</td><td><code>/insert-flights</code></td><td>Add arrivals or departures to the simulator</td></tr>
+  <tr><td>Divert</td><td><code>/divert?hex=…&amp;dst=…</code></td><td>Send an airborne flight to another airport</td></tr>
+  <tr><td>Classic heatmap</td><td><code>/heatmap-leaflet</code></td><td>The original Leaflet heatmap viewer</td></tr>
+</table>
+
+<!-- ───────────────────────────── Dashboard ───────────────────────────── -->
+<h2 id="dashboard">Dashboard</h2>
+<h3>Live statistics and tables</h3>
+<p class="lead">The dashboard opens on the <b>Live</b> tab: what the receiver is tracking now, with one row per aircraft.
+  Click a column heading to sort. The header shows the airline database state and the connection to the server.</p>
+<figure><a href="img/dashboard-live.png"><img src="img/dashboard-live.png" alt="Dashboard, Live tab" loading="lazy"></a>
+  <figcaption>Live tab: tracking count, positions, uptime and range tiles, and the live aircraft table.</figcaption></figure>
+
+<p>The other tabs share a time window bar: <b>1h</b> to <b>All</b>, a window menu, or a start and end time.</p>
+<div class="grid2">
+  <figure><a href="img/dashboard-airlines.png"><img src="img/dashboard-airlines.png" alt="Airlines tab" loading="lazy"></a>
+    <figcaption><b>Airlines</b>: flights and aircraft per airline; click an airline for its flights.</figcaption></figure>
+  <figure><a href="img/dashboard-flights.png"><img src="img/dashboard-flights.png" alt="Flights tab" loading="lazy"></a>
+    <figcaption><b>Flights</b>: each flight with its times, positions, maximum altitude and slant range.</figcaption></figure>
+  <figure><a href="img/dashboard-positions.png"><img src="img/dashboard-positions.png" alt="Positions tab" loading="lazy"></a>
+    <figcaption><b>Positions</b>: counts from live memory, the cache and S3, and a time series.</figcaption></figure>
+  <figure><a href="img/dashboard-reception.png"><img src="img/dashboard-reception.png" alt="Reception tab" loading="lazy"></a>
+    <figcaption><b>Reception</b>: range by bearing and by altitude, and a 3D plot.</figcaption></figure>
+</div>
+<figure><a href="img/dashboard-cache.png"><img src="img/dashboard-cache.png" alt="Cache Status tab" loading="lazy"></a>
+  <figcaption><b>Cache Status</b>: what the heatmap cache holds, and buttons to clear it or the airline database cache.
+  The <b>Squawk</b> tab (not shown) lists squawk code changes by VFR, IFR low, IFR high and emergency codes.</figcaption></figure>
+
+<!-- ───────────────────────────── Heatmap ───────────────────────────── -->
+<h2 id="heatmap">Heatmap v2</h2>
+<h3>Traffic density with live aircraft</h3>
+<p class="lead">The heatmap streams position density for the chosen window (1 hour to 7 days) and draws live aircraft
+  over it, coloured by altitude, with trails. Base maps: dark, street, and FAA IFR high and low charts. Runways with ILS
+  arrivals show localizer feathers and their intercept fixes.</p>
+<figure><a href="img/heatmap-v2.jpg"><img src="img/heatmap-v2.jpg" alt="Heatmap v2" loading="lazy"></a>
+  <figcaption>Heatmap v2 over the Great Lakes, with O'Hare's ILS feathers and live arrivals.</figcaption></figure>
+<div class="grid2">
+  <figure><a href="img/heatmap-v2-selected.jpg"><img src="img/heatmap-v2-selected.jpg" alt="Selected aircraft" loading="lazy"></a>
+    <figcaption>Click an aircraft for its panel: phase, route and runway, the fix it is headed to, and telemetry.
+      The callsign links to the tracker.</figcaption></figure>
+  <figure><a href="img/heatmap-v2-pages-menu.jpg"><img src="img/heatmap-v2-pages-menu.jpg" alt="Pages menu" loading="lazy"></a>
+    <figcaption>The <b>Pages</b> menu. With an aircraft selected, the tracker, flight plan and divert links open on it.</figcaption></figure>
+</div>
+<p>The older <b>classic heatmap</b> (<code>/heatmap-leaflet</code>) is still available with its own controls:</p>
+<figure><a href="img/heatmap-classic.jpg"><img src="img/heatmap-classic.jpg" alt="Classic heatmap" loading="lazy"></a>
+  <figcaption>Classic Leaflet heatmap viewer.</figcaption></figure>
+
+<!-- ───────────────────────────── Tracker ───────────────────────────── -->
+<h2 id="tracker">Aircraft Tracker</h2>
+<h3>One aircraft, its route and procedures</h3>
+<p class="lead">Open the tracker from any hex code or callsign link, or with <code>/tracker?hex=a76235</code>,
+  <code>?q=AAL1503</code> or <code>#a76235</code>. The left list filters by IFR/VFR, phase and altitude. The waypoint
+  table splits the route into departure (SID), en-route and arrival (STAR) fixes with leg distance, bearing and ETA.</p>
+<figure><a href="img/tracker-route.jpg"><img src="img/tracker-route.jpg" alt="Tracker on an IFR chart" loading="lazy"></a>
+  <figcaption>AAL1503 after a divert to Boston, on the FAA IFR low chart: its filed route through HUFFR and the JFUND2
+    arrival. <b>Track</b> shows the path flown, <b>Others</b> shows the other aircraft, <b>Divert…</b> opens the
+    divert page.</figcaption></figure>
+<figure><a href="img/tracker-approach.jpg"><img src="img/tracker-approach.jpg" alt="Tracker on approach" loading="lazy"></a>
+  <figcaption>An arrival on the ILS to O'Hare.</figcaption></figure>
+<h4>Flight Plan Lookup</h4>
+<p>Look up a flight plan by tail number, callsign or hex. It shows the route, runways, phase and progress, and when a
+  flight has landed, its landing record (runway, time and flight time).</p>
+<figure><a href="img/flightplan-lookup.png"><img src="img/flightplan-lookup.png" alt="Flight Plan Lookup" loading="lazy"></a>
+  <figcaption>Flight Plan Lookup for a British Airways flight from Heathrow to O'Hare.</figcaption></figure>
+
+<!-- ───────────────────────────── Arrivals ───────────────────────────── -->
+<h2 id="arrivals">Arrival Sequence</h2>
+<h3>The arrivals board for one airport</h3>
+<p class="lead">Arrivals in landing order with phase, assigned runway, altitude, speed, distance, progress and ETA.
+  Holding aircraft are marked. Each callsign opens the tracker.</p>
+<figure><a href="img/arrival-sequence.png"><img src="img/arrival-sequence.png" alt="Arrival sequence" loading="lazy"></a>
+  <figcaption>Arrivals to O'Hare.</figcaption></figure>
+
+<!-- ───────────────────────────── Insert ───────────────────────────── -->
+<h2 id="insert">Insert Flights</h2>
+<h3>Add traffic to the simulator</h3>
+<p class="lead">Pick a destination and add rows: an origin (or blank for random), a count, a start distance and altitude
+  range. Flights start on the side of the destination facing their origin. The right side shows the destination's
+  arrival load, runways and next arrivals.</p>
+<figure><a href="img/insert-flights.png"><img src="img/insert-flights.png" alt="Insert flights" loading="lazy"></a>
+  <figcaption>Insert Flights. The API is <code>POST /api/sim/flights</code>.</figcaption></figure>
+<ul>
+  <li>Each flight gets an airline that serves both airports (no Southwest into O'Hare). For an international flight, the
+    airline of the overseas airport.</li>
+  <li>An airborne flight between North America and Europe joins a North Atlantic Track where it is.</li>
+  <li>Departures wait on the ground for their runway.</li>
+</ul>
+
+<!-- ───────────────────────────── Divert ───────────────────────────── -->
+<h2 id="divert">Divert a flight</h2>
+<h3>New destination, route, STAR entry and runway</h3>
+<p class="lead">Divert any airborne IFR flight. Pick the flight, the new airport, then the route, STAR entry and ILS
+  runway. The map shows the current route (grey), the divert route (blue), STAR entries (amber) and runways into the
+  wind (green).</p>
+<figure><a href="img/divert.jpg"><img src="img/divert.jpg" alt="Divert page" loading="lazy"></a>
+  <figcaption>Diverting AAL1503 from Houston to Boston: the filed route from Boise is joined at HUFFR.</figcaption></figure>
+<table>
+  <tr><th>Choice</th><th>Options</th></tr>
+  <tr><td>Route</td><td><b>Filed route</b> from the departure airport, joined at the earliest fix within 60° of the way
+    to the new airport that keeps the trip within 8% of the shortest join, so there is no long dogleg. Or <b>direct</b>
+    from where it is.</td></tr>
+  <tr><td>STAR entry</td><td>Any STAR transition or the common route. Default: the entry the simulator picks for the
+    direction the flight arrives from.</td></tr>
+  <tr><td>ILS runway</td><td>Any open runway. Runways within 60° of the wind are marked <b>into the wind</b> with their
+    headwind share. Default: the runway in use.</td></tr>
+</table>
+<figure><a href="img/divert-full.jpg"><img src="img/divert-full.jpg" alt="Divert page, all steps" loading="lazy"></a>
+  <figcaption>The whole divert page: STARs grouped with their entries, runway tiles and the summary.</figcaption></figure>
+
+<!-- ───────────────────────────── International ───────────────────────────── -->
+<h2 id="international">International routes</h2>
+<h3>Overseas airports, North Atlantic Tracks and US airways</h3>
+<p class="lead">Seven overseas airports fly to and from North American airports up to 9,000 nm: Dublin (EIDW),
+  London Heathrow (EGLL), Munich (EDDM), Paris CDG (LFPG), Dubai (OMDB), Tokyo Haneda (RJTT) and Singapore (WSSS),
+  with Aer Lingus, BA, Lufthansa, Air France, Emirates, JAL, ANA and Singapore Airlines. They get simulated
+  (not published) SIDs and STARs.</p>
+<ul>
+  <li><b>North Atlantic Tracks</b> are pulled from the FAA NMS portal at every simulator start and cached for offline
+    starts. Flights between North America and Europe fly a track open in their direction at one of its flight levels.</li>
+  <li><b>US airways</b>: at the North American end, a flight follows a filed route out of or into the US airport, and
+    its SID or STAR is picked from those fixes, as for a domestic flight.</li>
+</ul>
+<pre><code>EGLL 53/30 53/40 53/50 NATE PBERG RAKAM CFQHD DIXSN KORD
+KORD CFBKC CESNA ALBNG NORAK FANES HRDNG ROSII JOGUR RJTT</code></pre>
+
+<!-- ───────────────────────────── ATC ───────────────────────────── -->
+<h2 id="atc">Simulator ATC</h2>
+<h3>Runways, spacing, speeds and STARs</h3>
+<p class="lead">The simulator sequences arrivals onto ILS runways, holds them when demand is high, sends them around
+  when spacing is lost, and releases departures between landings. These controls change it while it runs:</p>
+<table>
+  <tr><th>Control</th><th>API</th><th>What it does</th></tr>
+  <tr><td>Runways</td><td><code>POST /api/sim/runways</code></td><td>Close or open a runway, turn an approach on or off,
+    move a runway's arrivals to another, open or close a STAR</td></tr>
+  <tr><td>Spacing</td><td><code>POST /api/sim/spacing</code></td><td>Landing spacing in seconds (30–600) or miles on
+    final (1.5–15)</td></tr>
+  <tr><td>Speeds</td><td><code>POST /api/sim/speeds</code></td><td>ILS maximum and minimum and landing speed</td></tr>
+  <tr><td>Restart</td><td><code>POST /api/sim/restart</code></td><td>Save the state and restart with the same arguments</td></tr>
+</table>
+<p>Full rules: <a href="https://github.com/christopherwhull/airsquawk/blob/main/docs/SIM_ATC.md">SIM_ATC.md</a>.
+  How the simulator differs from real operations:
+  <a href="https://github.com/christopherwhull/airsquawk/blob/main/docs/SIM_VS_NAS.md">SIM_VS_NAS.md</a>.</p>
+
+<!-- ───────────────────────────── API ───────────────────────────── -->
+<h2 id="api">API</h2>
+<h3>Self-documenting REST API</h3>
+<p class="lead"><code>GET /api</code> lists every route with its description; <code>GET /api/openapi.json</code> serves
+  the same as OpenAPI 3. Some of the most used routes:</p>
+<table>
+  <tr><th>Route</th><th>Returns</th></tr>
+  <tr><td><span class="pill get">GET</span> <code>/api/flightplans</code></td><td>Every simulated flight plan (<code>?fields=</code> to pick fields)</td></tr>
+  <tr><td><span class="pill get">GET</span> <code>/api/flightplan/hex/:hex</code></td><td>One flight plan; 410 with the landing record once it has landed</td></tr>
+  <tr><td><span class="pill get">GET</span> <code>/api/sim/airport/:icao/load</code></td><td>Arrival load: inbound, holding, demand against capacity</td></tr>
+  <tr><td><span class="pill get">GET</span> <code>/api/sim/divert/:hex?dst=ICAO</code></td><td>Divert choices: routes, STAR entries, runways with wind</td></tr>
+  <tr><td><span class="pill post">POST</span> <code>/api/sim/divert/:hex</code></td><td>Divert a flight</td></tr>
+  <tr><td><span class="pill post">POST</span> <code>/api/sim/flights</code></td><td>Insert flights</td></tr>
+  <tr><td><span class="pill get">GET</span> <code>/api/incidents</code></td><td>Go-arounds, separation losses, diverts</td></tr>
+  <tr><td><span class="pill get">GET</span> <code>/api/airport/:icao</code></td><td>Airport name</td></tr>
+</table>
+<p>Full reference: <a href="https://github.com/christopherwhull/airsquawk/blob/main/API_DOCUMENTATION.md">API_DOCUMENTATION.md</a>.
+  Changes by version: <a href="https://github.com/christopherwhull/airsquawk/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
+
+<footer>AirSquawk 3.0.0 · screenshots of simulated data, December 2026 ·
+  <a href="https://github.com/christopherwhull/airsquawk">github.com/christopherwhull/airsquawk</a></footer>
+</div>
+
+<div id="lb" title="Click to close"><img alt=""></div>
+<script>
+  // Click a screenshot to view it full size; click again or press Esc to close
+  const lb = document.getElementById('lb'), lbImg = lb.querySelector('img');
+  document.querySelectorAll('figure a').forEach(a => a.addEventListener('click', e => {
+    e.preventDefault(); lbImg.src = a.getAttribute('href'); lbImg.alt = a.querySelector('img').alt; lb.classList.add('on');
+  }));
+  lb.addEventListener('click', () => lb.classList.remove('on'));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') lb.classList.remove('on'); });
+</script>
+</body>
+</html>

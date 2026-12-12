@@ -9,6 +9,8 @@ Why it matters:
 - Secure & private: Run fully on-premise with S3-compatible storage (SeaweedFS) for optional archival and controlled data retention.
 - Extensible & open source: Integrate with PiAware and customize the data pipeline to meet your needs.
 
+📖 **[User guide with screenshots](https://christopherwhull.github.io/airsquawk/docs/guide/)** ([source](docs/guide/index.html)): every page, the simulator, diverts and international routes.
+
 ---
 
 Important Note as of March 1 2026. -

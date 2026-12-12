@@ -2,6 +2,8 @@
 
 This site contains the documentation and a copy of the wiki pages for the Aircraft Dashboard.
 
+**[User guide with screenshots (HTML)](./guide/)**: every page of AirSquawk 3.0, the simulator, diverts and international routes.
+
 - [Home](./wiki/Home.md)
 - [Tabs Index](./wiki/Tabs-Index.md)
 - [Live Tab](./wiki/Live.md)

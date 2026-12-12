@@ -581,7 +581,7 @@ function showTab(tabName, event) {
         if (globalControl) {
             // Live tab does not have a time-window control
             const visibleTabs = ['airlines','positions','flights','squawk','heatmap','reception'];
-            if (visibleTabs.includes(tabName)) globalControl.style.display = 'block'; else globalControl.style.display = 'none';
+            if (visibleTabs.includes(tabName)) globalControl.style.display = 'flex'; else globalControl.style.display = 'none';
         }
     } catch (e) {}
 }
