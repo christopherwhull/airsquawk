@@ -66,3 +66,6 @@ tools/cifp_current.zip
 
 # North Atlantic Tracks cache, fetched by the simulator at every start
 tools/nat-tracks.json
+
+# Local wiki checkout (was a submodule pointer with no .gitmodules entry; broke GitHub Pages checkout)
+aircraft-dashboard.wiki/
