@@ -454,11 +454,17 @@ in [docs/SIM_ATC.md](docs/SIM_ATC.md).
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/sim/runways/:icao` | Runway status: open or closed, landing end, approaches set by command |
-| POST | `/api/sim/runways` | Runway or approach command (see below) |
+| GET | `/api/sim/runways/:icao` | Runway status: open or closed, landing end, approaches set by command, and the STARs under `stars.list` |
+| POST | `/api/sim/runways` | Runway, approach or STAR command (see below) |
 | GET | `/api/sim/airport/:icao/load` | Arrival load: inbound, holding, demand against capacity, per-runway counts and `gap_60m` |
 | GET | `/api/sim/airports` | Simulated airports with their landing runways |
 | POST | `/api/sim/flights` | Insert flights: one item, a list, or `{flights:[...]}`. Each item needs `dst` |
+| GET | `/api/sim/divert/:hex?dst=ICAO` | Divert choices for an airborne IFR flight: routes, STAR entries and runways with wind alignment |
+| POST | `/api/sim/divert/:hex` | Divert an airborne IFR flight (see below) |
+| GET / POST | `/api/sim/spacing` | Landing spacing: `{"seconds": 75}` (30–600) or `{"nm": 3}` (1.5–15) |
+| GET / POST | `/api/sim/speeds` | Approach speeds: `ils_max_kt` (140–250), `ils_min_kt` (120–250), `landing_kt` (100–200) |
+| POST | `/api/sim/restart` | Save the simulator's state and restart it with the same arguments |
+| GET | `/api/airport/:icao` | Airport name (FAA names, plus the Canadian and international airports) |
 | GET | `/api/ils` | Active ILS approaches, for drawing |
 | GET | `/api/incidents` | Incident log. Filters: `since`, `type`, `airport`, `flight`, `limit` |
 | GET | `/api/flightplans?fields=hex,phase,atc` | All flight plans. `fields` trims each one to the keys listed: the full list is about 780 KB, the trimmed one about 66 KB |
@@ -470,7 +476,9 @@ in [docs/SIM_ATC.md](docs/SIM_ATC.md).
 { "airport": "KMDW", "runway": "22R", "action": "approach_on", "reason": "optional text" }
 ```
 
-`action` is one of `close`, `open`, `approach_on`, `approach_off` or `approach_reset`.
+`action` is one of `close`, `open`, `approach_on`, `approach_off` or `approach_reset`;
+`approach_move` with `to` (another arrival runway) re-clears that runway's arrivals to
+`to`; `star_open` or `star_close` with `star` (for example `"ESSPO5"`) instead of `runway`.
 
 **Response:** the runway status as returned by the GET, plus:
 - `changed`: whether the command changed anything
@@ -501,6 +509,52 @@ in [docs/SIM_ATC.md](docs/SIM_ATC.md).
 Each flight gives `hex`, `flight`, `dep`, `dst`, `lat`, `lon`, `alt`, `dist_nm` and
 `phase`. Departures show `phase: "departure_queue"` plus `sid` and `star`. HTTP 400
 if nothing was inserted.
+
+**Airline:** an inserted flight gets an airline that serves both airports in
+`tools/airline-networks.json`. For an international flight with no such airline, the
+airline serving the international airport is used (Singapore–O'Hare gets Singapore
+Airlines). An airborne insert between North America and Dublin, London, Paris or Munich
+flies the rest of a North Atlantic Track if one applies.
+
+### GET `/api/sim/divert/:hex?dst=ICAO`
+
+The choices for diverting an airborne IFR flight to `dst`. Without `dst`, only `flight`
+is returned. 404 if no airborne IFR flight has that hex.
+
+| Field | Contents |
+|---|---|
+| `flight` | `hex`, `flight`, `dep`, `dst`, `phase`, `lat`, `lon`, `alt`, `gs`, `track`, `star`, `rwy`, and `divert` if it has been diverted |
+| `dst` | `icao`, `lat`, `lon`, `elev`, `wind_from` (degrees), `landing_rwys` (in use now), `dist_nm` (direct) |
+| `routes` | `origin`: the filed route from the airport it took off from, joined at the first fix ahead (a North Atlantic Track for transatlantic flights). `direct`: from where it is. Each has `available`, `reason` (when not available), `waypoints` and `dist_nm` |
+| `stars` | Every STAR: `name`, `open`, `runways`, `generated`, `recommended`, and `entries` (`transition`, entry `fix`, `lat`, `lon`, `dist_nm`, `recommended`). `transition: null` is the common route |
+| `runways` | Every runway end: `id`, `crs` (final course), `closed`, `in_use`, `wind_off_deg`, `headwind_pct` (negative = tailwind), `favorable` (within 60° of the wind: landing into it) |
+| `recommended` | What the sim would pick: `star`, `transition`, `runway` |
+
+Winds come from the simulator's prevailing-wind model: a direction, no speed.
+
+### POST `/api/sim/divert/:hex`
+
+```json
+{ "dst": "KMDW", "route": "origin", "star": "ENDEE8", "transition": "EDENS", "runway": "31L", "reason": "weather at KORD" }
+```
+
+| Field | Meaning |
+|---|---|
+| `dst` | New destination (required) |
+| `route` | `origin` (filed route from the departure airport, joined ahead) or `direct` (default) |
+| `star`, `transition` | A STAR and its entry. Omit both for the sim's pick |
+| `runway` | An ILS runway end. It may be one the airport is not landing on: the flight lands there and is not sequenced with the runways in use. Omit for the runway in use |
+| `reason` | Optional, 120 characters |
+
+An aircraft on an approach breaks it off. One far from the new airport climbs back to
+cruise (on a North Atlantic Track, at the track level nearest its altitude). The divert
+is kept across sim restarts and logged as a `divert` incident.
+
+**Response:** `hex`, `flight`, `from` (old destination), `dst`, `route`, `star`,
+`transition`, `runway`, `phase`, `target_alt`, `dist_nm` and `waypoints`. HTTP 400 with
+`{"error"}` for an unknown airport, route mode, STAR, transition or runway, or a closed
+runway. The page is `/divert` (the tracker's **Divert…** button opens it for the tracked
+flight).
 
 ### Simulator speed
 

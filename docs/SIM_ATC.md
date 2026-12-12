@@ -220,6 +220,58 @@ Other item fields: `count`, `lat`/`lon`, `alt` or `alt_min`/`alt_max`, `gs`,
 by index). An item goes in whole or not at all. At most `INSERT_MAX` flights per
 request.
 
+**Airline:** one that serves both airports in `tools/airline-networks.json` (no
+Southwest into O'Hare); for an international flight, else the airline serving the
+international airport; else one serving `dst`.
+
+## Diverting a flight
+
+`/divert` (or the tracker's **Divert…** button) sends an airborne IFR flight to another
+airport. The API is `GET /api/sim/divert/<hex>?dst=<ICAO>` for the choices and
+`POST /api/sim/divert/<hex>` to divert (details in
+[API_DOCUMENTATION.md](../API_DOCUMENTATION.md#post-apisimdiverthex)).
+
+| Choice | Options |
+|---|---|
+| Route | **Filed route** from the airport it took off from, joined at the first fix ahead (a North Atlantic Track for transatlantic flights), or **direct** from where it is |
+| STAR entry | Any STAR transition or the common route. Default: the entry the sim would pick for the direction it arrives from |
+| ILS runway | Any open runway end. Ends within 60° of the wind are marked **into the wind**. Default: the runway in use |
+
+- An aircraft on an approach breaks it off; one far from the new airport climbs back to
+  cruise.
+- A runway that the airport is not landing on is flown as chosen, but that aircraft is
+  not sequenced against the runways in use.
+- The divert (route, STAR, runway) is saved and restored on restart, and logged as a
+  `divert` incident.
+
+## International routes
+
+Seven airports are added from `tools/airports-intl.json` (built with
+`tools/build-canada-airports.py <dir> intl` from OurAirports data): EIDW, EGLL, EDDM,
+LFPG, OMDB, RJTT and WSSS. They get generated SIDs and STARs like the Canadian airports
+(not the published procedures).
+
+- **Pairs:** each flies only to and from North American airports (K, C and P idents),
+  up to 9,000 nm, by great circle. No flights between two of them.
+- **Airlines:** Aer Lingus (EIN), Emirates (UAE), JAL, ANA and Singapore Airlines
+  (SIA), plus BA, Lufthansa and Air France, each to its own gateways.
+- Longitudes wrap at the dateline.
+
+### North Atlantic Tracks
+
+At every start the sim pulls the day's Organised Track System from the FAA NMS portal
+(`https://nms.aim.faa.gov/datanat/nat.json`) and caches it in `tools/nat-tracks.json`
+for starts without network. The startup log shows the tracks and their validity.
+
+- Flights between North America and Dublin, London, Paris or Munich fly a track open in
+  their direction if it adds at most 15% to the great circle, at one of that track's
+  flight levels. The flight plan route reads like `EGLL 51/20 51/30 51/40 51/50 NATG KJFK`
+  and has `nat_track`.
+- Tracks run between the 20°W and 50°W points; the named entry and exit fixes are not in
+  the nav data, so flights go direct to the first coordinate.
+- The daytime message is westbound only; eastbound flights fly the great circle unless
+  the sim starts while the night (eastbound) tracks are valid.
+
 ## Canadian airports and generated procedures
 
 Ten Canadian airports are added from `tools/airports-canada.json`: CYYZ, CYVR, CYYC,
@@ -246,8 +298,9 @@ not be used for anything real.
 - **Choosing a SID:** the same way as at US airports, from the direction of the first
   route fix.
 - Each generated procedure carries `"generated": true`. They are built by
-  `_generate_procedures` in `tools/piaware-simulator.py`, only for airports starting
-  with `C` that have runway data and no procedures.
+  `_generate_procedures` in `tools/piaware-simulator.py`, only for the airports merged
+  from `airports-canada.json` and `airports-intl.json` that have runway data and no
+  procedures.
 
 ## Running faster
 

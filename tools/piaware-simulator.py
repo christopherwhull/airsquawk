@@ -1300,9 +1300,11 @@ def load_nat_tracks(fetch=True) -> int:
     return len(NAT_TRACKS)
 
 
-def _pick_nat_track(dep, dst):
+def _pick_nat_track(dep, dst, key=None):
     """(track, points in flying order, flight levels in ft) for a flight
-    between North America and NAT_EUROPE, or None for the great circle."""
+    between North America and NAT_EUROPE, or None for the great circle.
+    With key (e.g. the aircraft hex) the pick among near-equal tracks is the
+    same every call, so a preview, the route and its level agree."""
     if not NAT_TRACKS:
         return None
     if dep[0] in NAT_EUROPE and dst[0] not in INTL_AIRPORTS:
@@ -1325,8 +1327,50 @@ def _pick_nat_track(dep, dst):
     if not best:
         return None
     lo = min(b[0] for b in best)
-    d, t, pts = random.choice([b for b in best if b[0] <= lo * 1.03])   # spread over near-equal tracks
+    near = sorted((b for b in best if b[0] <= lo * 1.03), key=lambda b: b[1]["id"])   # near-equal tracks
+    if key is None:
+        d, t, pts = random.choice(near)
+    else:
+        import zlib
+        d, t, pts = near[zlib.crc32(str(key).encode()) % len(near)]
     return t, pts, t[way]
+
+
+def _nat_ahead(dep, dst, lat, lon, key=None):
+    """For an aircraft already en route at (lat, lon): (track, all points in
+    flying order, the points still ahead, flight levels), or None if no track
+    applies or it is already past the last track point."""
+    if not NAT_TRACKS or not _pick_nat_track(dep, dst, key):
+        return None
+    way = "west" if dep[0] in NAT_EUROPE else "east"
+    here = _distance_nm(lat, lon, dst[1], dst[2])
+    # Score each open track from where the aircraft is now, not from departure
+    best = []
+    for t in NAT_TRACKS:
+        if not t[way]:
+            continue
+        pts = t["points"] if way == "west" else list(reversed(t["points"]))
+        ahead = [p for p in pts if _distance_nm(p["lat"], p["lon"], dst[1], dst[2]) < here - 5]
+        if not ahead:
+            continue
+        d = _distance_nm(lat, lon, ahead[0]["lat"], ahead[0]["lon"])
+        d += sum(_distance_nm(a["lat"], a["lon"], b["lat"], b["lon"]) for a, b in zip(ahead, ahead[1:]))
+        d += _distance_nm(ahead[-1]["lat"], ahead[-1]["lon"], dst[1], dst[2])
+        if d <= here * NAT_MAX_DETOUR:
+            best.append((d, t, pts, ahead))
+    if not best:
+        return None
+    lo = min(b[0] for b in best)
+    near = sorted((b for b in best if b[0] <= lo + 20), key=lambda b: b[1]["id"])   # en route: only true ties
+    if key is None:
+        _, t, pts, ahead = random.choice(near)
+    else:
+        import zlib
+        _, t, pts, ahead = near[zlib.crc32(str(key).encode()) % len(near)]
+    levels = t[way]
+    pts = [{"id": p["id"], "lat": round(p["lat"], 5), "lon": round(p["lon"], 5)} for p in pts]
+    ahead = [{"id": p["id"], "lat": round(p["lat"], 5), "lon": round(p["lon"], 5)} for p in ahead]
+    return t, pts, ahead, levels
 
 # Build per-airline pair pools from airline-networks.json
 def _build_airline_pair_pools(ifr_pairs: list, networks: dict) -> dict:
@@ -3418,17 +3462,24 @@ class Simulation:
     def _insert_airline(cls, dep, dst):
         """An airline for an inserted flight that serves both airports in
         airline-networks.json (so no Southwest into O'Hare); then any airline
-        in that file serving both; then one serving dst; then any."""
+        in that file serving both; then one serving the international end
+        (Singapore Airlines for Singapore-O'Hare); then one serving dst, then
+        dep; never one whose network leaves out both airports, if avoidable."""
         def serves(p, *apts):
             net = _AIRLINE_NETWORKS_RAW.get(p)
             return isinstance(net, dict) and all(a in net.get("airports", []) for a in apts)
         everyone = [p for p in _AIRLINE_NETWORKS_RAW if not p.startswith("_")]
-        for pool, apts in ((cls.INSERT_AIRLINES, (dep, dst)), (everyone, (dep, dst)),
-                           (cls.INSERT_AIRLINES, (dst,))):
+        intl = tuple(a for a in (dep, dst) if a in INTL_AIRPORTS)
+        steps = [(cls.INSERT_AIRLINES, (dep, dst)), (everyone, (dep, dst))]
+        steps += [(everyone, (a,)) for a in intl]
+        steps += [(cls.INSERT_AIRLINES, (dst,)), (cls.INSERT_AIRLINES, (dep,)),
+                  (everyone, (dst,)), (everyone, (dep,))]
+        for pool, apts in steps:
             ok = [p for p in pool if serves(p, *apts)]
             if ok:
                 return random.choice(ok)
-        return random.choice(cls.INSERT_AIRLINES)
+        return random.choice([p for p in cls.INSERT_AIRLINES if p not in _AIRLINE_NETWORKS_RAW]
+                             or cls.INSERT_AIRLINES)
 
     @staticmethod
     def _airport_pos(icao):
@@ -3574,6 +3625,18 @@ class Simulation:
                             "wpt_idx": 999, "rwy": None, "dep_rwy": None,
                             "dep_time": now - float(it.get("airborne_s", 2400)),
                         }
+                        # Transatlantic with no airway route: fly the rest of a North Atlantic Track
+                        nat = None if IFR_ROUTES.get(f"{dep}:{dst}") else \
+                            _nat_ahead((dep, *ppos), (dst, *dpos), lat, lon)
+                        if nat:
+                            t, pts, ahead, levels = nat
+                            d.update(nat_track=t["id"], nat_wpts=pts, wpt_idx=0,
+                                     waypoints=[[p["lat"], p["lon"]] for p in ahead],
+                                     track=_bearing(lat, lon, ahead[0]["lat"], ahead[0]["lon"]))
+                            if alt >= 28000 and "alt" not in it:
+                                d["alt"] = d["target_alt"] = float(random.choice(levels))
+                            elif alt >= 28000:
+                                d["target_alt"] = float(min(levels, key=lambda lv: abs(lv - alt)))
                         f = IFRFlight.from_state(d)
                         f.repair_flightplan()
                         item_new.append(f)
@@ -3811,6 +3874,10 @@ class Simulation:
             return None, "route must be 'origin' or 'direct'"
         r = IFR_ROUTES.get(f"{f.dep_name}:{dst}")
         if not r or not r.get("waypoints"):
+            # Transatlantic: the filed route is a North Atlantic Track
+            nat = _nat_ahead((f.dep_name, f.dep_lat, f.dep_lon), (dst, dpos[0], dpos[1]), f.lat, f.lon, f.hex)
+            if nat:
+                return nat[2], None
             return None, f"no filed route from {f.dep_name} to {dst}"
         here = _distance_nm(f.lat, f.lon, dpos[0], dpos[1])
         wpts = [w for w in r["waypoints"] if "lat" in w]
@@ -3970,6 +4037,12 @@ class Simulation:
                 f.phase = _DESCEND
             if far > IFR_TOD_NM and f.phase in (_DESCEND, _CRUISE, _CLIMB):
                 f.target_alt = float(min(IFR_CRUISE_ALT[0] if far < 400 else 34000, IFR_ALT_CEILING))
+                if mode == "origin" and not IFR_ROUTES.get(f"{f.dep_name}:{dst}"):
+                    # On a North Atlantic Track: at the track level nearest where it is
+                    nat = _nat_ahead((f.dep_name, f.dep_lat, f.dep_lon), (dst, dpos[0], dpos[1]), f.lat, f.lon, f.hex)
+                    if nat:
+                        f.nat_track = nat[0]["id"]
+                        f.target_alt = float(min(nat[3], key=lambda lv: abs(lv - max(f.alt, 30000))))
                 f.phase = _CLIMB if f.alt < f.target_alt else _CRUISE
             f._fp_cache = f._fp_cache_key = None
             dist = round(sum(_distance_nm(a[0], a[1], b[0], b[1]) for a, b in

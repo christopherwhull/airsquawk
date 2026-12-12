@@ -360,8 +360,9 @@ $('star-auto').addEventListener('change', () => {
 });
 
 function windArrow(from) {
-    // arrow points the way the wind blows (from -> to)
-    return `<svg viewBox="-11 -11 22 22"><g transform="rotate(${from + 180})">
+    // North-up: the arrowhead points downwind (the way the wind blows). The head is
+    // drawn pointing south, which is downwind for a north wind, then turned by `from`.
+    return `<svg viewBox="-11 -11 22 22"><g transform="rotate(${from})">
         <line x1="0" y1="-8" x2="0" y2="8" stroke="#3fb950" stroke-width="2"/>
         <path d="M0,9 L-4,3 L4,3 Z" fill="#3fb950"/></g></svg>`;
 }

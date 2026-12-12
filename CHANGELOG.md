@@ -8,10 +8,18 @@ All notable changes to the Aircraft Dashboard project will be documented in this
 - **Self-documenting API**: routes carry their description inline (`lib/route-docs.js`). `GET /api` lists every route with its description, and `GET /api/openapi.json` serves the same as OpenAPI 3. The simulator-proxy routes, flight-plan routes and API v2 are described so far.
 - `__tests__/route-docs.test.js`: fails on shadowed routes, on simulator/v2 routes losing their description, or on the count of undescribed routes going up.
 - `project.json` and `api-hints.json` hints files.
+- **Divert** (`/divert`, `GET` and `POST /api/sim/divert/:hex`): send an airborne IFR flight to another airport by its filed route from the departure airport or direct, onto a chosen STAR entry and ILS runway. Runways into the wind are highlighted. The tracker has a **Divert…** button
+- **International routes**: Dublin, Heathrow, Munich, Paris CDG, Dubai, Haneda and Singapore (`tools/airports-intl.json`), to and from North American airports up to 9,000 nm, with Aer Lingus, Emirates, JAL, ANA and Singapore Airlines. Generated (not published) SIDs and STARs
+- **North Atlantic Tracks**: pulled from the FAA NMS portal at every sim start (cached in `tools/nat-tracks.json`); transatlantic flights fly a track open in their direction at one of its levels
+- **ATC controls**: landing spacing (`/api/sim/spacing`), approach speeds (`/api/sim/speeds`), STAR open/close and moving a runway's arrivals (`/api/sim/runways`)
+- **Tracker**: arrival waypoints, flown track (toggle), other aircraft (toggle), icons by size class and IFR/VFR
+- `tools/test_endpoints.py`: divert choices and refused diverts, spacing, speeds and international airport names
 - **Landed flights**: `GET /api/flightplan/hex/:hex` (and the simulator's `/data/flightplan/:hex`) return 410 with the landing record (runway, time, flight time, procedures) for a flight that has landed, instead of a bare 404. The simulator keeps the latest 2,000 landings, primed from `tools/landings.ndjson` on start. The Flight Plan Lookup page shows "has landed" with those details, including when a flight lands while you watch.
 
 ### Fixed
 - `GET /api/aircraft/:icao24` (aircraft database) could never run: `GET /api/aircraft/:hex` (simulator) matched first and returned 404 or 502. The simulator route now falls through to the database when it doesn't have the aircraft or isn't running.
+- Inserted flights got a random airline, such as Southwest into O'Hare or to Singapore. They now get one that serves the airports
+- Published STARs and transitions are picked by the direction a flight arrives from, not by wind alone
 - Simulator: flights stuck at their destination's approach altitude far from it, stale landing runways, the watchdog skipping them, climbs past top of descent, and restored waypoint indexes pointing at the wrong fix.
 
 ## [2.6.0] - 2026-12-11

@@ -210,8 +210,9 @@ def main():
                 problems.append(f"count {body.get('count')} vs {len(routes)} routes listed")
             if body.get('shadowed'):
                 problems.append(f"shadowed routes: {body['shadowed']}")
-            if not any(rt.get('path') == '/api/sim/flights' and rt.get('documented') for rt in routes):
-                problems.append("POST /api/sim/flights missing or undescribed")
+            for want in ('/api/sim/flights', '/api/sim/divert/:hex'):
+                if not any(rt.get('path') == want and rt.get('documented') for rt in routes):
+                    problems.append(f"{want} missing or undescribed")
             if problems:
                 print("❌ /api - " + "; ".join(problems))
             else:
@@ -271,7 +272,8 @@ def main():
     else:
         sim_apt = 'KORD'
         sim_hex = None
-        ok, r = test_get(requests, f"{base}/api/flightplans?fields=hex,phase,dst,atc", timeout=30)
+        ifr_hex = None          # an airborne IFR flight, for the divert checks
+        ok, r = test_get(requests, f"{base}/api/flightplans?fields=hex,type,phase,dst,atc", timeout=30)
         tests_total += 1
         tests_passed += ok
         if ok and r is not None:
@@ -279,7 +281,9 @@ def main():
                 fps = r.json().get("flightplans", [])
                 if fps:
                     sim_hex = fps[0].get("hex")
-                    extra = set().union(*(fp.keys() for fp in fps)) - {"hex", "phase", "dst", "atc"}
+                    ifr_hex = next((fp.get("hex") for fp in fps if fp.get("type") == "IFR"
+                                    and fp.get("phase") in ("cruise", "climb", "descend")), None)
+                    extra = set().union(*(fp.keys() for fp in fps)) - {"hex", "type", "phase", "dst", "atc"}
                     if extra:
                         print(f"❌ /api/flightplans?fields=… returned extra keys: {sorted(extra)}")
                         tests_passed -= 1
@@ -293,6 +297,8 @@ def main():
             '/api/incidents?limit=5',
             f'/api/incidents?type=go_around,separation&airport={sim_apt}&limit=5',
             '/api/flightplans',
+            '/api/sim/spacing',
+            '/api/sim/speeds',
         ]
         if sim_hex:
             sim_gets.append(f'/api/flightplan/hex/{sim_hex}')
@@ -356,7 +362,80 @@ def main():
             except Exception as e:
                 print(f"❌ POST {url} - {label}: request failed: {e}")
 
+        # International airports carry names (from tools/airports-intl.json)
+        tests_total += 1
+        try:
+            r = requests.get(f"{base}/api/airport/EGLL", timeout=15)
+            if r.status_code == 200 and r.json().get("name"):
+                print(f"✅ /api/airport/EGLL - {r.json()['name']}")
+                tests_passed += 1
+            else:
+                print(f"❌ /api/airport/EGLL - expected a name, got {r.status_code}")
+        except Exception as e:
+            print(f"❌ /api/airport/EGLL - request failed: {e}")
+
+        # Divert: the choices for a live flight, and refused diverts (nothing changes)
+        print("\n-- Divert --")
+        tests_total += 1
+        try:
+            r = requests.get(f"{base}/api/sim/divert/000000?dst=KMDW", timeout=15)
+            if r.status_code == 404:
+                print("✅ /api/sim/divert/000000 - unknown flight gives 404")
+                tests_passed += 1
+            else:
+                print(f"❌ /api/sim/divert/000000 - expected 404, got {r.status_code}")
+        except Exception as e:
+            print(f"❌ /api/sim/divert/000000 - request failed: {e}")
+        if not ifr_hex:
+            print("⚠️  No airborne IFR flight - skipping the divert choice checks")
+        else:
+            div_dst = 'KMDW'
+            tests_total += 1
+            ok, r = test_get(requests, f"{base}/api/sim/divert/{ifr_hex}", timeout=15)
+            if ok and r is not None and r.json().get("flight", {}).get("hex") == ifr_hex:
+                tests_passed += 1
+            elif ok:
+                print(f"❌ /api/sim/divert/{ifr_hex} - flight missing from the reply")
+            tests_total += 1
+            try:
+                r = requests.get(f"{base}/api/sim/divert/{ifr_hex}?dst={div_dst}", timeout=15)
+                d = r.json()
+                problems = []
+                if r.status_code != 200:
+                    problems.append(f"status {r.status_code}")
+                else:
+                    if {x.get("mode") for x in d.get("routes", [])} != {"origin", "direct"}:
+                        problems.append("routes should be origin and direct")
+                    if not any(x.get("available") for x in d.get("routes", [])):
+                        problems.append("no route available")
+                    if not d.get("stars") or not all(s.get("entries") for s in d["stars"]):
+                        problems.append("STARs or their entries missing")
+                    rw = d.get("runways") or []
+                    if not rw or not all({"id", "crs", "favorable", "wind_off_deg", "headwind_pct"} <= set(x) for x in rw):
+                        problems.append("runway wind fields missing")
+                    elif any(x["favorable"] != (x["wind_off_deg"] <= 60) for x in rw):
+                        problems.append("favorable does not match wind_off_deg <= 60")
+                    rec = d.get("recommended") or {}
+                    if rec.get("star") and rec["star"] not in {s["name"] for s in d["stars"]}:
+                        problems.append(f"recommended STAR {rec['star']} not listed")
+                if problems:
+                    print(f"❌ /api/sim/divert/{ifr_hex}?dst={div_dst} - " + "; ".join(problems))
+                else:
+                    fav = [x["id"] for x in d["runways"] if x["favorable"]]
+                    print(f"✅ /api/sim/divert/{ifr_hex}?dst={div_dst} - {len(d['stars'])} STARs, "
+                          f"{len(d['runways'])} runway ends ({len(fav)} into the wind), "
+                          f"recommended {rec.get('star')}/{rec.get('runway')}")
+                    tests_passed += 1
+            except Exception as e:
+                print(f"❌ /api/sim/divert/{ifr_hex}?dst={div_dst} - request failed: {e}")
+
         nonlocal_counts = [0, 0]
+        if ifr_hex:
+            div = f"{base}/api/sim/divert/{ifr_hex}"
+            expect_400("divert to an unknown airport", div, {"dst": "ZZZZ"})
+            expect_400("divert with an unknown route mode", div, {"dst": "KMDW", "route": "scenic"})
+            expect_400("divert with an unknown STAR", div, {"dst": "KMDW", "star": "NOPE9"})
+            expect_400("divert to an unknown runway", div, {"dst": "KMDW", "runway": "99"})
         expect_400("insert to an unknown airport", f"{base}/api/sim/flights", {"dst": "ZZZZ", "count": 1})
         expect_400("insert of more than the limit", f"{base}/api/sim/flights", {"dst": sim_apt, "count": 5000})
         expect_400("unknown runway action", f"{base}/api/sim/runways",
