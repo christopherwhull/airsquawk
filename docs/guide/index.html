@@ -142,7 +142,6 @@ python tools/piaware-simulator.py --port 8080 --vfr-per-minute 10 --ifr-per-minu
   <tr><td>Arrival Sequence</td><td><code>/arrival-sequence.html?airport=KORD</code></td><td>Arrivals board for one airport</td></tr>
   <tr><td>Insert Flights</td><td><code>/insert-flights</code></td><td>Add arrivals or departures to the simulator</td></tr>
   <tr><td>Divert</td><td><code>/divert?hex=…&amp;dst=…</code></td><td>Send an airborne flight to another airport</td></tr>
-  <tr><td>Classic heatmap</td><td><code>/heatmap-leaflet</code></td><td>The original Leaflet heatmap viewer</td></tr>
 </table>
 
 <!-- ───────────────────────────── Dashboard ───────────────────────────── -->
@@ -191,10 +190,6 @@ python tools/piaware-simulator.py --port 8080 --vfr-per-minute 10 --ifr-per-minu
 <figure><a href="img/heatmap-v2-search.jpg"><img src="img/heatmap-v2-search.jpg" alt="Heatmap v2 search on the IFR low chart" loading="lazy"></a>
   <figcaption>The <b>4h</b> window, the <b>IFR Low</b> base map and <b>Labels</b> on. Typing a callsign in the search box
     and pressing Enter zooms to the aircraft and selects it: here SKW4020 climbing out on its divert to Milwaukee.</figcaption></figure>
-<p>The older <b>classic heatmap</b> (<code>/heatmap-leaflet</code>) is still available with its own controls:</p>
-<figure><a href="img/heatmap-classic.jpg"><img src="img/heatmap-classic.jpg" alt="Classic heatmap" loading="lazy"></a>
-  <figcaption>Classic Leaflet heatmap viewer.</figcaption></figure>
-
 <!-- ───────────────────────────── Tracker ───────────────────────────── -->
 <h2 id="tracker">Aircraft Tracker</h2>
 <h3>One aircraft, its route and procedures</h3>
