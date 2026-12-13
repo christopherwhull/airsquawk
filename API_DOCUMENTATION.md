@@ -906,7 +906,9 @@ Returns historical statistics for a time range.
 ## Data Sources
 
 ### Primary Data Sources
-1. **Live Position Feed**: Real-time ADS-B data from PiAware/dump1090
+1. **Live Position Feed**: chosen by `dataSource.provider`. The three main supported modes are a
+   PiAware/dump1090 receiver (`piaware`), the PiAware simulator (`piaware` at `localhost:8080`) and
+   FAA SWIM FDPS (`fdps`); adsb.lol (`adsblol`) is a fourth, secondary mode
 2. **Aircraft Database**: S3-stored aircraft registration and type data (236K+ records)
 3. **Airline Database**: Static mapping of airline codes to names
 4. **Logo Assets**: S3-stored airline and manufacturer logos

@@ -5,10 +5,24 @@ The AirSquawk heatmap provides real-time and historical flight tracking with mul
 
 ## Data Sources
 
+### Live feed modes
+
+`dataSource.provider` in `config.json` selects one of four modes (switch with
+`npm run configure:data-source`, then restart the server):
+
+1. **PiAware receiver** (`piaware`): a PiAware/dump1090 `aircraft.json` at `piAwareUrl`. One receiver.
+2. **Simulator** (`piaware`): `piAwareUrl` at `tools/piaware-simulator.py` on `localhost:8080`;
+   `GET /api/data-source` reports `simulated: true`.
+3. **FAA SWIM FDPS** (`fdps`): positions and flight plans from the FDPS relay
+   (`runtime/fdps-flightplans.json`).
+4. **adsb.lol** (`adsblol`, secondary): the adsb.lol point API.
+
+The first three are the main supported modes.
+
 ### 1. Live Aircraft Positions (`/api/positions`)
 - **Source**: Real-time position cache from aircraft tracker
 - **Data**: Live aircraft positions with lat/lon coordinates, altitude, speed, heading
-- **Update Frequency**: Continuous (via aircraft tracker polling PiAware)
+- **Update Frequency**: Continuous (polling the configured live feed)
 - **Time Window**: Configurable (default 24 hours, supports custom hours)
 - **Format**: JSON array of position objects with aircraft metadata
 

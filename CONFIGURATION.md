@@ -10,7 +10,7 @@ All configuration is centralized in `config.json`. Both Node.js and Python scrip
 
 Contains:
 - Server settings (port, log files)
-- Data source (PiAware URL)
+- Data source (`dataSource.provider`: `piaware` for a receiver or the simulator, `fdps` for FAA SWIM FDPS, or the secondary `adsblol`; plus the PiAware URL)
 - S3/MinIO connection details
 - Bucket names
 - Time windows and retention policies

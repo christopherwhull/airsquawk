@@ -114,7 +114,7 @@
 </section>
 
 <div class="cards">
-  <a class="card" href="#sources"><b>Live data</b><span>PiAware receiver, adsb.lol or FAA FDPS with flight plans and CIFP routes.</span></a>
+  <a class="card" href="#sources"><b>Live data</b><span>PiAware receiver, simulator or FAA FDPS with flight plans and CIFP routes; adsb.lol as a fourth option.</span></a>
   <a class="card" href="#dashboard"><b>Dashboard</b><span>Live aircraft, airlines, flights, positions and reception statistics.</span></a>
   <a class="card" href="#heatmap"><b>Heatmap v2</b><span>Streaming traffic density with live aircraft, trails and ILS feathers.</span></a>
   <a class="card" href="#tracker"><b>Aircraft Tracker</b><span>One aircraft: telemetry, route, SID and STAR fixes on aviation charts.</span></a>
@@ -150,9 +150,16 @@ python tools/piaware-simulator.py --port 8080 --vfr-per-minute 10 --ifr-per-minu
 
 <!-- ───────────────────────────── Live data ───────────────────────────── -->
 <h2 id="sources">Live data sources</h2>
-<h3>Simulator, receiver, adsb.lol or FAA FDPS</h3>
+<h3>Receiver, simulator, FAA FDPS or adsb.lol</h3>
 <p class="lead">The dashboard reads one live source, set with <code>npm run configure:data-source</code>; restart the
-  server to apply it.</p>
+  server to apply it. There are four modes; the first three are the main supported ones.</p>
+<table>
+  <tr><th>Mode</th><th>Provider</th><th>Feed</th></tr>
+  <tr><td>PiAware receiver</td><td><code>piaware</code></td><td>A PiAware/dump1090 <code>aircraft.json</code> (one receiver)</td></tr>
+  <tr><td>Simulator</td><td><code>piaware</code></td><td><code>tools/piaware-simulator.py</code> on <code>localhost:8080</code>; pages show SIMULATED DATA</td></tr>
+  <tr><td>FAA SWIM FDPS</td><td><code>fdps</code></td><td>FDPS positions and flight plans from the relay</td></tr>
+  <tr><td>adsb.lol (secondary)</td><td><code>adsblol</code></td><td>The adsb.lol point API</td></tr>
+</table>
 <pre><code>npm run configure:data-source -- piaware --url http://localhost:8080/data/aircraft.json
 npm run configure:data-source -- adsblol --lat 41.6 --lon -86.7 --radius-nm 250
 npm run configure:data-source -- fdps --lat 41.6 --lon -86.7 --radius-nm 0     # 0: the whole FDPS feed</code></pre>

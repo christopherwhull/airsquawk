@@ -335,7 +335,7 @@ python tools/config_helper.py
 
 Or edit `config.json` directly to customize:
 
-- **Data Source**: PiAware or adsb.lol live feed
+- **Data Source**: one of four modes (see below)
 - **S3 Storage**: SeaweedFS, MinIO, or another S3-compatible endpoint and credentials
 - **Server Port**: Default 3002
 - **Buckets**: Read (historical) and write (current) bucket names
@@ -343,6 +343,15 @@ Or edit `config.json` directly to customize:
 - **UI Settings**: Time ranges, graph settings, reception parameters
 
 The Node server reads these settings from `config.json`; changes require a restart.
+
+AirSquawk runs in one of four data source modes. The first three are the main supported ones:
+
+| Mode | `dataSource.provider` | Feed |
+|------|-----------------------|------|
+| PiAware receiver | `piaware` | `piAwareUrl` points at a PiAware/dump1090 `aircraft.json` (one receiver) |
+| Simulator | `piaware` | `piAwareUrl` points at `tools/piaware-simulator.py` on `localhost:8080`; pages show the SIMULATED DATA banner |
+| FAA SWIM FDPS | `fdps` | FDPS positions and flight plans from the FDPS relay |
+| adsb.lol (secondary) | `adsblol` | The adsb.lol point API around `receiverLat`/`receiverLon` |
 
 To switch the live datasource, use:
 
