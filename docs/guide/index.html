@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>AirSquawk 3.0 — User Guide</title>
+<title>AirSquawk 4.0 — User Guide</title>
 <meta name="description" content="AirSquawk user guide: dashboard, heatmap, aircraft tracker, simulator ATC, international routes and diverts, with screenshots.">
 <style>
   :root {
@@ -107,8 +107,10 @@
   <p>A live aircraft dashboard for PiAware/ADS-B, adsb.lol or FAA SWIM FDPS data, with a built-in air traffic simulator:
      arrivals, departures, holding, go-arounds, international routes on the North Atlantic Tracks, and diverts. This guide
      walks through every page with screenshots.</p>
-  <div class="warn">⚠ The screenshots show <b>simulated data</b>. Every aircraft, flight and identifier is computer-generated
-     and does not represent real traffic. With a live source the pages hide their SIMULATED DATA banner.</div>
+  <div class="warn">⚠ The Live data, Dashboard and Heatmap screenshots show <b>live FAA FDPS traffic</b>. The tracker,
+     arrival sequence, insert, divert and flight plan screenshots show <b>simulated data</b>: positions, flights and
+     operational state are computer-generated, although the simulator may reuse real aircraft identifiers from its
+     reference database. With a live source the pages hide their SIMULATED DATA banner.</div>
 </section>
 
 <div class="cards">
@@ -130,8 +132,8 @@
 npm start                                   # dashboard on http://localhost:3002
 
 python tools/piaware-simulator.py --port 8080 --vfr-per-minute 10 --ifr-per-minute 10 --max-flights 50</code></pre>
-<p>The dashboard and heatmap v2 have a <b>☰ Pages</b> menu (or <code>Alt+P</code>) to move between pages; it is on every page. Every aircraft hex code and
-  callsign is a link that opens the <a href="#tracker">tracker</a> on that aircraft.</p>
+<p>The dashboard and heatmap v2 have a <b>☰ Pages</b> menu (or <code>Alt+P</code>) to move between pages; it is on every page. In map and tracker-oriented
+  views, aircraft hex codes and callsigns link to the <a href="#tracker">tracker</a> where available.</p>
 
 <table>
   <tr><th>Page</th><th>Address</th><th>What it is for</th></tr>
@@ -156,8 +158,8 @@ npm run configure:data-source -- adsblol --lat 41.6 --lon -86.7 --radius-nm 250
 npm run configure:data-source -- fdps --lat 41.6 --lon -86.7 --radius-nm 0     # 0: the whole FDPS feed</code></pre>
 <ul>
   <li><b>FAA FDPS</b> (SWIM flight data): the server starts the FDPS relay (<code>FDPS_ENABLED=true</code>, credentials
-    in <code>.env</code>), which merges every flight message into callsigns, flight plans and positions. The whole feed
-    is about 500 aircraft at a time.</li>
+    in <code>.env</code>), which merges every flight message into callsigns, flight plans and positions. The number of
+    aircraft varies with traffic and the subscription's filters.</li>
   <li><b>Squawks</b> from FDPS are the codes ATC assigned in flight plan messages; position reports carry none. In FDPS
     mode the Squawk page shows live code changes only, since the server started.</li>
   <li><b>Routes</b>: FDPS route text is expanded into SID, en-route and STAR waypoints with the FAA CIFP, so the tracker
@@ -180,22 +182,27 @@ npm run configure:data-source -- fdps --lat 41.6 --lon -86.7 --radius-nm 0     #
 <!-- ───────────────────────────── Dashboard ───────────────────────────── -->
 <h2 id="dashboard">Dashboard</h2>
 <h3>Live statistics and tables</h3>
-<p class="lead">The dashboard opens on the <b>Live</b> tab: what the receiver is tracking now, with one row per aircraft.
-  Click a column heading to sort. The header shows the airline database state and the connection to the server.</p>
+<p class="lead">The dashboard opens on the <b>Live</b> page: what the live source is tracking now, with one row per
+  aircraft. These screenshots show live FAA FDPS data (the whole US feed); in FDPS mode the phase is calculated and the
+  squawk is the ATC-assigned code.</p>
 <figure><a href="img/dashboard-live.png"><img src="img/dashboard-live.png" alt="Dashboard, Live tab" loading="lazy"></a>
-  <figcaption>Live tab: tracking count, positions, uptime and range tiles, and the live aircraft table.</figcaption></figure>
+  <figcaption>Live page on FDPS data: aircraft count, uptime and feed tiles, and the live aircraft table with
+    airline and manufacturer logos, type, squawk and calculated phase.</figcaption></figure>
 
 <p>The dashboard time-series pages offer <b>1h</b> through multi-day windows and custom start/end times where applicable.
   Reception and Cache Status also have dedicated pages in the Pages menu.</p>
 <div class="grid2">
   <figure><a href="img/dashboard-airlines.png"><img src="img/dashboard-airlines.png" alt="Airlines tab" loading="lazy"></a>
-    <figcaption><b>Airlines</b> with the <b>4h</b> window selected: flights and aircraft per airline.</figcaption></figure>
+    <figcaption><b>Airlines</b> over <b>24 hours</b>: flights and aircraft per airline, with airline and manufacturer
+      logos. Click a row for that airline's flights.</figcaption></figure>
   <figure><a href="img/dashboard-airline-drilldown.png"><img src="img/dashboard-airline-drilldown.png" alt="Airline drill-down" loading="lazy"></a>
-    <figcaption>Click an airline (here SkyWest) for its flights in the window; active flights are green.</figcaption></figure>
+    <figcaption>The airline drill-down (here United Airlines): its flights in the window with registration,
+      type and model.</figcaption></figure>
   <figure><a href="img/dashboard-flights.png"><img src="img/dashboard-flights.png" alt="Flights tab" loading="lazy"></a>
-    <figcaption><b>Flights</b>, sorted by duration (click a heading; click again to reverse).</figcaption></figure>
+    <figcaption><b>Flights</b> over 24 hours; each callsign opens the tracker.</figcaption></figure>
   <figure><a href="img/dashboard-positions.png"><img src="img/dashboard-positions.png" alt="Positions tab" loading="lazy"></a>
-    <figcaption><b>Positions</b> with the <b>Cache</b> source card selected: counts and a time series.</figcaption></figure>
+    <figcaption><b>Positions</b> for the last hour of the whole FDPS feed: counts, a time series and
+      manufacturers.</figcaption></figure>
 </div>
 <figure><a href="img/dashboard-reception.png"><img src="img/dashboard-reception.png" alt="Reception tab" loading="lazy"></a>
   <figcaption><b>Reception</b>: preset or custom time ranges, receiver and coverage metrics, polar range by bearing,
@@ -212,17 +219,19 @@ npm run configure:data-source -- fdps --lat 41.6 --lon -86.7 --radius-nm 0     #
   over it, coloured by altitude, with trails. Base maps: dark, street, and FAA IFR high and low charts. Runways with ILS
   arrivals show localizer feathers and their intercept fixes.</p>
 <figure><a href="img/heatmap-v2.jpg"><img src="img/heatmap-v2.jpg" alt="Heatmap v2" loading="lazy"></a>
-  <figcaption>Heatmap v2 over the Great Lakes, with O'Hare's ILS feathers and live arrivals.</figcaption></figure>
+  <figcaption>Heatmap v2 over the Midwest and East with the <b>1h</b> window: live FDPS aircraft coloured by
+    altitude over the last hour's density.</figcaption></figure>
 <div class="grid2">
   <figure><a href="img/heatmap-v2-selected.jpg"><img src="img/heatmap-v2-selected.jpg" alt="Selected aircraft" loading="lazy"></a>
-    <figcaption>Click an aircraft for its panel: phase, route and runway, the fix it is headed to, and telemetry.
-      The callsign links to the tracker.</figcaption></figure>
+    <figcaption>Search or click an aircraft for its panel: here SIA7445 cruising from KCVG to RJGG, headed to
+      DIK, with telemetry, squawk, type and registration. Links open the flight plan and the tracker.</figcaption></figure>
   <figure><a href="img/heatmap-v2-pages-menu.jpg"><img src="img/heatmap-v2-pages-menu.jpg" alt="Pages menu" loading="lazy"></a>
-    <figcaption>The <b>Pages</b> menu. With an aircraft selected, the tracker, flight plan and divert links open on it.</figcaption></figure>
+    <figcaption>The <b>Pages</b> menu (<code>Alt+P</code>) on every page. With an aircraft selected, the tracker,
+      flight plan and divert links open on it.</figcaption></figure>
 </div>
 <figure><a href="img/heatmap-v2-search.jpg"><img src="img/heatmap-v2-search.jpg" alt="Heatmap v2 search on the IFR low chart" loading="lazy"></a>
-  <figcaption>The <b>4h</b> window, the <b>IFR Low</b> base map and <b>Labels</b> on. Typing a callsign in the search box
-    and pressing Enter zooms to the aircraft and selects it: here SKW4020 climbing out on its divert to Milwaukee.</figcaption></figure>
+  <figcaption>The <b>4h</b> window with <b>Labels</b> on. Typing a callsign in the search box and pressing Enter
+    zooms to the aircraft and selects it: here <code>SIA</code> typed, with SIA7445 over Iowa among other live flights.</figcaption></figure>
 <!-- ───────────────────────────── Tracker ───────────────────────────── -->
 <h2 id="tracker">Aircraft Tracker</h2>
 <h3>One aircraft, its route and procedures</h3>
@@ -357,7 +366,7 @@ KORD CFBKC CESNA ALBNG NORAK FANES HRDNG ROSII JOGUR RJTT</code></pre>
 <p>Full reference: <a href="https://github.com/christopherwhull/airsquawk/blob/main/API_DOCUMENTATION.md">API_DOCUMENTATION.md</a>.
   Changes by version: <a href="https://github.com/christopherwhull/airsquawk/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
 
-<footer>AirSquawk 4.0.0 · screenshots of simulated data (and one of live FAA FDPS data), December 2026 ·
+<footer>AirSquawk 4.0.0 · screenshots of live FAA FDPS and simulated data, December 2026 ·
   <a href="https://github.com/christopherwhull/airsquawk">github.com/christopherwhull/airsquawk</a></footer>
 </div>
 
