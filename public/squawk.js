@@ -18,10 +18,17 @@ function squawkCategory(transition) {
     return 'other';
 }
 
-function renderSquawkTransitions(transitions) {
+// source 'live' (FAA FDPS mode): only code changes seen since the server started, no stored history.
+function squawkSourceNote(data) {
+    if (!data || data.source !== 'live') return '';
+    const since = data.liveSince ? ` since ${new Date(data.liveSince).toLocaleString()} (server start)` : '';
+    return ` · live FAA FDPS data only${since}; codes change when ATC reassigns them`;
+}
+
+function renderSquawkTransitions(transitions, data) {
     const groups = Object.fromEntries(squawkCategories.map(category => [category.key, []]));
     for (const transition of transitions) groups[squawkCategory(transition)].push(transition);
-    document.getElementById('summary').textContent = `Total transitions: ${transitions.length}`;
+    document.getElementById('summary').textContent = `Total transitions: ${transitions.length}${squawkSourceNote(data)}`;
     document.getElementById('categories').innerHTML = squawkCategories.map(category => {
         const group = groups[category.key].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
         const rows = group.slice(0, squawkRowLimit).map(t => `<tr>
@@ -59,7 +66,7 @@ async function refreshSquawk() {
         const transitions = Array.isArray(data) ? data : data.transitions;
         if (!Array.isArray(transitions)) throw new Error('Invalid squawk transition response.');
         if (request !== squawkRequest) return;
-        renderSquawkTransitions(transitions);
+        renderSquawkTransitions(transitions, data);
         error.textContent = '';
     } catch (e) {
         if (request === squawkRequest) error.textContent = `Error loading transitions: ${e.message}`;

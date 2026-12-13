@@ -335,7 +335,7 @@ python tools/config_helper.py
 
 Or edit `config.json` directly to customize:
 
-- **Data Source**: PiAware server URL
+- **Data Source**: PiAware or adsb.lol live feed
 - **S3 Storage**: SeaweedFS, MinIO, or another S3-compatible endpoint and credentials
 - **Server Port**: Default 3002
 - **Buckets**: Read (historical) and write (current) bucket names
@@ -343,6 +343,30 @@ Or edit `config.json` directly to customize:
 - **UI Settings**: Time ranges, graph settings, reception parameters
 
 The Node server reads these settings from `config.json`; changes require a restart.
+
+To switch the live datasource, use:
+
+```bash
+npm run configure:data-source -- piaware --url http://localhost:8080/data/aircraft.json
+npm run configure:data-source -- adsblol --lat 37.005491 --lon -86.688816 --radius-nm 250
+npm run configure:data-source -- fdps --lat 41.6106 --lon -86.7225 --radius-nm 250
+```
+
+`fdps` shows FAA SWIM FDPS radar positions (with their flight plans) as the live source. It needs
+the FDPS relay enabled (`FDPS_ENABLED=true` and the `FDPS_*` credentials in `.env`); see the FAA
+FDPS section of [API_DOCUMENTATION.md](API_DOCUMENTATION.md). To draw FDPS routes (waypoints,
+SIDs and STARs), download the current CIFP cycle from the
+[FAA CIFP page](https://www.faa.gov/air_traffic/flight_info/aeronav/digital_products/cifp/) and save
+the zip in `tools/` as `CIFP_YYMMDD.zip`; the server builds its route index from it and switches to
+a newer cycle on its effective date. Keep the CIFP and `runtime/nas-navdb.json` local.
+`--radius-nm 0` shows the whole FDPS feed (about 500 aircraft at a time). FDPS squawks are the
+ATC-assigned codes from flight plan messages (position reports carry none), and in this mode the
+Squawk page shows live transitions only. Pages hide the SIMULATED DATA banner whenever the source
+is not the simulator (`GET /api/data-source`).
+
+For a keyed adsb.lol quota, set `ADSBLOL_API_KEY` in the environment or in `.env`
+before restarting the Node server. The key is read by `config-loader.js` and is not
+stored in `config.json` by the configuration script.
 
 ## PiAware Setup
 

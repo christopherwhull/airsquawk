@@ -3,6 +3,8 @@
  * Loads and validates configuration from config.json
  */
 
+require('dotenv').config();
+
 const fs = require('fs');
 const path = require('path');
 const JSON5 = require('json5');

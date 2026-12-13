@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const { spawn } = require('child_process');
 const express = require('express');
 const socketIo = require('socket.io');
 const axios = require('axios');
@@ -20,6 +21,8 @@ const PositionCache = require('./lib/position-cache');
 const aircraftDB = require('./lib/aircraft-database');
 const aircraftTypesDB = require('./lib/aircraft-types-db');
 const S3JobRunner = require('./lib/s3-job-runner');
+const { createFdpsLiveSource } = require('./lib/fdps-live');
+const { defaultNavDb, describeNavDb, CIFP_PAGE } = require('./lib/nas-navdb');
 
 const app = express();
 // Record every route (and its inline description) for GET /api and /api/openapi.json
@@ -35,6 +38,21 @@ const io = socketIo(server);
 // --- Load Configuration ---
 const PORT = config.server.mainPort;
 const PIAWARE_URL = config.dataSource.piAwareUrl;
+const DATA_SOURCE_PROVIDER = config.dataSource.provider || 'piaware';
+const ADSBLOL_API_KEY_ENV = config.dataSource.apiKeyEnv || 'ADSBLOL_API_KEY';
+const ADSBLOL_API_KEY = process.env[ADSBLOL_API_KEY_ENV] || config.dataSource.apiKey || null;
+// FAA FDPS as the live source: aircraft from the relay's flight plan snapshot, within
+// fdpsRadiusNm of the receiver position (0 for anywhere), reported in the last fdpsMaxAgeSeconds.
+const FDPS_LIVE = DATA_SOURCE_PROVIDER === 'fdps' ? createFdpsLiveSource({
+    file: path.join(__dirname, 'runtime', 'fdps-flightplans.json'),
+    lat: Number(config.dataSource.receiverLat || 0),
+    lon: Number(config.dataSource.receiverLon || 0),
+    radiusNm: Number(config.dataSource.fdpsRadiusNm ?? 250),
+    maxAgeSec: Number(config.dataSource.fdpsMaxAgeSeconds ?? 60),
+}) : null;
+// Providers whose positions do not come from a local receiver, so receiver.json and
+// reception (range/bearing) records do not apply.
+const REMOTE_PROVIDER = DATA_SOURCE_PROVIDER === 'adsblol' || DATA_SOURCE_PROVIDER === 'fdps';
 const BUCKET_NAME = config.buckets.readBucket;
 const WRITE_BUCKET_NAME = config.buckets.writeBucket;
 const STATE_FILE = path.join(__dirname, config.state.stateFile);
@@ -148,7 +166,8 @@ const positionCache = new PositionCache(s3,
 let aircraftTracking = {}; // Current active aircraft (1 minute window)
 let activeFlights = {}; // Active flights in progress (keyed by ICAO hex) - will be populated from cache
 let positionHistory = []; // All positions from last 24 hours - will be populated from cache
-let squawkTransitions = []; // Squawk code changes
+let squawkTransitions = []; // Squawk code changes (since this process started; not saved in the state file)
+const processStartTime = Date.now(); // trackerStartTime is restored from the state file, this is not
 let lastSquawkSeen = {}; // Track last squawk per aircraft
 let runningPositionCount = 0;
 let trackerStartTime = Date.now();
@@ -876,8 +895,27 @@ function getAirlineEntryByName(airlineDb, name) {
 // Polled on a setInterval; skip a tick while the previous poll is still running so
 // slow ticks (sim under load) can't stack up concurrent fetches and enrichment passes.
 let fetchDataInFlight = false;
+let adsblolNextFetchAt = 0;
+let fdpsUnavailableLoggedAt = 0;
+
+// One poll of the live source, as an axios-style { data } response.
+function fetchLiveSource() {
+    if (FDPS_LIVE) {
+        const data = FDPS_LIVE.read();
+        if (data.unavailable && Date.now() - fdpsUnavailableLoggedAt > 60000) {
+            fdpsUnavailableLoggedAt = Date.now();
+            logger.warn(`FDPS live source: ${data.unavailable}; is the FDPS relay running?`);
+        }
+        return Promise.resolve({ data });
+    }
+    const liveHeaders = DATA_SOURCE_PROVIDER === 'adsblol' && ADSBLOL_API_KEY
+        ? { 'x-api-key': ADSBLOL_API_KEY }
+        : {};
+    return axios.get(PIAWARE_URL, { timeout: 5000, headers: liveHeaders });
+}
 const fetchData = async () => {
     if (fetchDataInFlight) return;
+    if (DATA_SOURCE_PROVIDER === 'adsblol' && Date.now() < adsblolNextFetchAt) return;
     fetchDataInFlight = true;
     try {
         await fetchDataOnce();
@@ -889,7 +927,7 @@ const fetchData = async () => {
 const fetchDataOnce = async () => {
     try {
         const [response, airlineDb, typesDb] = await Promise.all([
-            axios.get(PIAWARE_URL, { timeout: 5000 }),
+            fetchLiveSource(),
             getAirlineDatabase(s3, BUCKET_NAME),
             getAircraftTypesDatabase(s3, BUCKET_NAME)
         ]);
@@ -897,7 +935,9 @@ const fetchDataOnce = async () => {
         if (!airlineDb || typeof airlineDb !== 'object' || !typesDb || typeof typesDb !== 'object') {
             logger.error('CRITICAL: Databases not loaded. Skipping data enrichment.');
             // Continue without enrichment if databases fail to load
-            const liveAircraft = response.data.aircraft || [];
+            const liveAircraft = DATA_SOURCE_PROVIDER === 'adsblol'
+                ? (response.data.ac || [])
+                : (response.data.aircraft || []);
             io.emit('liveUpdate', {
                 trackingCount: Object.keys(aircraftTracking).length,
                 runningPositionCount,
@@ -907,7 +947,9 @@ const fetchDataOnce = async () => {
             return;
         }
 
-        const liveAircraft = response.data.aircraft || [];
+        const liveAircraft = DATA_SOURCE_PROVIDER === 'adsblol'
+            ? (response.data.ac || [])
+            : (response.data.aircraft || []);
         const now = Date.now();
 
         const enrichedAircraft = await Promise.all(liveAircraft.map(async (ac) => {
@@ -976,8 +1018,8 @@ const fetchDataOnce = async () => {
 
         enrichedAircraft.forEach(ac => {
             if (ac.lat !== undefined && ac.lon !== undefined) {
-                // Calculate slant distance for reception records
-                if (receiver_lat !== 0.0 && receiver_lon !== 0.0 && ac.alt_baro && ac.alt_baro !== 'N/A') {
+                // Calculate slant distance for reception records (only for a local receiver)
+                if (DATA_SOURCE_PROVIDER !== 'fdps' && receiver_lat !== 0.0 && receiver_lon !== 0.0 && ac.alt_baro && ac.alt_baro !== 'N/A') {
                     const positionalDist = calculate_distance(receiver_lat, receiver_lon, ac.lat, ac.lon);
                     const slantDist = calculate_slant_distance(positionalDist, ac.alt_baro);
                     const bearing = calculate_bearing(receiver_lat, receiver_lon, ac.lat, ac.lon);
@@ -1081,6 +1123,14 @@ const fetchDataOnce = async () => {
         }
 
     } catch (error) {
+        if (DATA_SOURCE_PROVIDER === 'adsblol' && error.response?.status === 429) {
+            const retryAfter = Number(error.response.headers?.['retry-after']);
+            const retryMs = Number.isFinite(retryAfter) && retryAfter > 0
+                ? retryAfter * 1000
+                : 15 * 60 * 1000;
+            adsblolNextFetchAt = Date.now() + retryMs;
+            logger.warn(`ADS-B.lol rate limit reached; next poll after ${Math.ceil(retryMs / 60000)} minutes`);
+        }
         logger.error(`Fetch error: ${error.message}`);
     }
 };
@@ -1134,6 +1184,17 @@ async function ensureBucketsExist() {
 // --- Initialization ---
 async function initialize() {
     await loadState();
+
+    if (String(process.env.FDPS_ENABLED || config.fdps?.enabled || 'false').toLowerCase() === 'true') {
+        const relay = spawn(process.execPath, [path.join(__dirname, 'tools', 'fdps-relay.js')], {
+            cwd: __dirname,
+            stdio: ['ignore', 'ignore', 'ignore'],
+        });
+        relay.on('exit', (code, signal) => {
+            logger.warn(`FDPS relay exited: code=${code} signal=${signal || 'none'}`);
+        });
+        logger.info('FAA FDPS relay started');
+    }
     
     // Ensure S3 buckets exist before any operations
     try {
@@ -1143,14 +1204,36 @@ async function initialize() {
         process.exit(1);
     }
     
-    try {
-        const receiverUrl = PIAWARE_URL.replace('/data/aircraft.json', '/data/receiver.json');
-        const response = await axios.get(receiverUrl, { timeout: 5000 });
-        receiver_lat = response.data.lat || 0.0;
-        receiver_lon = response.data.lon || 0.0;
-        logger.info(`Receiver at: ${receiver_lat}, ${receiver_lon}`);
-    } catch (error) {
-        logger.warn(`Receiver fetch error: ${error.message}`);
+    if (REMOTE_PROVIDER) {
+        receiver_lat = Number(config.dataSource.receiverLat || 0);
+        receiver_lon = Number(config.dataSource.receiverLon || 0);
+        if (receiver_lat && receiver_lon) {
+            logger.info(`${DATA_SOURCE_PROVIDER === 'fdps' ? 'FAA FDPS' : 'adsb.lol'} coverage center: ${receiver_lat}, ${receiver_lon}`);
+        }
+        if (FDPS_LIVE) {
+            const { near, maxAgeSec } = FDPS_LIVE.filters;
+            logger.info(`FAA FDPS live source: ${near ? `within ${near.radiusNm} nm` : 'whole feed'}, reports up to ${maxAgeSec} s old`);
+            if (String(process.env.FDPS_ENABLED || config.fdps?.enabled || 'false').toLowerCase() !== 'true') {
+                logger.warn('dataSource.provider is fdps but the FDPS relay is not enabled (FDPS_ENABLED or fdps.enabled); no aircraft will appear');
+            }
+            // FAA CIFP nav data for drawing FDPS routes: loaded (or built from tools/CIFP_YYMMDD.zip)
+            // now rather than on the first flight plan request, and checked hourly for a new cycle.
+            const navDb = defaultNavDb({ log: message => logger.info(message) });
+            const current = navDb.refresh();
+            if (current) logger.info(`FDPS routes: ${describeNavDb(current)}`);
+            else logger.warn(`FDPS routes will have no waypoints: no CIFP zip in tools/. Download the current cycle from ${CIFP_PAGE} and save it in tools/ as CIFP_YYMMDD.zip`);
+            setInterval(() => navDb.refresh(), 60 * 60 * 1000).unref();
+        }
+    } else {
+        try {
+            const receiverUrl = PIAWARE_URL.replace('/data/aircraft.json', '/data/receiver.json');
+            const response = await axios.get(receiverUrl, { timeout: 5000 });
+            receiver_lat = response.data.lat || 0.0;
+            receiver_lon = response.data.lon || 0.0;
+            logger.info(`Receiver at: ${receiver_lat}, ${receiver_lon}`);
+        } catch (error) {
+            logger.warn(`Receiver fetch error: ${error.message}`);
+        }
     }
     
     // Pass in-memory state to API routes for live endpoints
@@ -1165,6 +1248,7 @@ async function initialize() {
         receiver_lon,
         sectorAltitudeRecords,
         serverStart: trackerStartTime,
+        processStart: processStartTime,
     });
     // Use BUCKET_NAME for read-only (historical) endpoints, WRITE_BUCKET_NAME for write endpoints
     setupApiRoutes(app, s3, BUCKET_NAME, WRITE_BUCKET_NAME, getInMemoryState, globalCache, positionCache); // Pass positionCache for fast position lookups
@@ -1296,6 +1380,7 @@ async function initialize() {
     setInterval(runSquawkAgg, config.backgroundJobs.aggregateSquawkInterval);
     setInterval(runHistoricalAgg, config.backgroundJobs.aggregateHistoricalInterval);
 
+    fetchData();
     setInterval(fetchData, config.backgroundJobs.fetchDataInterval);
     setInterval(saveState, config.backgroundJobs.saveStateInterval);
     setInterval(saveAircraftDataToS3, config.backgroundJobs.saveAircraftDataInterval);

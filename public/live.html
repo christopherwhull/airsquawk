@@ -36,7 +36,8 @@ async function refresh(){try{
       ?airlineEntry.logo
       :(code?`/api/v2logos/${encodeURIComponent(code)}`:null);
     const registration=db.registration||(/^[Nn]\d{1,5}[A-Z]{0,2}$/.test(callsign)?callsign:'N/A');
-    const typeCode=db.typecode||db.type||x.type||x.ty||'N/A';
+    // x.type is the feed's message source (adsb_icao, fdps), never the aircraft type: use t
+    const typeCode=db.typecode||db.type||x.t||(x.aircraft_type&&x.aircraft_type!=='N/A'?x.aircraft_type:null)||'N/A';
     const typeInfo=typeMap[typeCode]||{};
     const manufacturer=typeInfo.manufacturer||db.manufacturer||'N/A';
     let manufacturerLogo=null;

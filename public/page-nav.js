@@ -1,5 +1,21 @@
 'use strict';
 
+// The SIMULATED DATA banner (#sim-warning, or [data-sim-warning] on pages that style their own):
+// shown until /api/data-source says the live source is not the simulator (adsb.lol, FAA FDPS or a
+// real receiver), then hidden. html.real-data lets the stylesheets close the gap it leaves.
+(() => {
+  const banners = () => document.querySelectorAll('#sim-warning, [data-sim-warning]');
+  if (!banners().length || typeof fetch !== 'function') return;
+  fetch('/api/data-source', { cache: 'no-store' })
+    .then(response => (response.ok ? response.json() : null))
+    .then(source => {
+      if (!source || source.simulated !== false) return;
+      document.documentElement.classList.add('real-data');
+      banners().forEach(banner => { banner.hidden = true; });
+    })
+    .catch(() => {});
+})();
+
 (() => {
   if (document.getElementById('page-nav')) return;
 
@@ -49,5 +65,8 @@
   const toggle = open => nav.classList.toggle('open', open ?? !nav.classList.contains('open'));
   document.getElementById('page-nav-btn').addEventListener('click', e => { e.stopPropagation(); toggle(); });
   document.addEventListener('click', e => { if (!nav.contains(e.target)) toggle(false); });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') toggle(false); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') toggle(false);
+    if (e.altKey && (e.key === 'p' || e.key === 'P')) { e.preventDefault(); toggle(); } // as the button's title says
+  });
 })();

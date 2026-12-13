@@ -364,18 +364,5 @@
 
     <script src="/socket.io/socket.io.js"></script>
     <script src="app.js"></script>
-    <script>
-    // Pages menu (Alt+P), as on heatmap v2
-    (() => {
-        const nav = document.getElementById('nav');
-        const toggle = open => nav.classList.toggle('open', open ?? !nav.classList.contains('open'));
-        document.getElementById('nav-btn').addEventListener('click', e => { e.stopPropagation(); toggle(); });
-        document.addEventListener('click', e => { if (!nav.contains(e.target)) toggle(false); });
-        document.addEventListener('keydown', e => {
-            if (e.key === 'Escape') toggle(false);
-            if (e.altKey && (e.key === 'p' || e.key === 'P')) { e.preventDefault(); toggle(); }
-        });
-    })();
-    </script>
 </body>
 </html>

@@ -279,7 +279,7 @@
 <script src="/page-nav.js" defer></script>
 </head>
 <body>
-<div style="background:#7c5500;color:#ffd87a;text-align:center;padding:6px 12px;font-size:13px;font-weight:600;letter-spacing:.03em;position:sticky;top:0;z-index:9999;border-bottom:1px solid #a06c00;">
+<div data-sim-warning style="background:#7c5500;color:#ffd87a;text-align:center;padding:6px 12px;font-size:13px;font-weight:600;letter-spacing:.03em;position:sticky;top:0;z-index:9999;border-bottom:1px solid #a06c00;">
   ⚠️ SIMULATED DATA — All aircraft positions, flights and identifiers are computer-generated and do not represent real traffic.
 </div>
 
@@ -429,6 +429,9 @@ function renderLanded(gone, q) {
     + '</div>';
 }
 
+// Airports outside the US nav data (FDPS international flights) have no position
+const coordCell = v => v != null ? v.toFixed(4) : '—';
+
 function renderFlightplan(fp) {
   const phase = fp.phase || 'unknown';
   const phaseClass = `phase-${phase}`;
@@ -484,14 +487,16 @@ function renderFlightplan(fp) {
     const rows = allWpts.map((w, i) => {
       const prevLat = i === 0 ? fp.dep_lat : allWpts[i-1].lat;
       const prevLon = i === 0 ? fp.dep_lon : allWpts[i-1].lon;
-      const legNm = haversinNm(prevLat, prevLon, w.lat, w.lon);
-      const legStr = legNm < 10 ? legNm.toFixed(1) : Math.round(legNm);
+      // An FDPS flight from an airport outside the US nav data has no departure position
+      const hasPrev = prevLat != null && prevLon != null;
+      const legNm = hasPrev ? haversinNm(prevLat, prevLon, w.lat, w.lon) : null;
+      const legStr = legNm == null ? '—' : (legNm < 10 ? legNm.toFixed(1) : Math.round(legNm)) + ' nm';
       const φ1b = prevLat * Math.PI / 180, φ2b = w.lat * Math.PI / 180;
       const dλb = (w.lon - prevLon) * Math.PI / 180;
       const brgDeg = (Math.atan2(Math.sin(dλb) * Math.cos(φ2b),
                       Math.cos(φ1b) * Math.sin(φ2b) - Math.sin(φ1b) * Math.cos(φ2b) * Math.cos(dλb))
                      * 180 / Math.PI + 360) % 360;
-      const brgStr = Math.round(brgDeg) + '°';
+      const brgStr = hasPrev ? Math.round(brgDeg) + '°' : '—';
       const isSid = w.seg === 'sid';
       const isStar = w.seg === 'star';
       const isEnroute = w.seg === 'enroute';
@@ -523,7 +528,7 @@ function renderFlightplan(fp) {
         <td style="${color?`color:${color};font-weight:600`:''}">${w.id}</td>
         <td>${w.lat.toFixed(4)}</td>
         <td>${w.lon.toFixed(4)}</td>
-        <td style="color:var(--muted);font-size:0.85em;text-align:right;">${legStr} nm</td>
+        <td style="color:var(--muted);font-size:0.85em;text-align:right;">${legStr}</td>
         <td style="color:var(--muted);font-size:0.85em;text-align:right;">${brgStr}</td>
         ${etaCell}
         <td style="color:${segColor};font-size:0.8em;">${isSid?(fp.sid||'SID'):isStar?(fp.star||'STAR'):'En Route'}</td>
@@ -533,8 +538,8 @@ function renderFlightplan(fp) {
     const depRow = `<tr style="opacity:0.5;">
       <td>0</td>
       <td style="font-weight:700;">${fp.dep}</td>
-      <td>${(fp.dep_lat||0).toFixed(4)}</td>
-      <td>${(fp.dep_lon||0).toFixed(4)}</td>
+      <td>${coordCell(fp.dep_lat)}</td>
+      <td>${coordCell(fp.dep_lon)}</td>
       <td style="color:var(--muted);font-size:0.85em;text-align:right;">—</td>
       <td style="color:var(--muted);font-size:0.85em;text-align:right;">—</td>
       <td style="color:var(--muted);font-size:0.8em;text-align:right;">—</td>
@@ -542,13 +547,13 @@ function renderFlightplan(fp) {
     </tr>`;
     // Arrival airport row (last)
     const lastWpt = allWpts[allWpts.length - 1];
-    const arrLeg = lastWpt ? Math.round(haversinNm(lastWpt.lat, lastWpt.lon, fp.dst_lat, fp.dst_lon)) : '—';
+    const arrLeg = lastWpt && fp.dst_lat != null ? Math.round(haversinNm(lastWpt.lat, lastWpt.lon, fp.dst_lat, fp.dst_lon)) + ' nm' : '—';
     const arrRow = `<tr style="opacity:0.5;">
       <td>${allWpts.length + 1}</td>
       <td style="font-weight:700;">${fp.dst}</td>
-      <td>${(fp.dst_lat||0).toFixed(4)}</td>
-      <td>${(fp.dst_lon||0).toFixed(4)}</td>
-      <td style="color:var(--muted);font-size:0.85em;text-align:right;">${arrLeg} nm</td>
+      <td>${coordCell(fp.dst_lat)}</td>
+      <td>${coordCell(fp.dst_lon)}</td>
+      <td style="color:var(--muted);font-size:0.85em;text-align:right;">${arrLeg}</td>
       <td style="color:var(--muted);font-size:0.85em;text-align:right;">—</td>
       <td style="color:var(--muted);font-size:0.8em;text-align:right;">—</td>
       <td style="color:var(--muted);font-size:0.8em;">Destination</td>
@@ -601,7 +606,7 @@ function renderFlightplan(fp) {
         </div>
         <div class="meta-item">
           <div class="key">Distance</div>
-          <div class="val">${Math.round(dist)} nm</div>
+          <div class="val">${Number.isFinite(dist) ? `${Math.round(dist)} nm` : '—'}</div>
         </div>
         <div class="meta-item">
           <div class="key">Hex</div>

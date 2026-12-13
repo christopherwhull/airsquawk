@@ -315,6 +315,13 @@ Returns squawk code transition data.
 }
 ```
 
+With `dataSource.provider` `fdps` the answer holds live transitions only: the code changes the
+server has seen since it started, never stored history (which comes from earlier sources, the
+simulator or a receiver). The response then adds `"source": "live"` and `liveSince` (when this
+server process started, ms; transitions are not kept across restarts), and the squawk page says so.
+In the other modes live transitions are merged with stored history from that same moment. An FDPS code changes only when ATC reassigns it in a flight plan
+message (AH, FH, HU or RE); position reports carry no code.
+
 ---
 
 ### GET `/api/reception-range`
@@ -476,6 +483,19 @@ Returns UI configuration settings.
   }
 }
 ```
+
+`isSimulator` is true only for the `piaware` provider reading a local feed (the simulator).
+
+### GET `/api/data-source`
+The configured live data source, and whether its data is simulated.
+
+**Response:**
+```json
+{ "provider": "fdps", "simulated": false }
+```
+`simulated` is true only for the `piaware` provider reading a localhost URL (the simulator).
+adsb.lol, FAA FDPS and a real receiver are live traffic. `public/page-nav.js`, loaded by every
+page, hides the SIMULATED DATA banner (`#sim-warning` or `[data-sim-warning]`) when it is false.
 
 ---
 
@@ -653,6 +673,170 @@ You may provide explicit coordinates instead of a named fix:
 The simulator's `/data/aircraft.json` includes `sim_now` (the sim clock) and
 `sim_speed` (the `--speed` it runs at). `now` stays on wall-clock time. See
 [docs/SIM_ATC.md](docs/SIM_ATC.md#running-faster).
+
+---
+
+## FAA FDPS Endpoints
+
+Callsigns and flight plans from the FAA SWIM Flight Data Publication Service. `tools/fdps-relay.js`
+(started by the server when `FDPS_ENABLED=true`) consumes the FDPS queue, merges every FIXM flight
+message per GUFI and writes `runtime/fdps-flightplans.json`. The flight plan routes read that file
+and return `503` until it exists.
+
+With `dataSource.provider` set to `fdps` (`npm run configure:data-source -- fdps`), FDPS position
+reports within `fdpsRadiusNm` of the receiver position (`0`: the whole feed, about 500 aircraft at
+a time), no older than `fdpsMaxAgeSeconds`, are the dashboard's live aircraft: they feed the live
+maps, heatmaps, flights and S3 position history. `/api/squawk-transitions` is then live only.
+Their `hex` is the ICAO address, or `~` and six GUFI digits when FDPS has not sent one.
+`/api/aircraft` then lists the tracked aircraft (`/api/aircraft/:hex` returns one of them, else
+the aircraft database entry), and `/api/flightplan/hex/:hex` and
+`/api/flightplan/:reg` answer from FDPS in simulator shape (`dep`, `dst`, `route`, `target_alt`,
+`phase` = FDPS status in lower case, `source: "fdps"`). Positions refresh every
+`FDPS_SNAPSHOT_SECONDS` (default 15).
+
+FDPS sends the full route only when a plan is filed (FH), amended (AH) or in HU messages; track
+messages add positions. Position reports (TH, HZ) carry no beacon code: an aircraft's `squawk` is
+the code ATC last assigned in a flight plan message (AH, FH, HU or RE), not the transponder reply. A flight that was airborne before the relay started has a callsign,
+airports and position but no route until it is amended. The relay saves and reloads the snapshot,
+so a restart keeps the plans it has.
+
+### Route waypoints (FAA CIFP)
+
+FDPS routes are NAS route text (`KSLC.RUGGD3.PERTY..KAMPR.LONGZ4.KDEN/0058`). To draw them, the
+flight plan routes expand them into coordinates with the FAA Coded Instrument Flight Procedures
+(CIFP). The CIFP is a manual download: get the current cycle from the
+[FAA CIFP page](https://www.faa.gov/air_traffic/flight_info/aeronav/digital_products/cifp/) (the
+FAA asks you to accept its Customer Agreement) and save the zip in `tools/` as `CIFP_YYMMDD.zip`.
+The server uses the newest cycle in effect (from 0901Z on its date), builds
+`runtime/nas-navdb.json` from it (about a second), and checks hourly for a newer cycle, so the next
+cycle's zip can go in early. `npm run navdb:build` builds it ahead of time; add
+`-- --route "<NAS route>"` to test an expansion. The CIFP and the index stay local.
+
+With the index, `/api/flightplan/hex/:hex` and `/api/flightplan/:reg` (provider `fdps`) add:
+
+| Field | Meaning |
+|-------|---------|
+| `sid`, `sid_waypoints` | SID name and its fixes, through the transition fix in the route |
+| `waypoints` | En route fixes, with airways expanded fix by fix |
+| `star`, `star_waypoints` | STAR name and its fixes, from the transition fix in the route |
+| `dep_lat`, `dep_lon`, `dst_lat`, `dst_lon` | Airport positions |
+| `next_fix`, `next_wpt_idx`, `last_wpt_idx` | The fix ahead of the aircraft's last FDPS position (`kind` `waypoint` or `airport`), and its index into `waypoints` |
+| `ac_lat`, `ac_lon`, `ac_gs`, `ac_position_time` | The aircraft's last FDPS position (present without the index too) |
+| `route_unresolved` | Route items the CIFP could not place, drawn direct (foreign fixes, airways and airports; procedures not in this cycle) |
+| `navdata` | e.g. `"FAA CIFP 2612"` |
+
+Each waypoint is `{ "id": "TERMA", "lat": 42.5, "lon": -85.5 }`. Latitude/longitude points
+(`4017N/08512W`) and fix-radial-distance points (`PUB033019`: 19 nm on the PUB 033 radial, using
+the navaid's declination) keep the route's text as their `id`. `./.` (route amended from the
+present position) is drawn direct. SID and STAR runway transitions are left out because the runway
+in use is not in the plan. The CIFP covers the US, so an international route keeps only its US part
+and its latitude/longitude points; a foreign fix that shares a US fix's name is dropped when it
+lands more than 1000 nm from the route.
+
+### GET `/api/fdps/flights/:identifier`
+Flight plans whose callsign, ICAO hex, registration, GUFI or FDPS flight plan id matches,
+newest first. Case and spaces are ignored, so the ADS-B hex `a6893e` matches `A6893E`.
+
+**Parameters:**
+- `limit` (number, optional): 1-100, default 10
+
+**Response:**
+```json
+{
+  "provider": "faa-fdps",
+  "identifier": "DAL8924",
+  "generatedAt": "2026-12-13T06:41:05.000Z",
+  "count": 1,
+  "flights": [{
+    "gufi": "2944bf55-fb8c-4024-9e51-7e9f35f02025",
+    "callsign": "DAL8924",
+    "status": "ACTIVE",
+    "departure": "KSLC",
+    "arrival": "KDEN",
+    "departureTime": { "estimated": "2026-12-13T06:30:00Z", "actual": "2026-12-13T06:33:00Z" },
+    "arrivalTime": { "estimated": "2026-12-13T07:28:00Z" },
+    "flightRules": "IFR",
+    "route": "KSLC.RUGGD3.PERTY..KAMPR.LONGZ4.KDEN/0058",
+    "aircraftType": "B752",
+    "aircraftAddress": "A6893E",
+    "registration": "N649DL",
+    "requestedAltitudeFt": 31000,
+    "assignedAltitudeFt": 24000,
+    "requestedSpeedKt": 463,
+    "beaconCode": "2260",
+    "position": { "lat": 40.79, "lon": -111.97, "altitudeFt": 12000, "speedKt": 280, "time": "2026-12-13T06:40:55Z" },
+    "messageTypes": ["FH", "TH"],
+    "updatedAt": "2026-12-13T06:41:02.000Z"
+  }]
+}
+```
+
+Fields appear only when FDPS has sent them. `status` is the FDPS flight status: `PROPOSED`,
+`ACTIVE`, `CANCELLED`, `COMPLETED` or `DROPPED`.
+
+### GET `/api/fdps/flightplans`
+Current flight plans, newest first.
+
+**Parameters:**
+- `dep`, `arr` (string, optional): departure or arrival airport, e.g. `KORD`
+- `status` (string, optional): FDPS flight status
+- `callsign` (string, optional): callsign prefix, e.g. `UAL`
+- `route` (optional): `1` to list only flights whose plan has a route
+- `limit` (number, optional): 1-1000, default 100
+
+**Response:** `{ provider, generatedAt, total, matched, count, flights: [...] }`, where `total` is
+every flight plan held, `matched` those passing the filters and `count` those returned.
+
+### GET `/api/fdps/positions`
+Current FDPS position reports (FAA radar tracks from TH and HZ messages), freshest first. This is a
+separate layer: these positions do not enter the live ADS-B/simulator aircraft list, heatmaps or
+S3 position history. The relay refreshes the underlying snapshot every 15 s.
+
+**Parameters:**
+- `bbox` (optional): `minLat,minLon,maxLat,maxLon`
+- `lat`, `lon`, `radiusNm` (optional): radius filter; `radiusNm` defaults to 250
+- `maxAge` (seconds, optional): oldest report to include, default 120; `0` for any age
+- `limit` (number, optional): 1-20000, default 5000
+
+**Response:**
+```json
+{
+  "provider": "faa-fdps",
+  "generatedAt": "2026-12-13T06:41:05.000Z",
+  "total": 1,
+  "count": 1,
+  "positions": [{
+    "gufi": "fdda70a4-d565-4f4d-870e-2071a060c42e",
+    "callsign": "AAL1729",
+    "hex": "a540e3",
+    "lat": 33.515278, "lon": -117.274444,
+    "altitudeFt": 24700, "speedKt": 462, "trackDeg": 112,
+    "time": "2026-12-13T05:59:53Z", "ageSeconds": 12,
+    "departure": "KLAX", "arrival": "KMIA", "aircraftType": "A21N", "status": "ACTIVE", "centre": "ZLA"
+  }]
+}
+```
+
+`hex` is the ICAO address in lower case, as ADS-B sources report it, when FDPS has sent one;
+`distanceNm` is added with a radius filter. `trackDeg` comes from the FDPS track velocity.
+
+### GET `/api/fdps/track/:identifier`
+Recent FDPS position reports for a flight, oldest point first. The identifier is matched like
+`/api/fdps/flights/:identifier`. The relay keeps one point per 30 s over the last 60 minutes
+(`FDPS_TRACK_SPACING_SECONDS`, `FDPS_TRACK_MINUTES`) and saves tracks every 60 s.
+
+**Parameters:**
+- `limit` (number, optional): matching flights to return, 1-10, default 1 (the most recently updated)
+
+**Response:** `{ provider, identifier, generatedAt, windowMinutes, spacingSeconds, count, flights: [{ gufi, callsign, departure, arrival, aircraftType, status, points: [{ time, lat, lon, altitudeFt, speedKt, trackDeg }] }] }`
+
+### GET `/api/fdps/status`
+Relay status from `runtime/fdps-status.json`: `connected`, `queue`, `received`, `lastMessageAt`,
+`flightPlans`, `flightPlansSnapshotAt`, `tracks` and `tracksSnapshotAt`.
+
+### GET `/api/fdps/messages`
+The most recent raw FDPS messages (`limit` 1-500, default 20), newest first, from
+`runtime/fdps-messages.ndjson`. The relay rotates that file at `FDPS_MESSAGE_LOG_MB` (default 20).
 
 ---
 

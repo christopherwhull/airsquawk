@@ -2,14 +2,14 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-function createPage(transitions) {
+function createPage(transitions, extra = {}) {
   const elements = Object.fromEntries(
     ['window', 'start-time', 'end-time', 'refresh', 'error', 'summary', 'categories']
       .map(id => [id, { value: '', innerHTML: '', textContent: '' }])
   );
   elements.window.value = '24';
   const fetch = jest.fn().mockResolvedValue({
-    ok: true, json: async () => ({ transitions }),
+    ok: true, json: async () => ({ transitions, ...extra }),
   });
   const context = vm.createContext({
     document: { getElementById: id => elements[id] },
@@ -43,6 +43,18 @@ test('renders each transition once in its prioritized category, including specia
   expect(html).toContain('OTHER (1)');
   expect(html).toContain('&lt;unsafe&gt;');
   expect(html).toContain('<td>0</td>');
+});
+
+test('says when the data is live FAA FDPS only', async () => {
+  const liveSince = new Date('2026-12-13T08:00:00Z').getTime();
+  const page = createPage([{ from: '1234', to: '2345', timestamp: liveSince + 1000 }], { source: 'live', liveSince });
+  await page.context.refreshSquawk();
+  expect(page.elements.summary.textContent).toBe(
+    `Total transitions: 1 · live FAA FDPS data only since ${new Date(liveSince).toLocaleString()} (server start); codes change when ATC reassigns them`);
+
+  const stored = createPage([]);
+  await stored.context.refreshSquawk();
+  expect(stored.elements.summary.textContent).toBe('Total transitions: 0');
 });
 
 test('validates custom dates and requests the selected range', async () => {

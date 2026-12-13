@@ -7,8 +7,25 @@
     w3cLogDir: 'runtime/logs',
   },
   dataSource: {
+    provider: 'piaware',
     piAwareUrl: 'http://192.168.0.161:8080/data/aircraft.json',
     receiverTimeout: 5000,
+    receiverLat: 41.0,
+    receiverLon: -86.0,
+    apiKeyEnv: 'ADSBLOL_API_KEY',
+    // provider 'fdps': FAA FDPS position reports within this radius of receiverLat/receiverLon
+    // (0 for the whole feed), and no older than this. Needs the FDPS relay (fdps.enabled).
+    fdpsRadiusNm: 250,
+    fdpsMaxAgeSeconds: 60
+  },
+  fdps: {
+    enabled: false,
+    url: 'tcps://ems4.swim.faa.gov:55443',
+    vpn: 'FDPS',
+    username: 'REPLACE_ME',
+    queue: 'REPLACE_ME',
+    connectionFactory: 'REPLACE_ME',
+    sslValidateCertificate: true
   },
   arcgis: {
     apiKey: 'REPLACE_ME',

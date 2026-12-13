@@ -2,6 +2,25 @@
 
 All notable changes to the Aircraft Dashboard project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- FAA SWIM FDPS as a live data source (`dataSource.provider: 'fdps'`): `tools/fdps-relay.js` merges FIXM flight messages per GUFI into `runtime/fdps-flightplans.json`, and the dashboard shows FDPS positions within `fdpsRadiusNm` (0 for the whole feed) with callsigns, flight plans and ATC-assigned squawks. `npm run configure:data-source` switches between piaware, adsblol and fdps.
+- FDPS flight plan routes expanded into SID, en-route and STAR waypoints with the FAA CIFP (`lib/nas-navdb.js`, `lib/nas-route.js`, `npm run navdb:build`), plus `next_fix` and the aircraft's last FDPS position. The CIFP zip is downloaded by hand into `tools/` and stays local.
+- `GET /api/data-source` (`provider`, `simulated`); every page hides the SIMULATED DATA banner when the source is live traffic.
+- FDPS test harness (`npm run fdps:harness`) and FDPS API routes under `/api/fdps/`.
+
+### Changed
+- In FDPS mode `/api/squawk-transitions` and the Squawk page show live transitions only (`source: 'live'`, `liveSince`).
+- `/api/aircraft` and `/api/aircraft/:hex` serve tracked aircraft for remote sources (adsb.lol, FDPS).
+- The Pages menu opens with Alt+P on every page.
+
+### Fixed
+- Live squawk transitions are merged with stored history from process start, not from the start time restored from the state file.
+- `/api/config` `isSimulator` is no longer true for remote sources.
+- Live page Type column showed the feed's message source (`fdps`, `adsb_icao`) instead of the aircraft type.
+- Home page script error from a leftover menu script; tracker and flight plan lookup no longer show 0.0000 / NaN for airports outside the CIFP.
+
 ## [3.5.0] - 2026-12-12
 
 ### Added
