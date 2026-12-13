@@ -3035,6 +3035,10 @@ def _log_landings(flights):
                   + (f' {rec["duration_s"]}s' if rec['duration_s'] else ''))
 
 
+HISTORY_INTERVAL_SECONDS = 30
+HISTORY_SIZE = 120
+
+
 class Simulation:
     def __init__(self, ga_fleet, airline_fleet, lat, lon,
                  vfr_per_minute=50, ifr_per_minute=10, max_vfr=None, max_ifr=None,
@@ -3054,6 +3058,8 @@ class Simulation:
         self.total_messages = 0
         self.vfr_flights = []
         self.ifr_flights = []
+        self._history = []
+        self._next_history = 0
         self._dep_queue = []      # IFR departures waiting for a clear runway
         self._last_dep = {}       # (airport, runway id) -> time of last takeoff
         self._active_hexes = set()
@@ -3735,6 +3741,23 @@ class Simulation:
                 "messages": self.total_messages,
                 "aircraft": all_ac,
             })
+
+    def record_history(self):
+        snapshot = self.aircraft_json()
+        with self.lock:
+            if len(self._history) < HISTORY_SIZE:
+                self._history.append(snapshot)
+            else:
+                self._history[self._next_history] = snapshot
+            self._next_history = (self._next_history + 1) % HISTORY_SIZE
+
+    def history_json(self, index):
+        with self.lock:
+            return self._history[index] if 0 <= index < len(self._history) else None
+
+    def collect_history(self, stop_event):
+        while not stop_event.wait(HISTORY_INTERVAL_SECONDS):
+            self.record_history()
 
     def aircraft_for_hex(self, hexid):
         with self.lock:
@@ -5033,13 +5056,14 @@ class Simulation:
         return None
 
     def receiver_json(self):
-        return json.dumps({
-            "version": "8.2 (airsquawk-simulator)",
-            "refresh": 1000,
-            "history": 0,
-            "lat": round(self.lat, 4),
-            "lon": round(self.lon, 4),
-        })
+        with self.lock:
+            return json.dumps({
+                "version": "8.2 (airsquawk-simulator)",
+                "refresh": 1000,
+                "history": len(self._history),
+                "lat": round(self.lat, 4),
+                "lon": round(self.lon, 4),
+            })
 
 
 def make_handler(sim, verbose):
@@ -5050,6 +5074,12 @@ def make_handler(sim, verbose):
                 body = sim.aircraft_json()
             elif path == "/data/receiver.json":
                 body = sim.receiver_json()
+            elif re.fullmatch(r"/data/history_(0|[1-9][0-9]{0,2})\.json", path):
+                index = int(path[len("/data/history_"):-len(".json")])
+                body = sim.history_json(index)
+                if body is None:
+                    self.send_error(404, "History snapshot not found")
+                    return
             elif path == "/data/flightplans.json":
                 body = sim.flightplans_json()
             elif path.startswith("/data/flightplan/reg/"):
@@ -5493,8 +5523,11 @@ def main():
                 sim.save_state()
                 last_save = _real_time.time()
 
+    history_stop = threading.Event()
+
     threading.Thread(target=loop, daemon=True).start()
     threading.Thread(target=sim._deconflict_loop, daemon=True).start()
+    threading.Thread(target=sim.collect_history, args=(history_stop,), daemon=True).start()
 
     server = ThreadingHTTPServer(("0.0.0.0", args.port), make_handler(sim, args.verbose))
     print(f"[piaware-sim] serving http://localhost:{args.port}/data/aircraft.json")
@@ -5503,6 +5536,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        history_stop.set()
         sim.save_state()
 
 

@@ -6,7 +6,7 @@ Why it matters:
 - Real-time situational awareness: See live aircraft positions and telemetry with minimal latency.
 - **Comprehensive Aircraft Intelligence**: Automatic enrichment with aircraft types, registrations, and airline data from 236K+ aircraft database.
 - Deep analytics: Track flights, squawk transitions, and aggregate per-airline statistics.
-- Secure & private: Run fully on-premise with S3-compatible storage (SeaweedFS) for optional archival and controlled data retention.
+- Secure & private: Run fully on-premise with S3-compatible storage (SeaweedFS or MinIO) for archival and controlled data retention.
 - Extensible & open source: Integrate with PiAware and customize the data pipeline to meet your needs.
 
 📖 **[User guide with screenshots](https://christopherwhull.github.io/airsquawk/docs/guide/)** ([source](docs/guide/index.html)): every page, the simulator, diverts and international routes.
@@ -29,7 +29,7 @@ cd airsquawk
 npm install
 ```
 >
-> 2) Configure a PiAware endpoint in `config.json` or env var `PIAWARE_URL`
+> 2) Configure a PiAware endpoint in `config.json`
 >
 > 3) Start the server
 >
@@ -45,7 +45,7 @@ npm install
 
 - **PiAware Server** - Running and accessible on your local network (provides ADS-B data)
 - **Node.js** - Version 14 or higher (automated installer: `python tools/install-nodejs.py` — installs the latest LTS per-user, no admin rights needed)
-- **S3-Compatible Object Storage** - For historical data storage and caching. SeaweedFS is recommended and has an automated installer (`npm run install:s3`, see `SEAWEEDFS_SETUP.md`); any S3-compatible service works. MinIO is deprecated (see `MINIO_SETUP.md`).
+- **S3-Compatible Object Storage** - For historical data storage and caching. Use SeaweedFS, MinIO, or another compatible service. SeaweedFS has an automated installer (`npm run install:s3`); see [SeaweedFS setup](SEAWEEDFS_SETUP.md) or [MinIO setup](MINIO_SETUP.md).
 - **Python 3.x** - Optional, for utility scripts and data analysis
 
 ## Project Structure
@@ -146,15 +146,17 @@ git clone https://github.com/christopherwhull/airsquawk.git
 cd airsquawk
 ```
 
-2. Install the runtimes and the S3 server (automated, no admin rights needed):
+2. Install the runtimes and choose an S3-compatible server:
 ```bash
 # Node.js LTS (skip if node >= 14 is already installed)
 python tools/install-nodejs.py
 
-# SeaweedFS S3-compatible object store (binary download, credentials,
-# auto-start service, bucket creation, health check) - see SEAWEEDFS_SETUP.md
+# Optional: install SeaweedFS if you are not using an existing S3 server.
+# See SEAWEEDFS_SETUP.md for platform-specific service requirements.
 python tools/install-s3-server.py
 ```
+
+You can use an existing MinIO server instead; see [MinIO setup](MINIO_SETUP.md).
 
 3. Install dependencies:
 ```bash
@@ -166,14 +168,14 @@ npm install
 npm run download:opensky
 ```
 
-5. No receiver? Start the PiAware simulator (dump1090-fa-compatible). It flies airline
-   and light-aircraft traffic between real US and Canadian airports, with airline
-   callsigns, published routes and procedures, and ATC sequencing. It reports every
-   aircraft it simulates, with no receiver range limit:
+5. No receiver? Start the PiAware simulator. It provides a subset of the dump1090-fa
+   JSON interface and simulates airline and light-aircraft traffic, including
+   international routes and simplified ATC sequencing. It reports every simulated
+   aircraft, with no receiver range limit:
 ```bash
 npm run start:piaware-sim
-# then point the dashboard at it:
-#   PIAWARE_URL=http://localhost:8080/data/aircraft.json
+# Set dataSource.piAwareUrl in config.json to:
+#   http://localhost:8080/data/aircraft.json
 ```
    What it simulates:
    - **Light aircraft (VFR, squawk 1200)** fly 70–160 nm trips at 95–125 kt. Each
@@ -211,7 +213,8 @@ npm run start:piaware-sim
 
    The sim is a simplification built to exercise the dashboard, not a model of real
    ATC. [docs/SIM_VS_NAS.md](docs/SIM_VS_NAS.md) lists how it differs from real
-   airspace operations.
+   airspace operations and documents its PiAware compatibility, limitations and
+   simulator-only extensions. It is not a full PiAware replacement.
 
    Options (`python tools/piaware-simulator.py --help`):
 
@@ -266,25 +269,8 @@ python tools/build-airways-db.py
 
 7. Configure settings — recommended
 
-There are two ways to configure the application: by editing `config.json` directly (dev), or by using environment variables (recommended for production and scripts).
-
-The project loads `config.json` and then overrides values using environment variables via `process.env` (if defined). The most common configuration options are listed below — they map to the keys in `config.json`.
-
-Common environment variables and their mapping to `config.js`:
-- `PORT` -> `server.port` (default: 3002)
-- `LOG_FILE` -> `server.logFile` (default: runtime/server.log)
-- `PIAWARE_URL` -> `dataSource.piAwareUrl` (default: http://192.168.0.161:8080/data/aircraft.json)
-- `S3_ENDPOINT` -> `s3.endpoint` (default: http://localhost:9000)
-- `S3_REGION` -> `s3.region` (default: us-east-1)
-- `S3_ACCESS_KEY` -> `s3.credentials.accessKeyId` (default: minioadmin)
-- `S3_SECRET_KEY` -> `s3.credentials.secretAccessKey` (default: minioadmin123)
-- `READ_BUCKET` -> `buckets.readBucket` (default: aircraft-data)
-- `WRITE_BUCKET` -> `buckets.writeBucket` (default: aircraft-data-new)
-- `READ_PREFIX` -> not directly used; use `buckets.s3Prefix` or set prefix on `buckets.s3Prefix` in `config.json`
-
-For a full list of supported environment variables and config keys, see `CONFIGURATION.md`.
-
-Create a `config.json` file from the example template:
+The Node server reads its settings from `config.json`. Create it from the
+example template:
 
 ```bash
 cp config.example.json config.json
@@ -301,34 +287,9 @@ node tools/export-config-json.js
 node tools/generate-config-example.js
 ```
 
-Example `.env` file (Linux/Mac/Windows WSL):
-```bash
-PORT=3002
-PIAWARE_URL=http://piaware.local:8080/data/aircraft.json
-S3_ENDPOINT=http://localhost:9000
-S3_REGION=us-east-1
-S3_ACCESS_KEY=minioadmin
-S3_SECRET_KEY=minioadmin123
-READ_BUCKET=aircraft-data
-WRITE_BUCKET=aircraft-data-new
-LOG_LEVEL=info
-```
-
-Windows PowerShell example to set up environment variables for a session:
-```powershell
-$env:PORT=3002
-$env:PIAWARE_URL='http://piaware.local:8080/data/aircraft.json'
-$env:S3_ENDPOINT='http://localhost:9000'
-$env:S3_ACCESS_KEY='minioadmin'
-$env:S3_SECRET_KEY='minioadmin123'
-node server.js
-```
-
 Notes:
-- Environment variables take precedence over `config.json`.
-- For development you may edit `config.json` and then restart the server; changes typically require a restart.
- - `config.js` is deprecated. `config.json` is now the canonical source of configuration: prefer `config.json` or environment variables.
-- Never commit production secrets to the repository (`config.json` or a `.env` file) — use secure brokers or CI environment variable injection for production deployments.
+- Restart the server after changing `config.json`.
+- Never commit production secrets to the repository.
 
 4. Start the server:
 
@@ -375,23 +336,13 @@ python tools/config_helper.py
 Or edit `config.json` directly to customize:
 
 - **Data Source**: PiAware server URL
-- **S3 Storage**: MinIO/S3 endpoint and credentials
+- **S3 Storage**: SeaweedFS, MinIO, or another S3-compatible endpoint and credentials
 - **Server Port**: Default 3002
 - **Buckets**: Read (historical) and write (current) bucket names
 - **Update Intervals**: Data fetch and cache refresh rates
 - **UI Settings**: Time ranges, graph settings, reception parameters
 
-### Environment Variables
-
-Override any setting using environment variables:
-```bash
-export S3_ACCESS_KEY=your_key
-export S3_SECRET_KEY=your_secret
-export PIAWARE_URL=http://your-piaware:8080/data/aircraft.json
-node server.js
-```
-
-See [CONFIGURATION.md](CONFIGURATION.md) for complete configuration documentation.
+The Node server reads these settings from `config.json`; changes require a restart.
 
 ## PiAware Setup
 
@@ -400,26 +351,18 @@ Ensure your PiAware server is:
 2. Providing ADS-B data via the JSON API
 3. Default URL: `http://piaware.local:8080/data/aircraft.json`
 
-## MinIO S3 Storage Setup
+## S3 Storage Setup
 
-MinIO is required for data persistence. Follow [MINIO_SETUP.md](MINIO_SETUP.md) for:
-- **Quick Start**: Docker installation (recommended)
-- **Platform-Specific**: Windows, Linux, macOS standalone installations
-- **Production**: Systemd service setup for Linux
-- **Configuration**: Bucket creation (or let the apps auto-create them)
+Use either [SeaweedFS](SEAWEEDFS_SETUP.md) or [MinIO](MINIO_SETUP.md) as the
+S3-compatible object storage server. The SeaweedFS installer is provided for
+new installations; existing MinIO deployments can also be used. Review the
+MinIO guide's distribution and licensing notes before installing it.
 
-**Quick Docker Start:**
-```bash
-docker run -d -p 9000:9000 -p 9001:9001 \
-  -e MINIO_ROOT_USER=minioadmin \
-  -e MINIO_ROOT_PASSWORD=minioadmin123 \
-  -v minio_data:/data \
-  minio/minio:latest server /data --console-address ":9001"
-```
-
-Access console at: `http://localhost:9001`
-
-**Note:** Buckets are automatically created by the Node server and aircraft tracker on startup, so you may not need to manually create them.
+Set `s3.endpoint`, `s3.region`, and `s3.credentials` in `config.json` for
+the chosen server, and set `buckets.readBucket` and `buckets.writeBucket` to
+the desired bucket names. Both servers typically use port 9000, so configure
+different ports if running them on the same host. The Node server and aircraft
+tracker can create their buckets on startup.
 
 ## Usage
 
@@ -703,6 +646,9 @@ aircraft-data/ (read bucket - historical data)
     └── piaware_aircraft_log_*.json    # Historical position records
 ```
 
+For an optional preview-first, 31-day cleanup of minute logs, see
+[aircraft log retention](SEAWEEDFS_SETUP.md#optional-aircraft-log-retention).
+
 ### Media Packs
 
 **Media packs** are compressed ZIP archives containing all the visual and reference data needed for the AirSquawk system. They serve as complete, self-contained data packages for distribution and deployment.
@@ -851,7 +797,8 @@ Christopher Hull
 
 - [CHANGELOG.md](CHANGELOG.md) - Version history and release notes
 - [CONFIGURATION.md](CONFIGURATION.md) - Detailed configuration guide
-- [MINIO_SETUP.md](MINIO_SETUP.md) - MinIO S3 storage installation for all platforms
+- [SEAWEEDFS_SETUP.md](SEAWEEDFS_SETUP.md) - SeaweedFS installation and aircraft log retention
+- [MINIO_SETUP.md](MINIO_SETUP.md) - MinIO setup and distribution notes
 - [LINUX_SETUP.md](LINUX_SETUP.md) - Linux/Mac installation and systemd setup
 - [AIRCRAFT_TRACKER.md](AIRCRAFT_TRACKER.md) - Python tracker script documentation
 - [CROSSPLATFORM_SUMMARY.md](CROSSPLATFORM_SUMMARY.md) - Cross-platform implementation details

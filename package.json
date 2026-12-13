@@ -46,6 +46,7 @@
     "restore-buckets": "node tools/backup-buckets.js restore",
     "clean-backups": "node tools/backup-buckets.js clean",
     "backup-status": "node tools/backup-buckets.js status",
+    "retention:aircraft-logs": "node tools/retain-aircraft-logs.js",
     "enable-git-hooks": "git config core.hooksPath .githooks"
   },
   "devNotes": {

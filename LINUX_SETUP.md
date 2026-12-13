@@ -6,7 +6,7 @@ This guide covers installation and setup of the Aircraft Dashboard on Linux syst
 
 - **Node.js** 14+ (check: `node --version`)
 - **npm** (usually comes with Node.js)
-- **MinIO/S3** running and accessible
+- **S3-compatible storage**, such as SeaweedFS or MinIO, running and accessible
 - **PiAware** running on your network
 
 ### Install Node.js on Linux

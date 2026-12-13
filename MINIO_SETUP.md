@@ -1,10 +1,10 @@
-# MinIO S3 Storage - Installation & Setup Guide (DEPRECATED)
+# MinIO S3 Storage - Installation & Setup Guide
 
-> ⚠️ **Deprecated:** MinIO discontinued community binary downloads in late 2025. All binaries now served from dl.minio.io — including re-published archive releases of old tags — are the commercial AIStor edition, which terminates on startup without a paid license (`FATAL Unable to validate license`). **This project now uses SeaweedFS instead; see [SEAWEEDFS_SETUP.md](SEAWEEDFS_SETUP.md)** (`npm run install:s3`).
+> **Distribution notice:** MinIO discontinued community binary downloads in late 2025. Binaries now served from dl.minio.io — including re-published archive releases of old tags — are the commercial AIStor edition, which requires a license. Existing compatible MinIO servers can still be used with AirSquawk. Alternatively, the included installer sets up [SeaweedFS](SEAWEEDFS_SETUP.md) (`npm run install:s3`).
 >
 > This guide is kept for reference. The only MinIO route that still works without a license is a **Docker image of a pre-October-2025 community tag** (e.g. `quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z`); the standalone binary instructions below no longer yield a working server.
 
-MinIO is an S3-compatible object storage server previously used by the Aircraft Dashboard for data persistence. This guide covers installation across all platforms.
+MinIO is an S3-compatible object storage server that can be used by AirSquawk for data persistence. Configure its endpoint, region, credentials, and bucket names in `config.json`. The installation examples below are historical; check the distribution and licensing notice above before using them.
 
 ## Quick Start (Docker - Recommended)
 
@@ -425,25 +425,19 @@ mc admin user passwd myminio minioadmin
 
 Edit `config.json`:
 
-```javascript
+```json5
 s3: {
-    endpoint: process.env.S3_ENDPOINT || 'http://localhost:9000',
-    region: process.env.S3_REGION || 'us-east-1',
+    endpoint: 'http://localhost:9000',
+    region: 'us-east-1',
     credentials: {
-        accessKeyId: process.env.S3_ACCESS_KEY || 'minioadmin',
-        secretAccessKey: process.env.S3_SECRET_KEY || 'minioadmin123',
+        accessKeyId: '<your access key>',
+        secretAccessKey: '<your secret key>',
     },
-    forcePathStyle: true, // Required for MinIO
+    forcePathStyle: true,
 },
 ```
 
-Or use environment variables:
-
-```bash
-export S3_ENDPOINT=http://localhost:9000
-export S3_ACCESS_KEY=minioadmin
-export S3_SECRET_KEY=minioadmin123
-```
+Set `buckets.readBucket` and `buckets.writeBucket` to the desired bucket names.
 
 ### Verify Connection
 

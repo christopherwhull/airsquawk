@@ -12,6 +12,62 @@ training or operational analysis.**
 The sim's own rules are in [SIM_ATC.md](SIM_ATC.md). The values below come from the
 constants in `tools/piaware-simulator.py`.
 
+## PiAware and dump1090-fa compatibility
+
+**The simulator does not implement all PiAware features.** It supplies a subset of
+the dump1090-fa JSON interface for AirSquawk testing; it is not an ADS-B receiver,
+decoder or complete PiAware installation. PiAware includes receiver hardware and
+software, FlightAware sharing, SkyAware and MLAT participation. See FlightAware's
+[PiAware overview](https://www.flightaware.com/adsb/piaware/) and
+[dump1090 JSON format](https://github.com/flightaware/dump1090/blob/master/README-json.md).
+
+| Capability | Simulator behavior |
+|---|---|
+| `/data/aircraft.json` | Provides `now`, `messages`, and an `aircraft` array with common fields including hex, callsign, position, altitude, speed, track, squawk and RSSI. It is a subset, not a complete implementation of the documented aircraft fields or their receiver semantics. |
+| `/data/receiver.json` | Supplies version, refresh, the number of available history snapshots, latitude and longitude. The reported version identifies the simulator, not an installed dump1090 version. |
+| History snapshots | `/data/history_N.json` contains an earlier aircraft feed. Snapshots are kept in memory every 30 wall-clock seconds, up to 120; indices rotate, so sort by `now` rather than index. History starts empty after a simulator restart. |
+| Receiver statistics | No `/data/stats.json` endpoint. Receiver signal, message decoding, CPU and adaptive-gain statistics are not provided. |
+| Radio reception and data quality | No SDR, ADS-B/Mode S decoding, antenna, terrain masking, signal loss or receiver range filter. All simulated flights are reported; RSSI and age fields are generated values, not measurements. Message counts are simulated, and integrity fields are fixed values. |
+| MLAT and TIS-B | No MLAT participation or TIS-B reception; aircraft output contains empty `mlat` and `tisb` arrays. |
+| Other interfaces | No dump1090 raw/Beast/BaseStation network feeds or FlightAware data upload. `/db/` aircraft-database requests return 404. The simulator's tracker page is not SkyAware. |
+
+Real receiver JSON fields are optional when data is unavailable; consumers should
+not assume every real aircraft has position or all fields emitted by the simulator.
+The simulator may use real aircraft identifiers from the local database, but its
+positions, flights and emergencies are synthetic.
+
+### Simulator-only extensions
+
+These are AirSquawk simulation interfaces, not standard dump1090-fa JSON:
+
+- `/data/aircraft.json` adds `sim_now` and `sim_speed`; `now` remains wall-clock
+  time even when `--speed` accelerates the simulation.
+- `/data/flightplans.json`, `/data/flightplan/<hex>`, `/data/flightplan/reg/<registration>`
+  and `/data/aircraft/<hex>` expose simulated aircraft and flight plans.
+- `/data/airports`, `/data/airport/<icao>/load`, `/data/ils`, `/data/runways/<icao>`,
+  `/data/spacing`, `/data/speeds`, `/data/events` and `/data/incidents` expose
+  simulated operations and events.
+- POST controls insert flights, change squawks, divert or vector flights, and
+  adjust runway configuration, spacing and speeds. The simulator also saves and
+  restores its own state. These controls do not operate real aircraft or PiAware.
+
+`npm run start:piaware-sim` starts `tools/piaware-simulator.py`; it is intended
+for dashboard testing, not as a drop-in replacement for every PiAware client.
+Random traffic and restored state mean runs are not necessarily identical.
+
+### Possible extensions
+
+These are ideas, not implemented features:
+
+1. Add configurable reception range, signal loss and missing-position scenarios
+   to exercise reception and resilience features more realistically.
+2. Provide synthetic receiver statistics, clearly labeled as simulated, for
+   clients that depend on the dump1090 statistics endpoint.
+3. Support seeded scenarios or replay of appropriately sourced receiver snapshots
+   for reproducible integration tests.
+4. Add raw network-feed compatibility only if a client needs it; JSON support alone
+   cannot test decoders or FlightAware network integration.
+
 ## At a glance
 
 | Area | Real NAS | Simulator |
@@ -50,7 +106,7 @@ early arrival to 160 kt and, if that isn't enough, puts it in a right-hand,
 standard-rate orbit at 210 kt wherever it is (never within 15 nm of the airport).
 Holders are released first in, first out, and no hold lasts more than 15 minutes, even
 if the runway still has no room. With every runway closed, arrivals hold at 3,000 ft
-above the airport until one reopens; there are no diversions.
+above the airport until one reopens; diversions can be commanded manually.
 
 **Landing too close behind another aircraft is allowed.** A landing 30–89 s behind the
 previous one on the same runway still lands and logs a `separation` incident; only
@@ -124,12 +180,12 @@ The emitter category (A3–A5) is picked at random and does not change performan
 - **No airspace classes.** There is no Class B, C or D, no TFRs, no restricted or
   military areas, and no special use airspace. VFR aircraft fly through busy terminal
   areas without clearances, and IFR arrivals don't avoid them.
-- **Only airliners and light aircraft.** No military, cargo patterns, business jets,
-  helicopters, gliders, balloons, drones, or oceanic and international traffic outside
-  the airports in the sim.
-- **Squawk codes** are discrete for every IFR flight and reserved codes are never
-  assigned, which matches real practice. This simulator does not generate emergencies
-  (7500, 7600, 7700): the `emergency` field is always `none`.
+- **Traffic types and coverage.** The model focuses on airline and light-aircraft
+  traffic and the airports in its data. It includes international and transatlantic
+  routes, but does not model the full diversity of real aircraft and operations.
+- **Squawk codes** are discrete for ordinary IFR assignments, with reserved codes
+  excluded. The sim periodically assigns 7500, 7600 or 7700 to an eligible IFR
+  flight for a simulated minute; these are synthetic events, not real emergencies.
 - **Callsigns and pairs.** Airline prefixes and the airports each airline serves come
   from the airline network data, but flight numbers are random and do not match real
   schedules. The same callsign can mean different flights on different days.
@@ -155,7 +211,7 @@ The emitter category (A3–A5) is picked at random and does not change performan
 - Exercising the dashboard, APIs and pages with realistic-looking, high-volume traffic.
 - Seeing how a set of simple rules (fixed slots, holding, departure gaps) behaves under
   load, for example closing runways or flooding an airport.
-- Repeatable stress tests, faster than real time with `--speed`.
+- Configurable stress tests, faster than real time with `--speed`.
 
 It is **not** a model of NAS capacity, delays, controller procedures or safety, and its
 procedures, routes and figures should not be quoted as if they were.
