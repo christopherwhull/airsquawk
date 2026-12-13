@@ -87,6 +87,7 @@
   <div class="brand">✈ AirSquawk <span>Guide</span></div>
   <nav>
     <a href="#start">Start</a>
+    <a href="#sources">Live data</a>
     <a href="#dashboard">Dashboard</a>
     <a href="#heatmap">Heatmap</a>
     <a href="#tracker">Tracker</a>
@@ -103,14 +104,15 @@
 <div class="wrap">
 <section class="hero">
   <h1>AirSquawk <small>v3.5.0</small></h1>
-  <p>A live aircraft dashboard for PiAware/ADS-B data, with a built-in air traffic simulator: arrivals, departures,
-     holding, go-arounds, international routes on the North Atlantic Tracks, and diverts. This guide walks through every
-     page with screenshots.</p>
+  <p>A live aircraft dashboard for PiAware/ADS-B, adsb.lol or FAA SWIM FDPS data, with a built-in air traffic simulator:
+     arrivals, departures, holding, go-arounds, international routes on the North Atlantic Tracks, and diverts. This guide
+     walks through every page with screenshots.</p>
   <div class="warn">⚠ The screenshots show <b>simulated data</b>. Every aircraft, flight and identifier is computer-generated
-     and does not represent real traffic.</div>
+     and does not represent real traffic. With a live source the pages hide their SIMULATED DATA banner.</div>
 </section>
 
 <div class="cards">
+  <a class="card" href="#sources"><b>Live data</b><span>PiAware receiver, adsb.lol or FAA FDPS with flight plans and CIFP routes.</span></a>
   <a class="card" href="#dashboard"><b>Dashboard</b><span>Live aircraft, airlines, flights, positions and reception statistics.</span></a>
   <a class="card" href="#heatmap"><b>Heatmap v2</b><span>Streaming traffic density with live aircraft, trails and ILS feathers.</span></a>
   <a class="card" href="#tracker"><b>Aircraft Tracker</b><span>One aircraft: telemetry, route, SID and STAR fixes on aviation charts.</span></a>
@@ -128,7 +130,7 @@
 npm start                                   # dashboard on http://localhost:3002
 
 python tools/piaware-simulator.py --port 8080 --vfr-per-minute 10 --ifr-per-minute 10 --max-flights 50</code></pre>
-<p>The dashboard and heatmap v2 have a <b>☰ Pages</b> menu (or <code>Alt+P</code>) to move between pages. Every aircraft hex code and
+<p>The dashboard and heatmap v2 have a <b>☰ Pages</b> menu (or <code>Alt+P</code>) to move between pages; it is on every page. Every aircraft hex code and
   callsign is a link that opens the <a href="#tracker">tracker</a> on that aircraft.</p>
 
 <table>
@@ -143,6 +145,28 @@ python tools/piaware-simulator.py --port 8080 --vfr-per-minute 10 --ifr-per-minu
   <tr><td>Insert Flights</td><td><code>/insert-flights</code></td><td>Add arrivals or departures to the simulator</td></tr>
   <tr><td>Divert</td><td><code>/divert?hex=…&amp;dst=…</code></td><td>Send an airborne flight to another airport</td></tr>
 </table>
+
+<!-- ───────────────────────────── Live data ───────────────────────────── -->
+<h2 id="sources">Live data sources</h2>
+<h3>Simulator, receiver, adsb.lol or FAA FDPS</h3>
+<p class="lead">The dashboard reads one live source, set with <code>npm run configure:data-source</code>; restart the
+  server to apply it.</p>
+<pre><code>npm run configure:data-source -- piaware --url http://localhost:8080/data/aircraft.json
+npm run configure:data-source -- adsblol --lat 41.6 --lon -86.7 --radius-nm 250
+npm run configure:data-source -- fdps --lat 41.6 --lon -86.7 --radius-nm 0     # 0: the whole FDPS feed</code></pre>
+<ul>
+  <li><b>FAA FDPS</b> (SWIM flight data): the server starts the FDPS relay (<code>FDPS_ENABLED=true</code>, credentials
+    in <code>.env</code>), which merges every flight message into callsigns, flight plans and positions. The whole feed
+    is about 500 aircraft at a time.</li>
+  <li><b>Squawks</b> from FDPS are the codes ATC assigned in flight plan messages; position reports carry none. In FDPS
+    mode the Squawk page shows live code changes only, since the server started.</li>
+  <li><b>Routes</b>: FDPS route text is expanded into SID, en-route and STAR waypoints with the FAA CIFP, so the tracker
+    and flight plan lookup draw the route and show the next fix. Download the current cycle from the
+    <a href="https://www.faa.gov/air_traffic/flight_info/aeronav/digital_products/cifp/">FAA CIFP page</a> and save it in
+    <code>tools/</code> as <code>CIFP_YYMMDD.zip</code>; a newer cycle takes over on its effective date. The CIFP covers
+    the US only, so legs abroad are drawn straight.</li>
+  <li><b>Banner</b>: pages show SIMULATED DATA only when the source is the simulator (<code>GET /api/data-source</code>).</li>
+</ul>
 
 <!-- ───────────────────────────── Dashboard ───────────────────────────── -->
 <h2 id="dashboard">Dashboard</h2>
@@ -316,6 +340,9 @@ KORD CFBKC CESNA ALBNG NORAK FANES HRDNG ROSII JOGUR RJTT</code></pre>
   <tr><td><span class="pill post">POST</span> <code>/api/sim/divert/:hex</code></td><td>Divert a flight</td></tr>
   <tr><td><span class="pill post">POST</span> <code>/api/sim/flights</code></td><td>Insert flights</td></tr>
   <tr><td><span class="pill get">GET</span> <code>/api/incidents</code></td><td>Go-arounds, separation losses, diverts</td></tr>
+  <tr><td><span class="pill get">GET</span> <code>/api/data-source</code></td><td>The live source and whether it is simulated</td></tr>
+  <tr><td><span class="pill get">GET</span> <code>/api/fdps/flights/:identifier</code></td><td>FAA FDPS flight plans by callsign, tail, hex or GUFI</td></tr>
+  <tr><td><span class="pill get">GET</span> <code>/api/fdps/track/:identifier</code></td><td>An FDPS flight's recent positions</td></tr>
   <tr><td><span class="pill get">GET</span> <code>/api/airport/:icao</code></td><td>Airport name</td></tr>
 </table>
 <p>Full reference: <a href="https://github.com/christopherwhull/airsquawk/blob/main/API_DOCUMENTATION.md">API_DOCUMENTATION.md</a>.
