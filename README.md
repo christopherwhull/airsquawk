@@ -747,6 +747,13 @@ If you prefer a different location, set the corresponding environment variables 
 
 ## Version History
 
+### v4.0.0 (2026-12-13)
+- **FAA SWIM FDPS live source**: real US traffic with callsigns, flight plans and ATC-assigned squawks; whole feed or a radius
+- **CIFP route expansion**: filed NAS routes drawn as SID, en-route, lat/long and STAR waypoints with next fix and ETAs
+- **Calculated flight phase** for FDPS (climb, cruise, descend, approach) from altitude, vertical rate and route
+- **Tracker enrichment**: full airport names and aircraft type, model and registration in the Aircraft box
+- **Live-only squawk page** in FDPS mode; SIMULATED DATA banner shown only for the simulator; Alt+P menu on every page
+
 ### v3.5.0 (2026-12-12)
 - **Dedicated dashboard pages** for Live, Airlines, Flights, Positions, Squawk, Reception and Cache Status
 - **Reception redesign** with presets/custom ranges, bearing and altitude charts, visible 3D altitude and coverage statistics

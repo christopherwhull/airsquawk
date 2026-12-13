@@ -1,6 +1,6 @@
 {
   "name": "airsquawk",
-  "version": "3.5.0",
+  "version": "4.0.0",
   "description": "Aircraft Dashboard: turns ADS-B data from a PiAware receiver, the adsb.lol API or the bundled PiAware simulator into live maps, heatmaps and flight analytics.",
   "hints": {
     "overview": [

@@ -103,7 +103,7 @@
 
 <div class="wrap">
 <section class="hero">
-  <h1>AirSquawk <small>v3.5.0</small></h1>
+  <h1>AirSquawk <small>v4.0.0</small></h1>
   <p>A live aircraft dashboard for PiAware/ADS-B, adsb.lol or FAA SWIM FDPS data, with a built-in air traffic simulator:
      arrivals, departures, holding, go-arounds, international routes on the North Atlantic Tracks, and diverts. This guide
      walks through every page with screenshots.</p>
@@ -166,7 +166,16 @@ npm run configure:data-source -- fdps --lat 41.6 --lon -86.7 --radius-nm 0     #
     <code>tools/</code> as <code>CIFP_YYMMDD.zip</code>; a newer cycle takes over on its effective date. The CIFP covers
     the US only, so legs abroad are drawn straight.</li>
   <li><b>Banner</b>: pages show SIMULATED DATA only when the source is the simulator (<code>GET /api/data-source</code>).</li>
+  <li><b>Phase</b>: FDPS sends none, so climb, cruise, descend and approach are calculated from altitude, vertical rate
+    between position reports, the assigned altitude and the distance to the destination.</li>
 </ul>
+
+<figure><a href="img/tracker-fdps-sia7445.png"><img src="img/tracker-fdps-sia7445.png" alt="Aircraft tracker on FDPS flight SIA7445" loading="lazy"></a>
+  <figcaption>Tracker on live FAA FDPS data: SIA7445, a Singapore Airlines Cargo Boeing 777 freighter (type code B77L) on an international freight
+    flight from Cincinnati (KCVG) to Nagoya (RJGG), cruising
+    at its assigned FL320. The route is expanded from the filed NAS route: US fixes from the CIFP, then filed
+    latitude/longitude waypoints across Canada and the North Pacific (5430N/12000W to 5800N/15000W, drawn and timed
+    like any fix), then the Alaskan and Pacific fixes up to where US coverage ends. Squawk 6612 is the ATC-assigned code.</figcaption></figure>
 
 <!-- ───────────────────────────── Dashboard ───────────────────────────── -->
 <h2 id="dashboard">Dashboard</h2>
@@ -348,7 +357,7 @@ KORD CFBKC CESNA ALBNG NORAK FANES HRDNG ROSII JOGUR RJTT</code></pre>
 <p>Full reference: <a href="https://github.com/christopherwhull/airsquawk/blob/main/API_DOCUMENTATION.md">API_DOCUMENTATION.md</a>.
   Changes by version: <a href="https://github.com/christopherwhull/airsquawk/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
 
-<footer>AirSquawk 3.5.0 · screenshots of simulated data, December 2026 ·
+<footer>AirSquawk 4.0.0 · screenshots of simulated data (and one of live FAA FDPS data), December 2026 ·
   <a href="https://github.com/christopherwhull/airsquawk">github.com/christopherwhull/airsquawk</a></footer>
 </div>
 

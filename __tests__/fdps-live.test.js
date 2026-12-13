@@ -1,7 +1,9 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { fdpsHex, toAircraft, toSimFlightPlan, findByHex, findByIdentifier, createFdpsLiveSource } = require('../lib/fdps-live');
+const {
+    fdpsHex, fdpsPhase, createVerticalRates, toAircraft, toSimFlightPlan, findByHex, findByIdentifier, createFdpsLiveSource,
+} = require('../lib/fdps-live');
 const { fixtureNavDb } = require('./helpers/cifp-fixture');
 
 const NOW = Date.parse('2026-12-13T06:10:00Z');
@@ -43,6 +45,64 @@ describe('fdpsHex', () => {
     });
 });
 
+describe('calculated flight phase', () => {
+    const airborne = { status: 'ACTIVE', departureTime: { actual: ago(1800) }, assignedAltitudeFt: 35000 };
+
+    test('flight states from the status and runway times', () => {
+        expect(fdpsPhase({ status: 'CANCELLED' })).toBe('cancelled');
+        expect(fdpsPhase({ status: 'COMPLETED', altitudeFt: 0 })).toBe('landed');
+        expect(fdpsPhase({ status: 'ACTIVE', arrivalTime: { actual: ago(60) } })).toBe('landed');
+        expect(fdpsPhase({ status: 'DROPPED', altitudeFt: 30000 })).toBe('dropped');
+        expect(fdpsPhase({ status: 'PROPOSED' })).toBe('proposed');
+        expect(fdpsPhase({ status: 'ACTIVE', departureTime: { estimated: ago(-600) } })).toBe('proposed');
+        expect(fdpsPhase({})).toBeNull();
+    });
+
+    test('airborne: climb, cruise, descend and approach', () => {
+        expect(fdpsPhase({ ...airborne, altitudeFt: 20000, verticalRateFpm: 2000 })).toBe('climb');
+        expect(fdpsPhase({ ...airborne, altitudeFt: 34500, verticalRateFpm: 0 })).toBe('cruise');
+        expect(fdpsPhase({ ...airborne, altitudeFt: 35000 })).toBe('cruise');
+        expect(fdpsPhase({ ...airborne, altitudeFt: 30000, verticalRateFpm: -1800, distToDestNm: 300 })).toBe('descend');
+        expect(fdpsPhase({ ...airborne, altitudeFt: 4000, verticalRateFpm: -700, distToDestNm: 20 })).toBe('approach');
+        // Level below the filed altitude: held there
+        expect(fdpsPhase({ ...airborne, altitudeFt: 24000, verticalRateFpm: 100 })).toBe('cruise');
+        // No rate yet: below the target level, by distance to the destination
+        expect(fdpsPhase({ ...airborne, altitudeFt: 15000, distToDestNm: 500 })).toBe('climb');
+        expect(fdpsPhase({ ...airborne, altitudeFt: 15000, distToDestNm: 120 })).toBe('descend');
+        expect(fdpsPhase({ status: 'ACTIVE', altitudeFt: 9000, requestedAltitudeFt: 9000 })).toBe('cruise');
+    });
+
+    test('vertical rate from successive position reports', () => {
+        const rates = createVerticalRates();
+        const at = (s, alt) => ({ time: ago(s), altitudeFt: alt });
+        expect(rates.rateFpm('f1', at(60, 10000))).toBeNull();
+        expect(rates.rateFpm('f1', at(30, 11000))).toBe(2000);
+        expect(rates.rateFpm('f1', at(30, 11000))).toBe(2000);   // same report again
+        expect(rates.rateFpm('f1', at(0, 11000))).toBe(0);
+        expect(rates.rateFpm('f2', at(600, 5000))).toBeNull();
+        expect(rates.rateFpm('f2', at(0, 9000))).toBeNull();     // reports too far apart
+        rates.prune(new Set(['f2']));
+        expect(rates.rateFpm('f1', at(-30, 12000))).toBeNull();  // forgotten
+    });
+
+    test('toAircraft adds baro_rate and the phase, with the CIFP destination distance', () => {
+        const rates = createVerticalRates();
+        const flight = { ...records[0], arrival: 'KBBB', assignedAltitudeFt: 35000,
+            position: { ...records[0].position, lat: 42.9, lon: -85.1, altitudeFt: 6000, time: ago(40) } };
+        toAircraft([flight], { maxAgeSec: 60 }, NOW, { rates, navdb: fixtureNavDb() });
+        const later = { ...flight, position: { ...flight.position, altitudeFt: 5000, time: ago(10) } };
+        const [ac] = toAircraft([later], { maxAgeSec: 60 }, NOW, { rates, navdb: fixtureNavDb() });
+        expect(ac).toMatchObject({ baro_rate: -2000, phase: 'approach' });
+    });
+
+    test('toSimFlightPlan takes the vertical rate it is given', () => {
+        const record = { ...records[0], position: { ...records[0].position, altitudeFt: 20000 } };
+        expect(toSimFlightPlan(record, { verticalRateFpm: 2500 }).phase).toBe('climb');
+        expect(toSimFlightPlan(record, { verticalRateFpm: -2500 }).phase).toBe('descend');
+        expect(toSimFlightPlan({ ...records[0], status: 'PROPOSED', position: undefined }).phase).toBe('proposed');
+    });
+});
+
 describe('toAircraft', () => {
     test('returns fresh positions in aircraft.json form', () => {
         const aircraft = toAircraft(records, { maxAgeSec: 60 }, NOW);
@@ -50,7 +110,7 @@ describe('toAircraft', () => {
         expect(aircraft.map(a => a.flight)).toEqual(['SWA1', 'AAY4752', 'AAL1147']);
         expect(aircraft[1]).toEqual({
             hex: 'a2ec1e', type: 'fdps', flight: 'AAY4752', lat: 39.57, lon: -88.06,
-            alt_baro: 33000, gs: 493, track: 121, squawk: '4521', r: 'N123NV', t: 'A320',
+            alt_baro: 33000, gs: 493, track: 121, phase: 'cruise', squawk: '4521', r: 'N123NV', t: 'A320',
             seen: 7, seen_pos: 7,
             fdps: { gufi: records[0].gufi, departure: 'KBTM', arrival: 'KSDF', status: 'ACTIVE', centre: 'ZID' },
         });
@@ -72,7 +132,7 @@ describe('flight plans for the dashboard', () => {
     test('toSimFlightPlan uses simulator field names', () => {
         expect(toSimFlightPlan(records[0])).toMatchObject({
             hex: 'a2ec1e', flight: 'AAY4752', dep: 'KBTM', dst: 'KSDF', route: 'KBTM..KSDF',
-            target_alt: 33000, requested_alt: 35000, phase: 'active', status: 'ACTIVE', aircraft_type: 'A320', source: 'fdps',
+            target_alt: 33000, requested_alt: 35000, phase: 'cruise', status: 'ACTIVE', aircraft_type: 'A320', source: 'fdps',
         });
         expect(toSimFlightPlan(records[0]).waypoints).toBeUndefined();
     });

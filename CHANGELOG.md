@@ -2,9 +2,12 @@
 
 All notable changes to the Aircraft Dashboard project will be documented in this file.
 
-## [Unreleased]
+## [4.0.0] - 2026-12-13
 
 ### Added
+- Calculated flight phase for FDPS aircraft and flight plans (climb, cruise, descend, approach, landed, proposed, dropped, cancelled) from altitude, vertical rate between position reports (`baro_rate`), assigned altitude and CIFP destination distance.
+- Aircraft tracker: full departure and destination airport names, and an aircraft type line (type code, model, registration).
+- Guide: live data section with a tracker screenshot of FDPS flight SIA7445 and its filed lat/long waypoints.
 - FAA SWIM FDPS as a live data source (`dataSource.provider: 'fdps'`): `tools/fdps-relay.js` merges FIXM flight messages per GUFI into `runtime/fdps-flightplans.json`, and the dashboard shows FDPS positions within `fdpsRadiusNm` (0 for the whole feed) with callsigns, flight plans and ATC-assigned squawks. `npm run configure:data-source` switches between piaware, adsblol and fdps.
 - FDPS flight plan routes expanded into SID, en-route and STAR waypoints with the FAA CIFP (`lib/nas-navdb.js`, `lib/nas-route.js`, `npm run navdb:build`), plus `next_fix` and the aircraft's last FDPS position. The CIFP zip is downloaded by hand into `tools/` and stays local.
 - `GET /api/data-source` (`provider`, `simulated`); every page hides the SIMULATED DATA banner when the source is live traffic.

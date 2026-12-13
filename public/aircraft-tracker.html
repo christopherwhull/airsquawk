@@ -256,6 +256,7 @@
         <div class="panel-title"><span id="status-dot" class="dot-idle"></span>Aircraft</div>
         <div id="flight-id">—</div>
         <div id="route-line" style="font-size:12px;color:#6080a0;margin-top:2px;">No aircraft selected</div>
+        <div id="ac-type-line" style="font-size:12px;color:#8aa4c0;margin-top:2px;display:none"></div>
         <div class="phase-row">
           <div id="phase-badge" class="ph-cruise" style="display:none"></div>
           <div id="type-badge" style="display:none"></div>
@@ -1102,12 +1103,17 @@ function updatePhase(fp) {
     approach: ['ph-approach','Approach'],
     go_around: ['ph-go_around','Go Around'],
     landed:   ['ph-landed',  'Landed'],
+    // FAA FDPS flight states (the phase there is calculated: FDPS sends none)
+    proposed: ['ph-landed',  'Proposed'],
+    dropped:  ['ph-landed',  'Dropped'],
+    cancelled: ['ph-landed', 'Cancelled'],
   };
   const key = fp.phase.toLowerCase();
   const [cls, label] = phMap[key] || ['ph-cruise', fp.phase];
   badge.className = `phase-badge ${cls}`;
   badge.style.display = 'inline-block';
   badge.textContent = label;
+  badge.title = fp.source === 'fdps' ? `Calculated from FDPS altitude, vertical rate and route (FDPS status ${fp.status || '?'})` : '';
 }
 
 // ── ATC spacing status (holding / slowed) ─────────────────────────────────
@@ -1137,6 +1143,46 @@ function updateAtc(fp) {
 }
 
 // ── Poll loop ─────────────────────────────────────────────────────────────
+// Full airport names for the route line (GET /api/airport/:icao; FAA and Canadian airports).
+// Codes the lookup does not know stay as codes.
+const airportNameCache = {};   // code -> promise of name or null
+const airportNameKnown = {};   // code -> name or null, once the lookup has answered
+function airportName(icao) {
+  const code = String(icao || '').toUpperCase();
+  if (!/^[A-Z0-9]{3,4}$/.test(code)) return Promise.resolve(null);
+  if (!(code in airportNameCache)) {
+    airportNameCache[code] = fetch(`${API_BASE}/api/airport/${code}`)
+      .then(r => (r.ok ? r.json() : null)).then(d => (d && d.name) || null).catch(() => null)
+      .then(name => { airportNameKnown[code] = name; return name; });
+  }
+  return airportNameCache[code];
+}
+async function showRouteNames(hex, dep, dst) {
+  const line = document.getElementById('route-line');
+  const label = code => {
+    const name = code ? airportNameKnown[String(code).toUpperCase()] : null;
+    return code ? (name ? `${name} (${code})` : code) : '???';
+  };
+  const render = () => { line.textContent = `${label(dep)} → ${label(dst)}`; line.title = line.textContent; };
+  render();
+  await Promise.all([airportName(dep), airportName(dst)]);
+  if (targetHex !== null && targetHex !== hex) return; // another aircraft was selected meanwhile
+  render();
+}
+
+// Aircraft type in the Aircraft box: type code, then the model or manufacturer the server enriched
+// it with, and the registration. FDPS flight plans carry the filed type as aircraft_type.
+function showAircraftType(ac, fp) {
+  const el = document.getElementById('ac-type-line');
+  const known = v => (v && v !== 'N/A' ? String(v) : null);
+  const code = known(fp && fp.aircraft_type) || known(ac.aircraft_type) || known(ac.t);
+  const model = known(ac.aircraft_model) || known(ac.manufacturer);
+  const reg = known(fp && fp.registration) || known(ac.registration) || known(ac.r);
+  const parts = [[code, model && model !== code ? model : null].filter(Boolean).join(' · '), reg].filter(Boolean);
+  el.textContent = parts.join(' — ');
+  el.style.display = parts.length ? '' : 'none';
+}
+
 async function poll() {
   if (!targetHex) return;
   try {
@@ -1228,12 +1274,12 @@ async function poll() {
 
     // Sidebar
     document.getElementById('flight-id').textContent = (ac.flight||ac.hex).trim();
-    if (flightPlan) {
-      document.getElementById('route-line').textContent =
-        `${flightPlan.dep||'???'} → ${flightPlan.dst||'???'}`;
+    if (flightPlan && !flightPlan.error) {
+      showRouteNames(ac.hex, flightPlan.dep, flightPlan.dst);
     } else {
       document.getElementById('route-line').textContent = ac.hex;
     }
+    showAircraftType(ac, flightPlan && !flightPlan.error ? flightPlan : null);
     updatePhase(flightPlan);
     updateAtc(flightPlan);
     // Type badge

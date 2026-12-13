@@ -691,8 +691,23 @@ Their `hex` is the ICAO address, or `~` and six GUFI digits when FDPS has not se
 `/api/aircraft` then lists the tracked aircraft (`/api/aircraft/:hex` returns one of them, else
 the aircraft database entry), and `/api/flightplan/hex/:hex` and
 `/api/flightplan/:reg` answer from FDPS in simulator shape (`dep`, `dst`, `route`, `target_alt`,
-`phase` = FDPS status in lower case, `source: "fdps"`). Positions refresh every
+`phase`, `status` = the FDPS flight status, `source: "fdps"`). Positions refresh every
 `FDPS_SNAPSHOT_SECONDS` (default 15).
+
+FDPS sends no flight phase, so `phase` (on the aircraft and the flight plan) is calculated:
+
+| `phase` | When |
+|---|---|
+| `cancelled`, `landed`, `dropped` | Status CANCELLED, COMPLETED (or an actual arrival time), DROPPED |
+| `proposed` | No position yet and status PROPOSED or no actual departure time |
+| `approach` | Under 40 nm from the destination, below 10,000 ft, not climbing |
+| `climb` / `descend` | Vertical rate above +300 / below −300 fpm |
+| `cruise` | Within 1,000 ft of the assigned (else requested) altitude, or level below it |
+| `climb` / `descend` | No rate yet and below that altitude: `descend` within 200 nm of the destination, else `climb` |
+
+The vertical rate (`baro_rate` on the aircraft, fpm) comes from successive position reports
+(none until two reports, or when they are more than 3 minutes apart); the destination distance
+uses the CIFP airport position.
 
 FDPS sends the full route only when a plan is filed (FH), amended (AH) or in HU messages; track
 messages add positions. Position reports (TH, HZ) carry no beacon code: an aircraft's `squawk` is

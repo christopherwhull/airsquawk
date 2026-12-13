@@ -49,6 +49,8 @@ const FDPS_LIVE = DATA_SOURCE_PROVIDER === 'fdps' ? createFdpsLiveSource({
     lon: Number(config.dataSource.receiverLon || 0),
     radiusNm: Number(config.dataSource.fdpsRadiusNm ?? 250),
     maxAgeSec: Number(config.dataSource.fdpsMaxAgeSeconds ?? 60),
+    // CIFP airports give the distance to the destination for the calculated flight phase
+    navdb: { get: () => defaultNavDb().get() },
 }) : null;
 // Providers whose positions do not come from a local receiver, so receiver.json and
 // reception (range/bearing) records do not apply.
