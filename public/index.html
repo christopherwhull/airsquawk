@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AIRSQUWK Dashboard</title>
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="/page-nav.css">
+    <script src="/page-nav.js" defer></script>
 </head>
 <body>
     <div id="sim-warning">
@@ -12,24 +14,6 @@
     </div>
     <div id="header">
         <h1>✈ AirSquawk <span>Dashboard</span></h1>
-        <div id="nav">
-            <button id="nav-btn" title="Go to another page (Alt+P)">☰ Pages ▾</button>
-            <div id="nav-menu">
-                <div class="grp">Maps</div>
-                <a href="/heatmap-v2">Heatmap v2</a>
-                <a href="/heatmap-leaflet">Heatmap (classic)</a>
-                <a href="/" class="cur">Dashboard <small>this page</small></a>
-                <div class="grp">Flights</div>
-                <a href="/tracker">Aircraft Tracker</a>
-                <a href="/flightplan-lookup.html">Flight Plan Lookup</a>
-                <a href="/arrival-sequence.html">Arrival Sequence</a>
-                <div class="grp">Simulator</div>
-                <a href="/insert-flights">Insert Flights</a>
-                <a href="/divert">Divert a Flight</a>
-                <div class="grp">Reference</div>
-                <a href="/api" target="_blank">API routes <small>JSON</small></a>
-            </div>
-        </div>
         <div class="right">
             <div id="airline-db-indicator">Airline DB: <em>loading…</em></div>
             <div id="connection-status" class="status-disconnected">● Disconnected</div>
@@ -39,14 +23,14 @@
 
     <div id="page">
     <div class="tabs">
-        <button class="tab-button active" onclick="showTab('live', event)">Live</button>
-        <button class="tab-button" onclick="showTab('airlines', event)">Airlines</button>
-        <button class="tab-button" onclick="showTab('flights', event)">Flights</button>
-        <button class="tab-button" onclick="showTab('positions', event)">Positions</button>
-        <button class="tab-button" onclick="showTab('squawk', event)">Squawk</button>
-        <button class="tab-button" onclick="showTab('heatmap', event)">Heatmap</button>
-        <button class="tab-button" onclick="showTab('reception', event)">Reception</button>
-        <button class="tab-button" onclick="showTab('cache', event)">Cache Status</button>
+        <a class="tab-button active" href="/live">Live</a>
+        <a class="tab-button" href="/airlines">Airlines</a>
+        <a class="tab-button" href="/flights">Flights</a>
+        <a class="tab-button" href="/positions">Positions</a>
+        <a class="tab-button" href="/squawk">Squawk</a>
+        <a class="tab-button" href="/heatmap-v2">Heatmap</a>
+        <a class="tab-button" href="/reception">Reception</a>
+        <a class="tab-button" href="/cache">Cache Status</a>
     </div>
     <div id="global-time-controls">
         <div id="positions-buttons">
@@ -346,8 +330,8 @@
         <h2>Aircraft Position Heatmap</h2>
 
         <div class="card">
-            <h3>🗺️ Leaflet Heatmap Viewer</h3>
-            <a href="/heatmap-leaflet" target="_blank">Open the classic Leaflet heatmap →</a> &nbsp; <a href="/heatmap-v2">Open Heatmap v2 →</a>
+            <h3>🗺️ Heatmap Viewer</h3>
+            <a href="/heatmap-v2">Open Heatmap v2 →</a>
         </div>
     </div>
 

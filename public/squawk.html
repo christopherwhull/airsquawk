@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Squawk — AirSquawk</title>
+    <link rel="stylesheet" href="/style.css">
+    <link rel="stylesheet" href="/page-nav.css">
+    <script src="/page-nav.js" defer></script>
+    <script src="/squawk.js" defer></script>
+    <style>
+        .page{padding:16px}
+        .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+        select,button,input{background:var(--panel-2);border:1px solid var(--line-2);color:var(--text);padding:6px 8px;border-radius:5px}
+        table{width:100%;border-collapse:collapse;font-size:.82rem}
+        th{color:var(--muted);text-align:left;padding:8px;border-bottom:1px solid var(--line)}
+        td{padding:8px;border-bottom:1px solid rgba(48,54,61,.4)}
+        .error{color:var(--bad)}
+        .table-wrap{overflow-x:auto}
+    </style>
+</head>
+<body>
+<div id="sim-warning">SIMULATED DATA — All aircraft positions, flights and identifiers are computer-generated and do not represent real traffic.</div>
+<div id="header"><h1>✈ Squawk <span>Transitions</span></h1></div>
+<main class="page">
+    <div class="toolbar">
+        <label for="window">Window</label>
+        <select id="window">
+            <option value="1">1 Hour</option>
+            <option value="6">6 Hours</option>
+            <option value="24" selected>24 Hours</option>
+            <option value="168">7 Days</option>
+            <option value="custom">Custom</option>
+        </select>
+        <label for="start-time">Start</label><input id="start-time" type="datetime-local">
+        <label for="end-time">End</label><input id="end-time" type="datetime-local">
+        <button id="refresh">Refresh</button>
+    </div>
+    <div id="error" class="error" role="alert"></div>
+    <div id="summary" aria-live="polite"></div>
+    <div id="categories"></div>
+</main>
+</body>
+</html>

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Live — AirSquawk</title>
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/page-nav.css">
+<script src="/page-nav.js" defer></script>
+<style>.page{padding:16px}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.metric{background:var(--panel-2);border:1px solid var(--line-2);border-radius:6px;padding:12px}.metric .k{color:var(--muted);font-size:.68rem;text-transform:uppercase}.metric .v{font-size:1.3rem;font-weight:700;margin-top:4px}table{width:100%;border-collapse:collapse;font-size:.82rem}th{color:var(--muted);text-align:left;padding:8px;border-bottom:1px solid var(--line)}td{padding:7px 8px;border-bottom:1px solid rgba(48,54,61,.4)}.call{font-weight:700;color:var(--text-2)}.logo{height:24px;max-width:60px;object-fit:contain}.error{color:var(--bad)}</style>
+</head>
+<body>
+<div id="sim-warning">SIMULATED DATA — All aircraft positions, flights and identifiers are computer-generated and do not represent real traffic.</div>
+<div id="header"><h1>✈ Live <span>Statistics</span></h1></div>
+<main class="page"><div id="metrics" class="metrics"></div><h2>Live Aircraft</h2><table><thead><tr><th>Callsign</th><th>Hex</th><th>Airline</th><th>Logo</th><th>Registration</th><th>Type</th><th>Manufacturer</th><th>Logo</th><th>Altitude</th><th>Speed</th><th>Squawk</th><th>Phase</th><th>Position</th></tr></thead><tbody id="rows"></tbody></table><div id="error" class="error"></div></main>
+<script>
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function refresh(){try{
+  const [s,a,airlines,types]=await Promise.all([
+    fetch('/api/server-status',{cache:'no-store'}).then(r=>r.json()),
+    fetch('/api/aircraft',{cache:'no-store'}).then(r=>r.json()),
+    fetch('/api/airline-database',{cache:'no-store'}).then(r=>r.json()),
+    fetch('/api/aircraft-types',{cache:'no-store'}).then(r=>r.json())
+  ]);
+  const aircraft=a.aircraft||[];
+  const batch=await fetch('/api/aircraft/batch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({icao24:aircraft.map(x=>x.hex).filter(Boolean)})}).then(r=>r.json());
+  const results=batch.results||{};
+  const typeMap=types.types||types||{};
+  document.getElementById('metrics').innerHTML=[['Aircraft',aircraft.length],['Server uptime',Math.round((s.serverUptimeMs||0)/60000)+' min'],['Position cache',s.positionCacheReady?'Ready':'Loading'],['Aircraft feed','Live']].map(([k,v])=>`<div class="metric"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join('');
+  document.getElementById('rows').innerHTML=aircraft.slice(0,1000).map(x=>{
+    const db=results[String(x.hex||'').toLowerCase()]||{};
+    const callsign=String(x.flight||'').trim().toUpperCase();
+    const match=callsign.match(/^([A-Z]{2,3})/);
+    const code=match?.[1]||'';
+    const airlineEntry=code&&airlines[code]?airlines[code]:null;
+    const airlineName=typeof airlineEntry==='string'?airlineEntry:(airlineEntry?.name||'—');
+    const airlineLogo=(airlineEntry&&typeof airlineEntry==='object'&&airlineEntry.logo)
+      ?airlineEntry.logo
+      :(code?`/api/v2logos/${encodeURIComponent(code)}`:null);
+    const registration=db.registration||(/^[Nn]\d{1,5}[A-Z]{0,2}$/.test(callsign)?callsign:'N/A');
+    const typeCode=db.typecode||db.type||x.type||x.ty||'N/A';
+    const typeInfo=typeMap[typeCode]||{};
+    const manufacturer=typeInfo.manufacturer||db.manufacturer||'N/A';
+    let manufacturerLogo=null;
+    if(manufacturer!=='N/A'){
+      for(const [code,entry] of Object.entries(airlines)){
+        if(entry&&typeof entry==='object'&&entry.name===manufacturer&&entry.logo){manufacturerLogo=entry.logo;break;}
+        if(typeof entry==='string'&&entry===manufacturer){manufacturerLogo=`/api/v2logos/${encodeURIComponent(code)}`;break;}
+      }
+    }
+    return `<tr><td class="call">${esc(callsign||'—')}</td><td>${esc(x.hex||'—')}</td><td>${esc(airlineName)}</td><td>${airlineLogo?`<img class="logo" src="${esc(airlineLogo)}" alt="">`: '—'}</td><td>${esc(registration)}</td><td>${esc(typeCode)}</td><td>${esc(manufacturer)}</td><td>${manufacturerLogo?`<img class="logo" src="${esc(manufacturerLogo)}" alt="">`: '—'}</td><td>${esc(x.alt_baro??'—')} ft</td><td>${esc(x.gs??'—')} kt</td><td>${esc(x.squawk||'—')}</td><td>${esc(x.phase||'—')}</td><td>${esc(x.lat!=null&&x.lon!=null?`${x.lat.toFixed(4)}, ${x.lon.toFixed(4)}`:'—')}</td></tr>`;
+  }).join('');
+  document.getElementById('error').textContent='';
+}catch(e){document.getElementById('error').textContent=e.message}}
+refresh();setInterval(refresh,2000);
+</script>
+</body></html>

@@ -177,15 +177,30 @@ npm run start:piaware-sim
 ```
    What it simulates:
    - **Light aircraft (VFR, squawk 1200)** fly 70–160 nm trips at 95–125 kt. Each
-     cruises at 2,500, 3,500, 4,500 or 5,500 ft, picked at random, or higher where
-     the minimum safe altitude needs it. They climb at 700 ft/min and descend at
-     500 ft/min. Altitudes don't follow the direction-of-flight rule.
+     is assigned a cruising altitude in 1,000-ft increments plus 500 ft, up to
+     17,500 ft, at or above the minimum safe altitude. They climb at 700 ft/min and descend at
+     500 ft/min. Altitudes don't follow the direction-of-flight rule. For destinations
+     with STAR data, 20% transition to IFR en route and receive a STAR. At STAR entry,
+     5% of those flights cancel IFR, squawk 1200, and fly directly to an assigned
+     open runway. If no runway is available, cancellation waits for one.
    - **Airliners (IFR)** fly 300–3,000 nm trips on their airline's network at FL280–FL400
      (even thousands, picked at random whatever the direction), climbing at
-     2,000 ft/min and descending at 1,500 ft/min.
+     2,000 ft/min and descending at 1,500 ft/min. IFR altitude assignments use
+     whole thousands of feet.
    - **Squawk codes**: every IFR aircraft gets its own discrete code; reserved codes
-     (1200, 7500, 7600, 7700, 0000, 7777 and others) are never assigned. The sim does
-     not generate emergencies: the `emergency` field is always `none`.
+     (1200, 7500, 7600, 7700, 0000, 7777 and others) are not assigned as ordinary
+     codes. Once per simulated hour, an eligible IFR flight briefly squawks 7500
+     (unlawful interference), 7600 (lost communications), or 7700 (general
+     emergency). After one simulated minute it receives a different available
+     discrete code; if none is available, its previous code is restored.
+     To simulate an ATC-directed reassignment for an airborne IFR flight, send
+     `POST http://localhost:8080/data/squawk/<hex>` with JSON `{}`. The simulator
+     chooses another available discrete code and logs a `squawk_change` event.
+     For simulated transition data, a flight also gets a new code when it passes
+     its final SID fix and its first STAR fix. These automatic changes are a
+     simulator convention, not an FAA requirement. Simulated IFR assignments are
+     globally unique, not modeled on facility code allocations; VFR aircraft share
+     1200.
    - **ATC**: IFR arrivals are sequenced 90 s apart onto ILS approaches, slowed or held
      when early, and go around when the runway is busy. Departures wait for a clear
      runway. You can close and reopen runways and open or stop approaches while the sim
@@ -761,6 +776,15 @@ If you prefer a different location, set the corresponding environment variables 
 
 
 ## Version History
+
+### v3.5.0 (2026-12-12)
+- **Dedicated dashboard pages** for Live, Airlines, Flights, Positions, Squawk, Reception and Cache Status
+- **Reception redesign** with presets/custom ranges, bearing and altitude charts, visible 3D altitude and coverage statistics
+- **Cache Status redesign** with position, heatmap, database, API, logo, S3 and processing details
+- **Automatic lateral separation**: en-route IFR conflicts receive a temporary `SEPxxxx` fly-to fix 12 nm away at a 45-degree offset, while the original route remains intact
+- **Tracker fixes**: preserved zoom, registration/callsign resolution, explicit unavailable/not-live states and on-map separation vectors
+- Refreshed the HTML guide and screenshots
+- See [CHANGELOG.md](CHANGELOG.md) for the full list
 
 ### v3.0.0 (2026-12-12)
 - **International routes**: Dublin, Heathrow, Munich, Paris CDG, Dubai, Haneda and Singapore, flown on the day's **North Atlantic Tracks** (pulled from the FAA at every sim start) and on **US airways** with SIDs and STARs at the North American end

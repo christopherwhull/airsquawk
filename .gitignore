@@ -16,6 +16,7 @@ node_modules/
 *.py
 !tools/test_all.py
 !tools/test_endpoints.py
+!tools/test_squawk_command.py
 !tools/run_tests.py
 !tools/install-s3-server.py
 !tools/install-nodejs.py

@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cache Status — AirSquawk</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/page-nav.css">
+  <script src="/page-nav.js" defer></script>
+  <style>
+    #page { padding: 16px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+    button {
+      background: var(--panel-2); color: var(--text-2); border: 1px solid var(--line-2);
+      border-radius: 5px; padding: 7px 10px; cursor: pointer;
+    }
+    button:hover { background: var(--hover); }
+    button:disabled { cursor: wait; opacity: .65; }
+    button.danger { color: #ffb4ae; border-color: #6e2f31; }
+    #status { min-height: 20px; color: var(--muted); }
+    #status.error { color: var(--bad); }
+    #status.success { color: var(--good); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+    .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 14px; }
+    .panel h2 { margin: 0 0 10px; }
+    .metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+    .metric { background: var(--panel-2); border-radius: 5px; padding: 10px; }
+    .metric-label { color: var(--muted); font-size: 10px; letter-spacing: .06em; text-transform: uppercase; }
+    .metric-value { color: var(--text-2); font-size: 18px; font-weight: 650; margin-top: 4px; }
+    .rows { margin-top: 10px; }
+    .row { display: flex; justify-content: space-between; gap: 14px; padding: 5px 0; border-top: 1px solid var(--line); }
+    .row:first-child { border-top: 0; }
+    .row span:first-child { color: var(--muted); }
+    .row span:last-child { color: var(--text-2); text-align: right; overflow-wrap: anywhere; }
+    .list { margin: 8px 0 0; padding-left: 18px; color: var(--text-2); }
+    .list li { margin: 4px 0; }
+    details { margin-top: 12px; }
+    summary { color: var(--head); cursor: pointer; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 5px; padding: 12px; }
+  </style>
+</head>
+<body>
+  <div id="sim-warning">SIMULATED DATA — All aircraft positions, flights and identifiers are computer-generated and do not represent real traffic.</div>
+  <header id="header"><h1>✈ Cache <span>Status</span></h1></header>
+  <main id="page">
+    <div class="toolbar">
+      <button id="refresh" type="button">Refresh status</button>
+      <button id="clear-heatmap" class="danger" type="button">Clear heatmap cache</button>
+      <button id="clear-airline" type="button">Clear browser airline DB cache</button>
+    </div>
+    <div id="status" role="status" aria-live="polite">Loading cache status…</div>
+    <div id="dashboard" class="grid"></div>
+    <details>
+      <summary>Raw diagnostics</summary>
+      <pre id="raw">Loading…</pre>
+    </details>
+  </main>
+  <script>
+    const $ = id => document.getElementById(id);
+    const integer = new Intl.NumberFormat();
+    const memory = value => `${Number(value || 0).toFixed(1)} MB`;
+    let refreshInProgress = null;
+
+    function esc(value) {
+      return String(value ?? '—').replace(/[&<>"']/g, char => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      })[char]);
+    }
+
+    function setStatus(message, kind = '') {
+      $('status').textContent = message;
+      $('status').className = kind;
+    }
+
+    function displayTime(value) {
+      if (!value || value === 'Never') return 'Never';
+      const date = new Date(value);
+      return Number.isFinite(date.getTime()) ? date.toLocaleString() : String(value);
+    }
+
+    function ratio(part, total) {
+      return total ? `${(Number(part || 0) / Number(total) * 100).toFixed(1)}%` : '0.0%';
+    }
+
+    function metrics(items) {
+      return `<div class="metric-grid">${items.map(([label, value]) =>
+        `<div class="metric"><div class="metric-label">${esc(label)}</div><div class="metric-value">${esc(value)}</div></div>`
+      ).join('')}</div>`;
+    }
+
+    function rows(items) {
+      return `<div class="rows">${items.map(([label, value]) =>
+        `<div class="row"><span>${esc(label)}</span><span>${esc(value)}</span></div>`
+      ).join('')}</div>`;
+    }
+
+    function topList(items) {
+      const entries = Object.entries(items || {}).slice(0, 5);
+      if (!entries.length) return '<div class="rows"><div class="row"><span>Top entries</span><span>None</span></div></div>';
+      return `<ol class="list">${entries.map(([name, count]) =>
+        `<li>${esc(name)} — ${integer.format(Number(count || 0))}</li>`
+      ).join('')}</ol>`;
+    }
+
+    function render(data, heatmap) {
+      const position = data.positionCache || {};
+      const aircraft = data.aircraftDatabase || {};
+      const types = data.typeDatabase || {};
+      const api = data.apiCache || {};
+      const logos = data.logoCache || {};
+      const coverage = data.logoCoverage || {};
+      const storage = data.s3Operations || {};
+      const processing = data.lastProcessing || {};
+      const dateRange = heatmap.dateRange || {};
+      const localAirline = readBrowserAirlineCache();
+
+      $('dashboard').innerHTML = [
+        `<section class="panel"><h2>Position cache</h2>${metrics([
+          ['Positions', integer.format(Number(position.totalPositions || 0))],
+          ['Aircraft', integer.format(Number(position.uniqueAircraft || 0))],
+          ['Flights', integer.format(Number(position.uniqueFlights || 0))],
+          ['Memory', memory(position.cacheMemoryMb)]
+        ])}${rows([
+          ['Unique airlines', integer.format(Number(position.uniqueAirlines || 0))],
+          ['Last refresh', displayTime(position.lastRefresh)]
+        ])}</section>`,
+
+        `<section class="panel"><h2>Heatmap data</h2>${metrics([
+          ['Positions', integer.format(Number(heatmap.totalPositions || 0))],
+          ['With type', ratio(heatmap.positionsWithType, heatmap.totalPositions)],
+          ['With manufacturer', ratio(heatmap.positionsWithManufacturer, heatmap.totalPositions)]
+        ])}${rows([
+          ['Date range', dateRange.hasTimestamps
+            ? `${displayTime(dateRange.minDate)} to ${displayTime(dateRange.maxDate)}`
+            : 'No timestamps available'],
+          ['Span', dateRange.hasTimestamps ? `${dateRange.spanDays} days` : '—']
+        ])}</section>`,
+
+        `<section class="panel"><h2>Reference databases</h2>${rows([
+          ['Aircraft database', aircraft.loaded ? 'Loaded' : 'Not loaded'],
+          ['Aircraft records', integer.format(Number(aircraft.aircraftCount || 0))],
+          ['Aircraft source', aircraft.source || '—'],
+          ['Aircraft downloaded', displayTime(aircraft.downloaded)],
+          ['Types database', types.loaded ? 'Loaded' : 'Not loaded'],
+          ['Aircraft types', integer.format(Number(types.typeCount || 0))],
+          ['Types version', types.version || '—'],
+          ['Types created', displayTime(types.created)],
+          ['Browser airline DB', localAirline]
+        ])}</section>`,
+
+        `<section class="panel"><h2>API caches</h2>${rows([
+          ['Historical statistics', integer.format(Number(api.historicalStats || 0))],
+          ['Squawk transitions', integer.format(Number(api.squawkTransitions || 0))],
+          ['Airline statistics', integer.format(Number(api.airlineStats || 0))],
+          ['Cached logos', integer.format(Number(logos.cachedLogos || 0))],
+          ['Logo requests', integer.format(Number(logos.totalRequests || 0))],
+          ['Logo hit rate', ratio(logos.cacheHits, logos.totalRequests)],
+          ['Logo misses', integer.format(Number(logos.cacheMisses || 0))]
+        ])}</section>`,
+
+        `<section class="panel"><h2>Logo coverage</h2>${rows([
+          ['Passenger airlines', `${integer.format(Number(coverage.airlinesWithLogos || 0))} / ${integer.format(Number(coverage.totalAirlines || 0))}`],
+          ['Cargo airlines', `${integer.format(Number(coverage.cargoWithLogos || 0))} / ${integer.format(Number(coverage.totalCargo || 0))}`],
+          ['Manufacturers', `${integer.format(Number(coverage.manufacturersWithLogos || 0))} / ${integer.format(Number(coverage.totalManufacturers || 0))}`],
+          ['Logos in S3', integer.format(Number(coverage.logosInS3 || 0))]
+        ])}</section>`,
+
+        `<section class="panel"><h2>Storage operations</h2>${rows([
+          ['S3 reads', integer.format(Number(storage.reads || 0))],
+          ['S3 writes', integer.format(Number(storage.writes || 0))],
+          ['S3 errors', integer.format(Number(storage.errors || 0))],
+          ['Last read', displayTime(storage.lastRead)],
+          ['Last write', displayTime(storage.lastWrite)]
+        ])}</section>`,
+
+        `<section class="panel"><h2>Last processing</h2>${rows([
+          ['Flights', displayTime(processing.flights)],
+          ['Airlines', displayTime(processing.airlines)],
+          ['Squawks', displayTime(processing.squawks)],
+          ['Heatmap', displayTime(processing.heatmap)],
+          ['Positions', displayTime(processing.positions)],
+          ['Hourly rollup', displayTime(processing.hourlyRollup)]
+        ])}</section>`,
+
+        `<section class="panel"><h2>Top heatmap manufacturers</h2>${topList(heatmap.topManufacturers)}</section>`,
+        `<section class="panel"><h2>Top heatmap aircraft types</h2>${topList(heatmap.topTypes)}</section>`
+      ].join('');
+      $('raw').textContent = JSON.stringify({ cacheStatus: data, heatmap }, null, 2);
+    }
+
+    function readBrowserAirlineCache() {
+      try {
+        const raw = localStorage.getItem('airlineDB-v1');
+        if (!raw) return 'Not stored';
+        const cached = JSON.parse(raw);
+        return cached.ts ? `Stored ${displayTime(cached.ts)}` : 'Stored (age unknown)';
+      } catch {
+        return 'Unavailable';
+      }
+    }
+
+    async function fetchJson(url) {
+      const response = await fetch(url, { cache: 'no-store' });
+      if (!response.ok) {
+        throw new Error(`${url} returned ${response.status}`);
+      }
+      return response.json();
+    }
+
+    async function refresh() {
+      if (refreshInProgress) return refreshInProgress;
+      const button = $('refresh');
+      button.disabled = true;
+      setStatus('Loading cache status…');
+      refreshInProgress = Promise.all([
+        fetchJson('/api/cache-status'),
+        fetchJson('/api/heatmap-stats')
+      ]).then(([data, heatmap]) => {
+        render(data, heatmap);
+        setStatus(`Updated ${new Date().toLocaleTimeString()}.`, 'success');
+      }).catch(error => {
+        console.error('Error loading cache status:', error);
+        setStatus(`Unable to load cache status: ${error.message}`, 'error');
+      }).finally(() => {
+        button.disabled = false;
+        refreshInProgress = null;
+      });
+      return refreshInProgress;
+    }
+
+    async function clearHeatmap() {
+      const button = $('clear-heatmap');
+      button.disabled = true;
+      try {
+        const data = await fetchJson('/api/heatmap-cache-clear');
+        setStatus(data.message || 'Heatmap cache cleared.', 'success');
+        await refresh();
+      } catch (error) {
+        console.error('Error clearing heatmap cache:', error);
+        setStatus(`Unable to clear heatmap cache: ${error.message}`, 'error');
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    function clearAirlineCache() {
+      try {
+        localStorage.removeItem('airlineDB-v1');
+        window.airlineDB = null;
+        setStatus('Browser airline database cache cleared.', 'success');
+        refresh();
+      } catch (error) {
+        setStatus(`Unable to clear browser airline database cache: ${error.message}`, 'error');
+      }
+    }
+
+    $('refresh').addEventListener('click', refresh);
+    $('clear-heatmap').addEventListener('click', clearHeatmap);
+    $('clear-airline').addEventListener('click', clearAirlineCache);
+    refresh();
+    window.setInterval(refresh, 30000);
+  </script>
+</body>
+</html>

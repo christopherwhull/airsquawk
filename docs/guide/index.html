@@ -102,7 +102,7 @@
 
 <div class="wrap">
 <section class="hero">
-  <h1>AirSquawk <small>v3.0.0</small></h1>
+  <h1>AirSquawk <small>v3.5.0</small></h1>
   <p>A live aircraft dashboard for PiAware/ADS-B data, with a built-in air traffic simulator: arrivals, departures,
      holding, go-arounds, international routes on the North Atlantic Tracks, and diverts. This guide walks through every
      page with screenshots.</p>
@@ -136,6 +136,8 @@ python tools/piaware-simulator.py --port 8080 --vfr-per-minute 10 --ifr-per-minu
   <tr><td>Dashboard</td><td><code>/</code></td><td>Tables and statistics, by tab</td></tr>
   <tr><td>Heatmap v2</td><td><code>/heatmap-v2</code></td><td>Map of traffic density and live aircraft</td></tr>
   <tr><td>Aircraft Tracker</td><td><code>/tracker?hex=…</code></td><td>Follow one aircraft and its flight plan</td></tr>
+  <tr><td>Reception</td><td><code>/reception</code></td><td>Range by bearing, altitude and 3D coverage</td></tr>
+  <tr><td>Cache Status</td><td><code>/cache</code></td><td>Server caches, databases, storage operations and processing status</td></tr>
   <tr><td>Flight Plan Lookup</td><td><code>/flightplan-lookup.html?hex=…</code></td><td>A flight plan by callsign, tail or hex</td></tr>
   <tr><td>Arrival Sequence</td><td><code>/arrival-sequence.html?airport=KORD</code></td><td>Arrivals board for one airport</td></tr>
   <tr><td>Insert Flights</td><td><code>/insert-flights</code></td><td>Add arrivals or departures to the simulator</td></tr>
@@ -151,7 +153,8 @@ python tools/piaware-simulator.py --port 8080 --vfr-per-minute 10 --ifr-per-minu
 <figure><a href="img/dashboard-live.png"><img src="img/dashboard-live.png" alt="Dashboard, Live tab" loading="lazy"></a>
   <figcaption>Live tab: tracking count, positions, uptime and range tiles, and the live aircraft table.</figcaption></figure>
 
-<p>The other tabs share a time window bar: <b>1h</b> to <b>All</b>, a window menu, or a start and end time.</p>
+<p>The dashboard time-series pages offer <b>1h</b> through multi-day windows and custom start/end times where applicable.
+  Reception and Cache Status also have dedicated pages in the Pages menu.</p>
 <div class="grid2">
   <figure><a href="img/dashboard-airlines.png"><img src="img/dashboard-airlines.png" alt="Airlines tab" loading="lazy"></a>
     <figcaption><b>Airlines</b> with the <b>4h</b> window selected: flights and aircraft per airline.</figcaption></figure>
@@ -163,10 +166,12 @@ python tools/piaware-simulator.py --port 8080 --vfr-per-minute 10 --ifr-per-minu
     <figcaption><b>Positions</b> with the <b>Cache</b> source card selected: counts and a time series.</figcaption></figure>
 </div>
 <figure><a href="img/dashboard-reception.png"><img src="img/dashboard-reception.png" alt="Reception tab" loading="lazy"></a>
-  <figcaption><b>Reception</b>: range by bearing and by altitude, and a 3D plot.</figcaption></figure>
+  <figcaption><b>Reception</b>: preset or custom time ranges, receiver and coverage metrics, polar range by bearing,
+    range by altitude, and a 3D plot with visible altitude columns.</figcaption></figure>
 <figure><a href="img/dashboard-cache.png"><img src="img/dashboard-cache.png" alt="Cache Status tab" loading="lazy"></a>
-  <figcaption><b>Cache Status</b>: what the heatmap cache holds, and buttons to clear it or the airline database cache.
-  The <b>Squawk</b> tab (not shown) lists squawk code changes by VFR, IFR low, IFR high and emergency codes.</figcaption></figure>
+  <figcaption><b>Cache Status</b>: position and heatmap coverage, reference databases, API and logo caches, S3 operations,
+    recent processing times, top aircraft data, raw diagnostics, and cache-clear controls.
+    The <b>Squawk</b> tab (not shown) lists squawk code changes by VFR, IFR low, IFR high and emergency codes.</figcaption></figure>
 
 <!-- ───────────────────────────── Heatmap ───────────────────────────── -->
 <h2 id="heatmap">Heatmap v2</h2>
@@ -195,13 +200,14 @@ python tools/piaware-simulator.py --port 8080 --vfr-per-minute 10 --ifr-per-minu
 <h3>One aircraft, its route and procedures</h3>
 <p class="lead">Open the tracker from any hex code or callsign link, or with <code>/tracker?hex=a76235</code>,
   <code>?q=AAL1503</code> or <code>#a76235</code>. The left list filters by IFR/VFR, phase and altitude. The waypoint
-  table splits the route into departure (SID), en-route and arrival (STAR) fixes with leg distance, bearing and ETA.</p>
+  table splits the route into departure (SID), en-route and arrival (STAR) fixes with leg distance, bearing and ETA.
+  The map follows the aircraft at zoom 8 or higher without resetting a closer zoom chosen by the user.</p>
 <figure><a href="img/tracker-divert.jpg"><img src="img/tracker-divert.jpg" alt="Tracker on an IFR chart" loading="lazy"></a>
-  <figcaption>SKW4020 after its divert to Milwaukee, on the FAA IFR low chart, with the list filtered to <b>IFR</b> and
-    <b>Cruise</b>. The waypoint table shows the CIITY3 departure, the filed route and the GOPAC3 arrival via CHZHD.
-    <b>Track</b> shows the path flown, <b>Others</b> shows the other aircraft, <b>Divert…</b> opens the divert page.</figcaption></figure>
+  <figcaption>An IFR flight on the aviation chart, with the selector, telemetry and waypoint table visible.
+    <b>Track</b> shows the path flown and <b>Others</b> shows nearby aircraft; closer map zooms remain selected while following.</figcaption></figure>
 <figure><a href="img/tracker-approach.jpg"><img src="img/tracker-approach.jpg" alt="Tracker on approach" loading="lazy"></a>
-  <figcaption>The list filtered to <b>Appr</b>: DAL1853 on the ILS to runway 28C at O'Hare after the BENKY6 arrival.</figcaption></figure>
+  <figcaption>An arrival on approach, with the current route, telemetry and next waypoint details.
+    The tracker preserves the selected zoom during live updates.</figcaption></figure>
 <h4>Flight Plan Lookup</h4>
 <p>Look up a flight plan by tail number, callsign or hex. It shows the route, runways, phase and progress, and when a
   flight has landed, its landing record (runway, time and flight time).</p>
@@ -320,7 +326,7 @@ KORD CFBKC CESNA ALBNG NORAK FANES HRDNG ROSII JOGUR RJTT</code></pre>
 <p>Full reference: <a href="https://github.com/christopherwhull/airsquawk/blob/main/API_DOCUMENTATION.md">API_DOCUMENTATION.md</a>.
   Changes by version: <a href="https://github.com/christopherwhull/airsquawk/blob/main/CHANGELOG.md">CHANGELOG.md</a>.</p>
 
-<footer>AirSquawk 3.0.0 · screenshots of simulated data, December 2026 ·
+<footer>AirSquawk 3.5.0 · screenshots of simulated data, December 2026 ·
   <a href="https://github.com/christopherwhull/airsquawk">github.com/christopherwhull/airsquawk</a></footer>
 </div>
 

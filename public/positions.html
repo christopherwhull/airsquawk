@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Positions — AirSquawk</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/page-nav.css"><script src="/page-nav.js" defer></script>
+<style>.page{padding:16px}.toolbar{display:flex;gap:8px;margin-bottom:12px}select,button{background:var(--panel-2);border:1px solid var(--line-2);color:var(--text);padding:6px 8px;border-radius:5px}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}.metric{background:var(--panel-2);border:1px solid var(--line-2);border-radius:6px;padding:12px}.metric .k{color:var(--muted);font-size:.68rem;text-transform:uppercase}.metric .v{font-size:1.2rem;font-weight:700;margin-top:4px}.error{color:var(--bad)}canvas{width:100%;height:360px;background:var(--panel-2);border:1px solid var(--line-2);border-radius:6px}.grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(280px,1fr);gap:14px}.panel{background:var(--panel-2);border:1px solid var(--line-2);border-radius:6px;padding:12px}.panel h2{margin-top:0}.stat-table{width:100%;border-collapse:collapse;font-size:.82rem}.stat-table th,.stat-table td{padding:7px 8px;border-bottom:1px solid rgba(48,54,61,.45);text-align:left}.stat-table th{color:var(--muted);font-size:.68rem;text-transform:uppercase}.metric-row.active td{background:rgba(88,166,255,.12);color:#58a6ff}.manufacturer-drill-row.active,.sim-event-row.active{border-color:#58a6ff!important;background:rgba(88,166,255,.12)!important}.drilldown-count{color:var(--muted);font-size:.72rem}.drilldown-list{max-height:260px;overflow:auto}@media(max-width:900px){.grid{grid-template-columns:1fr}}</style></head>
+<body><div id="sim-warning">SIMULATED DATA — All aircraft positions, flights and identifiers are computer-generated and do not represent real traffic.</div><div id="header"><h1>✈ Positions <span>Statistics</span></h1></div>
+<main class="page">
+ <div class="toolbar"><select id="window"><option value="60">1 Hour</option><option value="240">4 Hours</option><option value="1440" selected>24 Hours</option><option value="10080">7 Days</option></select><button id="refresh">Refresh</button></div>
+ <div id="metrics" class="metrics"></div>
+ <div class="grid">
+  <div class="panel"><h2>Position Time Series</h2><canvas id="chart"></canvas></div>
+  <div class="panel"><h2>Time-Series Metrics</h2><table class="stat-table"><thead><tr><th>Metric</th><th>Value</th><th></th></tr></thead><tbody id="source-rows"></tbody></table><div id="sim-event-drilldown" style="margin-top:12px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><h3 style="margin:0;font-size:.72rem;text-transform:uppercase;color:var(--muted)">Simulator Events</h3><span id="sim-event-count" class="drilldown-count"></span></div><div id="sim-event-rows" class="drilldown-list"></div></div><div id="airline-drilldown" style="display:none;margin-top:10px"><h3 style="margin:0 0 6px;font-size:.72rem;text-transform:uppercase;color:var(--muted)">Airlines</h3><div id="airline-drilldown-rows"></div></div><div id="manufacturer-drilldown" style="margin-top:12px"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><h3 style="margin:0;font-size:.72rem;text-transform:uppercase;color:var(--muted)">Aircraft Manufacturers</h3><span id="manufacturer-count" class="drilldown-count"></span></div><div id="manufacturer-drilldown-rows" class="drilldown-list"></div></div></div>
+ </div>
+ <div id="error" class="error"></div>
+</main>
+<script>const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function refresh(){
+ try{
+  const minutes=document.getElementById('window').value;
+  const [seriesResp,cacheResp,aircraftResp,eventResp]=await Promise.all([
+   fetch(`/api/position-timeseries-live?minutes=${minutes}&resolution=15`,{cache:'no-store'}).then(r=>r.json()),
+   fetch('/api/cache-status',{cache:'no-store'}).then(r=>r.json()),
+   fetch('/api/aircraft',{cache:'no-store'}).then(r=>r.json()),
+   fetch(`/api/sim-events?since=0&resolution=15&limit=50000`,{cache:'no-store'}).then(r=>r.ok?r.json():Promise.reject(new Error('Simulator event stream unavailable'))).catch(()=>({counts:{},series:[]}))
+  ]);
+  const series=Array.isArray(seriesResp)?seriesResp:(Array.isArray(seriesResp?.series)?seriesResp.series:(Array.isArray(seriesResp?.data)?seriesResp.data:[]));
+  const values=series.map(x=>{
+   const raw=Number(x.positionCount||x.count||x.positions||x.value||0);
+   return Number.isFinite(raw)?Math.max(0,raw):0;
+  });
+  const aircraftCount=Array.isArray(aircraftResp?.aircraft)?aircraftResp.aircraft.length:0;
+  const totalPositions=series.reduce((sum,x)=>sum+Number(x.positionCount||x.count||x.positions||0),0);
+  const peak=values.length?Math.max(...values):0;
+  document.getElementById('metrics').innerHTML=[
+   ['Window',minutes+' min'],['Buckets',values.length],['Positions',totalPositions.toLocaleString()],['Peak bucket',peak.toLocaleString()],['Live aircraft',aircraftCount.toLocaleString()]
+  ].map(([k,v])=>`<div class="metric"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join('');
+  const c=document.getElementById('chart'),ctx=c.getContext('2d');
+  c.width=c.clientWidth;c.height=c.clientHeight;ctx.clearRect(0,0,c.width,c.height);
+  const left=58,right=18,top=20,bottom=44;
+  const plotW=c.width-left-right,plotH=c.height-top-bottom;
+  const max=Math.max(...values,1);
+  const axisMax=peak>0?Math.ceil(peak/100)*100:1;
+  ctx.strokeStyle='#30363d';ctx.lineWidth=1;
+  ctx.fillStyle='#8fa3c0';ctx.font='11px Segoe UI';
+  for(let i=0;i<=4;i++){
+   const y=top+plotH*i/4;
+   ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(left+plotW,y);ctx.stroke();
+   const tick=Math.round(axisMax*(1-i/4));
+   ctx.textAlign='right';ctx.fillText(tick.toLocaleString(),left-8,y+4);
+  }
+  for(let i=0;i<=5;i++){
+   const x=left+plotW*i/5;
+   ctx.beginPath();ctx.moveTo(x,top);ctx.lineTo(x,top+plotH);ctx.stroke();
+  }
+  ctx.strokeStyle='#8fa3c0';ctx.beginPath();ctx.moveTo(left,top);ctx.lineTo(left,top+plotH);ctx.lineTo(left+plotW,top+plotH);ctx.stroke();
+  ctx.fillStyle='#8fa3c0';ctx.textAlign='center';
+  const timestamps=series.map(x=>x.timestamp||0).filter(Boolean);
+  for(let i=0;i<=5;i++){
+   const idx=values.length?Math.round((values.length-1)*i/5):0;
+   const ts=timestamps[idx];
+   const label=ts?new Date(ts).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):i===0?'Start':i===5?'Now':'';
+   ctx.fillText(label,left+plotW*i/5,c.height-18);
+  }
+  ctx.save();ctx.translate(14,c.height/2);ctx.rotate(-Math.PI/2);ctx.textAlign='center';ctx.fillText('Position count',0,0);ctx.restore();
+  ctx.textAlign='center';ctx.fillText('Time',left+plotW/2,c.height-2);
+  ctx.strokeStyle='#58a6ff';ctx.fillStyle='#58a6ff';ctx.lineWidth=2;ctx.beginPath();
+  values.forEach((v,i)=>{
+   const x=values.length>1?left+i/(values.length-1)*plotW:left+plotW/2;
+   const y=top+plotH-(Math.max(0,v)/axisMax)*plotH;
+   i?ctx.lineTo(x,y):ctx.moveTo(x,y);
+  });
+  ctx.stroke();
+  window._positionChartState={c,left,top,plotW,plotH,axisMax,values,series,axisLabel:'Position count'};
+  window._positionChartState={c,left,top,plotW,plotH,axisMax,values,series,axisLabel:'Position count'};
+  const bucketAircraft=series.reduce((sum,x)=>sum+((x.aircraft||x.aircraftCount||[]).length||0),0);
+  const bucketFlights=series.reduce((sum,x)=>sum+((x.flights||x.flightCount||[]).length||0),0);
+  const bucketAirlines=series.reduce((sum,x)=>sum+((x.airlines||x.airlineCount||[]).length||0),0);
+  const manufacturerTotals={};
+  for(const bucket of series){
+   for(const [name,count] of Object.entries(bucket.manufacturers||{})){
+    manufacturerTotals[name]=(manufacturerTotals[name]||0)+Number(count||0);
+   }
+  }
+  window._positionManufacturerTotals=manufacturerTotals;
+  const sortedManufacturers=Object.entries(manufacturerTotals).sort((a,b)=>b[1]-a[1]);
+  document.getElementById('manufacturer-count').textContent=`${sortedManufacturers.length} manufacturers`;
+  document.getElementById('manufacturer-drilldown-rows').innerHTML=sortedManufacturers.map(([name,count])=>`<button type="button" class="manufacturer-drill-row" data-manufacturer="${esc(name)}" style="display:flex;width:100%;justify-content:space-between;margin:2px 0;padding:6px 8px;border:1px solid var(--line-2);background:var(--panel-2);color:var(--text);border-radius:4px;cursor:pointer"><span>${esc(name||'Unknown')}</span><b>${count.toLocaleString()}</b></button>`).join('') || '<div class="drilldown-count">No manufacturer data for this window</div>';
+  document.querySelectorAll('.manufacturer-drill-row').forEach(btn=>{
+   btn.onclick=()=>{
+    const name=btn.dataset.manufacturer;
+    window._positionSelectedMetric='manufacturer:'+name;
+    document.querySelectorAll('.manufacturer-drill-row').forEach(row=>row.classList.toggle('active',row===btn));
+    document.querySelectorAll('#source-rows .metric-row').forEach(row=>row.classList.remove('active'));
+    drawSelectedPositionSeries(name);
+   };
+  });
+  const average=values.length?(totalPositions/values.length):0;
+  window._positionSeriesData=series;
+  window._positionEventSeries=Array.isArray(eventResp?.series)?eventResp.series:[];
+  const eventCounts=eventResp?.counts||{};
+  const sortedEvents=Object.entries(eventCounts).sort((a,b)=>b[1]-a[1]);
+  document.getElementById('sim-event-count').textContent=`${sortedEvents.reduce((sum,[,count])=>sum+Number(count||0),0).toLocaleString()} events`;
+  document.getElementById('sim-event-rows').innerHTML=sortedEvents.map(([name,count])=>`<button type="button" class="sim-event-row" data-event="${esc(name)}" style="display:flex;width:100%;justify-content:space-between;margin:2px 0;padding:6px 8px;border:1px solid var(--line-2);background:var(--panel-2);color:var(--text);border-radius:4px;cursor:pointer"><span>${esc(name.replaceAll('_',' '))}</span><b>${Number(count).toLocaleString()}</b></button>`).join('')||'<div class="drilldown-count">No simulator events for this window</div>';
+  document.querySelectorAll('.sim-event-row').forEach(btn=>{
+   btn.onclick=()=>{
+    window._positionSelectedMetric='event:'+btn.dataset.event;
+    document.querySelectorAll('.sim-event-row').forEach(row=>row.classList.toggle('active',row===btn));
+    document.querySelectorAll('#source-rows .metric-row,.manufacturer-drill-row').forEach(row=>row.classList.remove('active'));
+    drawSelectedPositionSeries(btn.dataset.event.replaceAll('_',' '));
+   };
+  });
+  window._positionSelectedMetric='position';
+  const metricsRows=[
+   ['positions','Total positions',totalPositions.toLocaleString(),'—'],
+   ['average','Average/bucket',average.toFixed(1),'—'],
+   ['aircraft','Aircraft bucket count',bucketAircraft.toLocaleString(),'—'],
+   ['flights','Flight bucket count',bucketFlights.toLocaleString(),'—'],
+   ['airlines','Airline bucket count',bucketAirlines.toLocaleString(),'—']
+  ];
+  document.getElementById('source-rows').innerHTML=metricsRows.map(r=>`<tr class="metric-row" data-metric="${esc(r[0])}" data-label="${esc(r[1])}" style="cursor:pointer"><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td>${esc(r[3])}</td></tr>`).join('');
+  document.querySelectorAll('#source-rows .metric-row').forEach(row=>{
+   row.onclick=()=>{
+    window._positionSelectedMetric=row.dataset.metric;
+    document.querySelectorAll('#source-rows .metric-row').forEach(other=>other.classList.toggle('active',other===row));
+    document.querySelectorAll('.manufacturer-drill-row').forEach(btn=>btn.classList.remove('active'));
+    if(row.dataset.metric==='airlines'){
+     const airlineTotals={};
+     for(const bucket of series){
+      for(const airline of (bucket.airlines||bucket.airlineCount||[])){
+       const name=typeof airline==='string'?airline:'Unknown';
+       airlineTotals[name]=(airlineTotals[name]||0)+1;
+      }
+     }
+     const sorted=Object.entries(airlineTotals).sort((a,b)=>b[1]-a[1]).slice(0,20);
+     const drill=document.getElementById('airline-drilldown');
+     drill.style.display=sorted.length?'block':'none';
+     document.getElementById('airline-drilldown-rows').innerHTML=sorted.map(([name,count])=>`<button type="button" class="airline-drill-row" data-airline="${esc(name)}" style="display:flex;width:100%;justify-content:space-between;margin:2px 0;padding:6px 8px;border:1px solid var(--line-2);background:var(--panel-2);color:var(--text);border-radius:4px;cursor:pointer"><span>${esc(name||'Unknown')}</span><b>${count}</b></button>`).join('');
+     document.querySelectorAll('.airline-drill-row').forEach(btn=>{
+      btn.onclick=()=>{
+       const name=btn.dataset.airline;
+       window._positionSelectedMetric='airline:'+name;
+       drawSelectedPositionSeries(name);
+      };
+     });
+     drawSelectedPositionSeries(row.dataset.label);
+    }else if(row.dataset.metric.startsWith('manufacturer:')){
+     const manufacturer=row.dataset.label;
+     document.querySelectorAll('.manufacturer-drill-row').forEach(btn=>{
+       btn.classList.toggle('active',btn.dataset.manufacturer===manufacturer);
+     });
+     document.getElementById('airline-drilldown').style.display='none';
+     drawSelectedPositionSeries(row.dataset.label);
+    }else{
+     const drill=document.getElementById('airline-drilldown');
+     if(drill)drill.style.display='none';
+     drawSelectedPositionSeries(row.dataset.label);
+    }
+   };
+  });
+  document.getElementById('error').textContent='';
+ }catch(e){document.getElementById('error').textContent=e.message}
+}
+function drawSelectedPositionSeries(label){
+ let series=window._positionSeriesData||[];
+ const selected=window._positionSelectedMetric||'positions';
+ let values=[];
+ let axisLabel='Position count';
+ if(selected==='average'){
+  values=series.map(x=>Number(x.positionCount||x.count||x.positions||0));
+  axisLabel='Average position count';
+ }else if(selected==='aircraft'){
+  values=series.map(x=>((x.aircraft||x.aircraftCount||[]).length||0));
+  axisLabel='Aircraft count';
+ }else if(selected==='flights'){
+  values=series.map(x=>((x.flights||x.flightCount||[]).length||0));
+  axisLabel='Flight count';
+ }else if(selected==='airlines'){
+  values=series.map(x=>((x.airlines||x.airlineCount||[]).length||0));
+  axisLabel='Airline count';
+ }else if(selected.startsWith('event:')){
+  const name=selected.slice('event:'.length);
+  values=(window._positionEventSeries||[]).map(bucket=>Number(bucket.counts?.[name]||0));
+  series=(window._positionEventSeries||[]).map(bucket=>({timestamp:bucket.timestamp*1000}));
+  axisLabel=label.replaceAll('_',' ');
+ }else if(selected.startsWith('manufacturer:')){
+  const name=selected.slice('manufacturer:'.length);
+  values=series.map(x=>Number((x.manufacturers||{})[name]||0));
+  axisLabel=name;
+ }else{
+  values=series.map(x=>Number(x.positionCount||x.count||x.positions||0));
+ }
+ const c=document.getElementById('chart'),ctx=c.getContext('2d');
+ c.width=c.clientWidth;c.height=c.clientHeight;ctx.clearRect(0,0,c.width,c.height);
+ const left=58,right=18,top=20,bottom=44,plotW=c.width-left-right,plotH=c.height-top-bottom;
+ const peak=values.length?Math.max(...values):0;
+ const axisMax=peak>0?Math.ceil(peak/100)*100:1;
+ ctx.fillStyle='#8fa3c0';ctx.font='11px Segoe UI';ctx.strokeStyle='#30363d';
+ for(let i=0;i<=4;i++){
+  const y=top+plotH*i/4;
+  ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(left+plotW,y);ctx.stroke();
+  const tick=Math.round(axisMax*(1-i/4));
+  ctx.textAlign='right';ctx.fillText(tick.toLocaleString(),left-8,y+4);
+ }
+ ctx.strokeStyle='#8fa3c0';ctx.beginPath();ctx.moveTo(left,top);ctx.lineTo(left,top+plotH);ctx.lineTo(left+plotW,top+plotH);ctx.stroke();
+ ctx.textAlign='center';ctx.fillText('Time',left+plotW/2,c.height-2);
+ ctx.save();ctx.translate(14,c.height/2);ctx.rotate(-Math.PI/2);ctx.textAlign='center';ctx.fillText(axisLabel,0,0);ctx.restore();
+ ctx.strokeStyle='#58a6ff';ctx.lineWidth=2;ctx.beginPath();
+ values.forEach((v,i)=>{
+  const x=values.length>1?left+i/(values.length-1)*plotW:left+plotW/2;
+  const y=top+plotH-Math.max(0,v)/axisMax*plotH;
+  i?ctx.lineTo(x,y):ctx.moveTo(x,y);
+ });
+ ctx.stroke();
+ ctx.fillStyle='#8fa3c0';ctx.textAlign='center';
+ for(let i=0;i<=5;i++){
+  const idx=values.length?Math.round((values.length-1)*i/5):0;
+  const ts=series[idx]?.timestamp;
+  const label=ts?new Date(ts).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):i===0?'Start':i===5?'Now':'';
+  ctx.fillText(label,left+plotW*i/5,c.height-18);
+ }
+}
+document.getElementById('refresh').onclick=refresh;
+document.getElementById('window').onchange=refresh;
+refresh();
+setInterval(refresh,60000);
+</script></body></html>

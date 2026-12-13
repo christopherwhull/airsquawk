@@ -76,6 +76,21 @@ At touchdown the sim checks the gap since the last landing on the same runway:
 
 An aircraft on final to a runway that has just been closed also goes around.
 
+### En-route conflict separation
+
+Every five seconds, the simulator scans airborne IFR and high-altitude VFR traffic.
+When aircraft are within 3 nm horizontally and 1,000 ft vertically:
+
+- For IFR/IFR conflicts, one aircraft is issued a temporary `SEPxxxx` fix
+  approximately 12 nm ahead, 45 degrees away from the conflicting traffic.
+  The original route remains after the temporary fix.
+- For IFR/VFR conflicts, the IFR aircraft keeps the existing vertical resolution
+  and is climbed at least 1,000 ft above the VFR aircraft.
+
+The temporary fix remains active for at most three minutes and is shown as a
+`vector` next fix. Each resolution is recorded as a `conflict` incident with the
+fix coordinates and vector bearing.
+
 ### Go-around
 
 A go-around has its own phase, `go_around`, shown as "Go Around" on every page.

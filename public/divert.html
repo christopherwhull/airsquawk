@@ -41,6 +41,14 @@
   .stat { background: var(--surface2); border-radius: 6px; padding: 7px 9px; }
   .stat .k { font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
   .stat .v { font-size: 1.02rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .waypoint-table { grid-column: 1 / -1; margin-top: 4px; background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .waypoint-table table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+  .waypoint-table th { text-align: left; color: var(--muted); font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.06em; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+  .waypoint-table th.r, .waypoint-table td.r { text-align: right; }
+  .waypoint-table td { padding: 6px 8px; border-bottom: 1px solid rgba(48,54,61,0.45); font-variant-numeric: tabular-nums; }
+  .waypoint-table tr:last-child td { border-bottom: none; }
+  .waypoint-table tr.next { background: rgba(88,166,255,0.12); }
+  .waypoint-table .fix-name { color: var(--accent); font-weight: 700; }
   .flist { max-height: 210px; overflow: auto; margin-top: 8px; border: 1px solid var(--border); border-radius: 6px; }
   .flist div { padding: 5px 9px; cursor: pointer; display: flex; gap: 10px; font-variant-numeric: tabular-nums; font-size: 0.84rem; }
   .flist div:hover { background: var(--surface2); }
@@ -111,6 +119,8 @@
             font-size: 11px; color: var(--muted); line-height: 1.7; }
   .legend i { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 6px; border-radius: 2px; }
 </style>
+<link rel="stylesheet" href="/page-nav.css">
+<script src="/page-nav.js" defer></script>
 </head>
 <body>
 <header>
@@ -126,6 +136,16 @@
     <input id="flight-q" placeholder="Search callsign, hex, or airport (e.g. SWA, KORD)" autocomplete="off">
     <div class="flist" id="flist"></div>
     <div class="fl-info" id="fl-info" hidden></div>
+  </section>
+
+  <section class="card off" id="c-fix">
+    <h2><span><span class="step">2</span>Send to fix</span></h2>
+    <div class="row">
+      <input id="fix-name" class="code" placeholder="Fix name, e.g. JUDDI" maxlength="12" autocomplete="off" spellcheck="false">
+      <button class="btn-main" id="fix-go" disabled>Send to fix</button>
+    </div>
+    <div class="muted" style="font-size:.74rem;margin-top:8px">Places this fix first in the remaining flight plan and preserves all later fixes.</div>
+    <div id="fix-msg"></div>
   </section>
 
   <section class="card off" id="c-dst">
@@ -247,6 +267,31 @@ $('flist').addEventListener('click', e => {
 });
 $('flight-q').addEventListener('input', renderFlights);
 
+$('fix-name').addEventListener('input', () => {
+    $('fix-go').disabled = !state.hex || !$('fix-name').value.trim();
+});
+$('fix-go').addEventListener('click', async () => {
+    if (!state.hex) return;
+    const fix = $('fix-name').value.trim().toUpperCase();
+    if (!fix) return;
+    $('fix-go').disabled = true;
+    try {
+        const r = await fetch(`/api/sim/send-to-fix/${encodeURIComponent(state.hex)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fix })
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || r.statusText);
+        $('fix-msg').innerHTML = `<div class="msg ok"><b>${esc(d.flight)}</b> sent to <b>${esc(d.fix)}</b> · ${d.dist_nm} nm · ${d.waypoints_retained} later fix${d.waypoints_retained === 1 ? '' : 'es'} retained.</div>`;
+        await refreshOptions(false);
+    } catch (e) {
+        $('fix-msg').innerHTML = `<div class="msg err">${esc(e.message)}</div>`;
+    } finally {
+        $('fix-go').disabled = !$('fix-name').value.trim();
+    }
+});
+
 async function selectFlight(hex) {
     state.hex = hex;
     const dv = $('dst').value.trim().toUpperCase();
@@ -254,6 +299,8 @@ async function selectFlight(hex) {
     renderFlights();
     $('msg').innerHTML = '';
     await refreshOptions();
+    $('c-fix').classList.remove('off');
+    $('fix-go').disabled = !$('fix-name').value.trim();
     $('c-dst').classList.remove('off');
     if (!$('dst').value) $('dst').focus();
 }
@@ -292,14 +339,72 @@ async function refreshOptions(resetChoices) {
     renderRoutes(); renderStars(); renderRwys(); renderSummary(); drawMap();
 }
 
+function distanceNm(aLat, aLon, bLat, bLon) {
+    const R = 3440.065;
+    const p1 = aLat * Math.PI / 180;
+    const p2 = bLat * Math.PI / 180;
+    const dLat = (bLat - aLat) * Math.PI / 180;
+    const dLon = (bLon - aLon) * Math.PI / 180;
+    const h = Math.sin(dLat / 2) ** 2
+        + Math.cos(p1) * Math.cos(p2) * Math.sin(dLon / 2) ** 2;
+    return R * 2 * Math.asin(Math.sqrt(h));
+}
+
+function bearingDeg(aLat, aLon, bLat, bLon) {
+    const p1 = aLat * Math.PI / 180;
+    const p2 = bLat * Math.PI / 180;
+    const dLon = (bLon - aLon) * Math.PI / 180;
+    const y = Math.sin(dLon) * Math.cos(p2);
+    const x = Math.cos(p1) * Math.sin(p2)
+        - Math.sin(p1) * Math.cos(p2) * Math.cos(dLon);
+    return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+
 function renderFlightInfo(f) {
     const el = $('fl-info');
     el.hidden = false;
     const dv = f.divert ? ` <span class="badge b-gen">diverted from ${esc(f.divert.from)}</span>` : '';
+    const nf = f.next_fix;
+    const fp = f.flightplan || {};
+    const route = fp.route_block || fp.route || '—';
+    const nextFix = nf?.id
+        ? `${esc(nf.id)}${nf.dist_nm != null ? ` · ${nf.dist_nm} nm` : ''}`
+        : 'Destination';
+    const waypointRows = [];
+    const addRows = (items, source) => {
+        for (const w of items || []) {
+            if (!w) continue;
+            const id = typeof w === 'string' ? w : (w.id || w.fix || '');
+            const lat = typeof w === 'object' ? w.lat : null;
+            const lon = typeof w === 'object' ? w.lon : null;
+            const key = id || (lat != null && lon != null ? `${lat.toFixed(4)},${lon.toFixed(4)}` : '');
+            if (!key) continue;
+            if (waypointRows.some(r => r.id === key)) continue;
+            waypointRows.push({ id: key, lat, lon, source });
+        }
+    };
+    addRows(fp.sid_waypoints, 'SID');
+    addRows(fp.waypoints, 'Route');
+    addRows(fp.star_waypoints, 'STAR');
+
     el.innerHTML = [
         ['Flight', esc(f.flight) + dv], ['Route', `${esc(f.dep)} → ${esc(f.dst)}`],
         ['Phase', esc(f.phase)], ['Altitude', `${Math.round(f.alt).toLocaleString()} ft`],
-    ].map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+        ['Flight Plan', esc(route)], ['Next Fix', nextFix],
+    ].map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('')
+        + (waypointRows.length ? `<div class="waypoint-table"><table><thead><tr><th>#</th><th>Fix</th><th>Lat</th><th>Lon</th><th class="r">Distance</th><th class="r">Bearing</th><th>Source</th></tr></thead><tbody>`
+            + waypointRows.map((w, i) => {
+                const next = nf?.id && w.id === nf.id;
+                const dist = w.lat != null && w.lon != null
+                    ? distanceNm(f.lat, f.lon, w.lat, w.lon)
+                    : null;
+                const bearing = w.lat != null && w.lon != null
+                    ? bearingDeg(f.lat, f.lon, w.lat, w.lon)
+                    : null;
+                return `<tr class="${next ? 'next' : ''}"><td>${i + 1}</td><td class="fix-name">${esc(w.id)}${next ? ' · NEXT' : ''}</td><td>${w.lat != null ? w.lat.toFixed(4) : '—'}</td><td>${w.lon != null ? w.lon.toFixed(4) : '—'}</td><td class="r">${dist != null ? `${dist.toFixed(1)} nm` : '—'}</td><td class="r">${bearing != null ? `${bearing.toFixed(0).padStart(3, '0')}°` : '—'}</td><td>${esc(w.source)}</td></tr>`;
+            }).join('')
+            + '</tbody></table></div>'
+            : '<div class="waypoint-table"><table><tbody><tr><td class="muted" style="padding:10px">No waypoint data in the current flight plan.</td></tr></tbody></table></div>');
 }
 
 function renderRoutes() {

@@ -2,6 +2,18 @@
 function _escHtml(s) {
     return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+function _safeImageUrl(value) {
+    if (typeof value !== 'string') return null;
+    const url = value.trim();
+    if (!url) return null;
+    if (url.startsWith('/')) return url;
+    try {
+        const parsed = new URL(url, window.location.origin);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null;
+    } catch {
+        return null;
+    }
+}
 function trackerUrl(hex, callsign) {
     const h = String(hex || '').trim().toLowerCase();
     if (/^~?[0-9a-f]{6}$/.test(h)) return `/tracker?hex=${encodeURIComponent(h)}`;
@@ -929,7 +941,7 @@ function updateAircraftTable(aircraft) {
         // Format type with model
         let typeDisplay = ac.aircraft_type || 'N/A';
         if (ac.aircraft_model && ac.aircraft_model !== 'N/A') {
-            typeDisplay = `<span title="${ac.aircraft_model}">${ac.aircraft_type}</span>`;
+            typeDisplay = `<span title="${_escHtml(ac.aircraft_model)}">${_escHtml(ac.aircraft_type)}</span>`;
         }
         
         // Create cells individually for better control
@@ -943,8 +955,9 @@ function updateAircraftTable(aircraft) {
         airlineCell.textContent = airlineDisplay;
         
         const airlineLogoCell = document.createElement('td');
-        if (ac.airlineLogo) {
-            airlineLogoCell.innerHTML = `<img src="${ac.airlineLogo}" alt="${airlineName} logo" style="height: 30px; max-width: 60px; object-fit: contain;">`;
+        const safeAirlineLogo = _safeImageUrl(ac.airlineLogo);
+        if (safeAirlineLogo) {
+            airlineLogoCell.innerHTML = `<img src="${_escHtml(safeAirlineLogo)}" alt="${_escHtml(airlineName)} logo" style="height: 30px; max-width: 60px; object-fit: contain;">`;
         } else {
             airlineLogoCell.textContent = '—';
         }
@@ -959,8 +972,9 @@ function updateAircraftTable(aircraft) {
         manufacturerCell.textContent = ac.manufacturer || 'N/A';
         
         const manufacturerLogoCell = document.createElement('td');
-        if (ac.manufacturerLogo) {
-            manufacturerLogoCell.innerHTML = `<img src="${ac.manufacturerLogo}" alt="${ac.manufacturer} logo" style="height: 30px; max-width: 60px; object-fit: contain;">`;
+        const safeManufacturerLogo = _safeImageUrl(ac.manufacturerLogo);
+        if (safeManufacturerLogo) {
+            manufacturerLogoCell.innerHTML = `<img src="${_escHtml(safeManufacturerLogo)}" alt="${_escHtml(ac.manufacturer)} logo" style="height: 30px; max-width: 60px; object-fit: contain;">`;
         } else {
             manufacturerLogoCell.textContent = '—';
         }
@@ -1169,12 +1183,13 @@ async function loadAirlineStats(hoursBack = null) {
                 
                 // Create cells with data attributes for sorting
                 const codeCell = document.createElement('td');
-                codeCell.innerHTML = `<strong>${airline.code}</strong>`;
+                codeCell.innerHTML = `<strong>${_escHtml(airline.code)}</strong>`;
                 
                 const logoCell = document.createElement('td');
                 logoCell.className = 'logo-cell';
-                if (airline.logo) {
-                    logoCell.innerHTML = `<img src="${airline.logo}" alt="${airline.name} logo" style="height: 30px; max-width: 60px; object-fit: contain;">`;
+                const safeAirlineLogo = _safeImageUrl(airline.logo);
+                if (safeAirlineLogo) {
+                    logoCell.innerHTML = `<img src="${_escHtml(safeAirlineLogo)}" alt="${_escHtml(airline.name)} logo" style="height: 30px; max-width: 60px; object-fit: contain;">`;
                 } else {
                     logoCell.textContent = '—';
                 }
@@ -1216,8 +1231,9 @@ async function loadAirlineStats(hoursBack = null) {
                 row.appendChild(topManuCell);
                 const topManuLogoCell = document.createElement('td');
                 topManuLogoCell.className = 'logo-cell';
-                if (airline.topManufacturerLogo) {
-                    topManuLogoCell.innerHTML = `<img src="${airline.topManufacturerLogo}" alt="${airline.topManufacturer} logo" style="height: 30px; max-width: 60px; object-fit: contain; margin-right: 8px;" onerror="this.style.display='none';">`;
+                const safeTopManufacturerLogo = _safeImageUrl(airline.topManufacturerLogo);
+                if (safeTopManufacturerLogo) {
+                    topManuLogoCell.innerHTML = `<img src="${_escHtml(safeTopManufacturerLogo)}" alt="${_escHtml(airline.topManufacturer)} logo" style="height: 30px; max-width: 60px; object-fit: contain; margin-right: 8px;" onerror="this.style.display='none';">`;
                 } else {
                     topManuLogoCell.textContent = '';
                 }
@@ -1398,7 +1414,7 @@ async function loadAirlineFlights(airlineCode, airlineName, windowVal) {
     } catch (error) {
         console.error('Error loading airline flights:', error);
         const summaryElem = document.getElementById('airline-flights-summary');
-        summaryElem.innerHTML = `<span style="color: #f44336;">Error loading flights: ${error.message}</span>`;
+        summaryElem.innerHTML = `<span style="color: #f44336;">Error loading flights: ${_escHtml(error.message)}</span>`;
     }
 }
 
@@ -2371,7 +2387,7 @@ async function loadCachePositionStats() {
         try { hideSpinnerForTab('cache'); } catch (e) {}
     } catch (error) {
         console.error('Error loading cache position stats:', error);
-        document.getElementById('cache-position-stats-summary').innerHTML = `<strong style="color: red;">Error: ${error.message}</strong>`;
+        document.getElementById('cache-position-stats-summary').innerHTML = `<strong style="color: red;">Error: ${_escHtml(error.message)}</strong>`;
         try { hideSpinnerForTab('cache', `<span style=\"color:#f44336;\">Error loading cache stats</span>`); } catch (e) {}
     }
 }
@@ -2817,7 +2833,7 @@ async function loadSquawkTransitions(hoursBack = null) {
         console.error('Error loading squawk transitions:', error);
         const summaryDiv = document.getElementById('squawk-summary');
         if (summaryDiv) {
-            summaryDiv.innerHTML = `<div style="color: #d32f2f; padding: 12px; background: #ffebee; border-radius: 4px;">Error loading data: ${error.message}</div>`;
+            summaryDiv.innerHTML = `<div style="color: #d32f2f; padding: 12px; background: #ffebee; border-radius: 4px;">Error loading data: ${_escHtml(error.message)}</div>`;
         }
     } finally {
         try { hideSpinnerForTab('squawk'); } catch (e) {}
@@ -2965,7 +2981,7 @@ async function loadFlights(hoursBack = null) {
             } catch (error) {
                 try { console.error('Error loading airline flights:', error); } catch (e) {}
                 const summaryElem = document.getElementById('airline-flights-summary');
-                if (summaryElem) summaryElem.innerHTML = `<span style="color: #f44336;">Error loading flights: ${error.message}</span>`;
+                if (summaryElem) summaryElem.innerHTML = `<span style="color: #f44336;">Error loading flights: ${_escHtml(error.message)}</span>`;
                 try { hideSpinnerForTab('airline-flights', `<span style=\"color:#f44336;\">Error loading flights</span>`); } catch (e) {}
             }
             // Try fetching airline database from server
@@ -3651,7 +3667,7 @@ async function loadCacheStatus() {
         console.error('Error loading cache status:', error);
         const statusDiv = document.getElementById('cache-status');
         if (statusDiv) {
-            statusDiv.innerHTML = `<div style="color: #f44336;">❌ Error loading cache status: ${error.message}</div>`;
+            statusDiv.innerHTML = `<div style="color: #f44336;">❌ Error loading cache status: ${_escHtml(error.message)}</div>`;
         }
         try { updateAirlineDBIndicator(); } catch (e) { /* ignore */ }
     }
@@ -3672,7 +3688,7 @@ async function clearHeatmapCache() {
         // Show success message
         const statusDiv = document.getElementById('cache-status');
         if (statusDiv) {
-            statusDiv.innerHTML = `<div style="color: #4caf50;">✅ ${data.message}</div>`;
+            statusDiv.innerHTML = `<div style="color: #4caf50;">✅ ${_escHtml(data.message)}</div>`;
         }
         
         // Reload cache status after a short delay
@@ -3682,7 +3698,7 @@ async function clearHeatmapCache() {
         console.error('Error clearing cache:', error);
         const statusDiv = document.getElementById('cache-status');
         if (statusDiv) {
-            statusDiv.innerHTML = `<div style="color: #f44336;">❌ Error clearing cache: ${error.message}</div>`;
+            statusDiv.innerHTML = `<div style="color: #f44336;">❌ Error clearing cache: ${_escHtml(error.message)}</div>`;
         }
     }
 }

@@ -326,10 +326,19 @@ if (config.logging.enableW3C) {
     app.use(morgan(config.logging.format, { stream: accessLogStream }));
 }
 
-// --- Heatmap Viewer Routes ---
-app.get('/heatmap-leaflet', (req, res) => {
-    res.sendFile(path.join(__dirname, 'public', 'heatmap-leaflet.html'));
+// --- Dedicated Dashboard Pages ---
+app.get(['/dashboard/live', '/dashboard/airlines', '/dashboard/flights',
+         '/dashboard/positions', '/dashboard/squawk', '/dashboard/reception',
+         '/dashboard/cache'], (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'dashboard-page.html'));
 });
+app.get(['/live', '/dashboard/live'], (req, res) => res.sendFile(path.join(__dirname, 'public', 'live.html')));
+app.get(['/airlines', '/dashboard/airlines'], (req, res) => res.sendFile(path.join(__dirname, 'public', 'airlines.html')));
+app.get(['/flights', '/dashboard/flights'], (req, res) => res.sendFile(path.join(__dirname, 'public', 'flights.html')));
+app.get(['/positions', '/dashboard/positions'], (req, res) => res.sendFile(path.join(__dirname, 'public', 'positions.html')));
+app.get(['/squawk', '/dashboard/squawk'], (req, res) => res.sendFile(path.join(__dirname, 'public', 'squawk.html')));
+app.get(['/reception', '/dashboard/reception'], (req, res) => res.sendFile(path.join(__dirname, 'public', 'reception.html')));
+app.get(['/cache', '/dashboard/cache'], (req, res) => res.sendFile(path.join(__dirname, 'public', 'cache.html')));
 
 app.get('/tracker', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'aircraft-tracker.html'));
@@ -337,6 +346,9 @@ app.get('/tracker', (req, res) => {
 
 app.get('/insert-flights', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'insert-flights.html'));
+});
+app.get('/arrivals-departures', (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'arrivals-departures.html'));
 });
 app.get('/divert', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'divert.html'));
@@ -1008,7 +1020,8 @@ const fetchDataOnce = async () => {
                             flight: ac.flight || '',
                             from: lastSquawkSeen[ac.hex],
                             to: ac.squawk,
-                            timestamp: now
+                            timestamp: now,
+                            altitude: ac.alt_baro ?? null
                         });
                     }
                     lastSquawkSeen[ac.hex] = ac.squawk;

@@ -145,6 +145,8 @@
   .stt button:disabled { opacity: 0.4; cursor: default; }
   .apt-closed { background: rgba(248,81,73,0.12); color: var(--red); padding: 8px 10px; border-radius: 6px; font-weight: 600; font-size: 0.85rem; margin-bottom: 10px; }
 </style>
+<link rel="stylesheet" href="/page-nav.css">
+<script src="/page-nav.js" defer></script>
 </head>
 <body>
 <div style="background:#7c5500;color:#ffd87a;text-align:center;padding:6px 12px;font-size:13px;font-weight:600;letter-spacing:.03em;position:sticky;top:0;z-index:20;border-bottom:1px solid #a06c00;">
@@ -153,16 +155,22 @@
 <header>
   <h1>✈ Insert Flights</h1>
   <a id="lnk-arr" href="arrival-sequence.html" target="_blank">Arrivals board ↗</a>
+  <a href="/arrivals-departures" target="_blank">Arrivals &amp; Departures ↗</a>
   <a href="/heatmap-v2" target="_blank">Heatmap ↗</a>
 </header>
 
 <main>
   <section>
     <div class="card">
-      <h2>Destination</h2>
+      <h2 id="airport-card-title">Destination</h2>
       <div class="dst-row">
         <div>
-          <label class="f" for="dst">Airport</label>
+          <label class="f" for="mode">Flight type</label>
+          <select id="mode" class="code" style="width:170px">
+            <option value="airborne">Airborne arrivals</option>
+            <option value="departure">Ground departures</option>
+          </select>
+          <label class="f" for="dst" id="dst-label" style="margin-left:14px">Destination airport</label>
           <input id="dst" class="code" list="airports" placeholder="KMDW" maxlength="4" autocomplete="off" spellcheck="false">
         </div>
         <div id="dst-name">Pick any airport the simulator knows.</div>
@@ -173,14 +181,14 @@
       <h2>Flights</h2>
       <table class="groups">
         <thead><tr>
-          <th>From</th><th class="r">Count</th><th>Start distance (nm)</th><th>Altitude (ft)</th><th>Callsign</th><th></th>
+          <th id="from-heading">From</th><th class="r">Count</th><th class="start-col">Start distance (nm)</th><th class="alt-col">Altitude (ft)</th><th class="sid-col">Departure SID</th><th class="star-col">Arrival STAR</th><th>Callsign</th><th></th>
         </tr></thead>
         <tbody id="groups"></tbody>
       </table>
       <div class="row-actions">
         <button class="btn-ghost" id="add-row">+ Add origin</button>
       </div>
-      <p class="hint">Each row starts its flights at random spots on the side of the destination facing the origin,
+      <p class="hint" id="groups-hint">Each row starts its flights at random spots on the side of the destination facing the origin,
         spread ±18° around that bearing, between the two distances. Leave <b>From</b> blank for random origins.
         A callsign can only be given when the count is 1.</p>
       <div class="submit-row">
@@ -289,12 +297,16 @@ function addRow(v = {}) {
     tr.innerHTML = `
       <td><input class="code dep" list="airports" maxlength="4" placeholder="random" value="${esc(v.dep)}"></td>
       <td class="r"><input class="num count" type="number" min="1" max="500" value="${v.count}"></td>
-      <td><div class="rng"><input class="num min" type="number" min="0" max="400" value="${v.min_nm}"> – <input class="num max" type="number" min="1" max="400" value="${v.max_nm}"></div></td>
-      <td><div class="rng"><input class="num amin" type="number" min="1000" max="41000" step="1000" value="${v.alt_min}"> – <input class="num amax" type="number" min="1000" max="41000" step="1000" value="${v.alt_max}"></div></td>
+      <td class="start-col"><div class="rng"><input class="num min" type="number" min="0" max="400" value="${v.min_nm}"> – <input class="num max" type="number" min="1" max="400" value="${v.max_nm}"></div></td>
+      <td class="alt-col"><div class="rng"><input class="num amin" type="number" min="1000" max="41000" step="1000" value="${v.alt_min}"> – <input class="num amax" type="number" min="1000" max="41000" step="1000" value="${v.alt_max}"></div></td>
+      <td class="sid-col"><select class="proc sid"><option value="">Choose SID</option></select></td>
+      <td class="star-col"><select class="proc star"><option value="">Choose STAR</option></select></td>
       <td><input class="code cs" maxlength="8" placeholder="auto" value="${esc(v.flight)}" style="width:96px"></td>
       <td><button class="x" title="Remove">✕</button></td>`;
     tr.querySelector('.x').onclick = () => { tr.remove(); if (!$('groups').children.length) addRow(); validate(); };
     tr.querySelectorAll('input').forEach(i => i.addEventListener('input', validate));
+    tr.querySelector('.dep').addEventListener('input', refreshProcedureOptions);
+    tr.querySelectorAll('select.proc').forEach(s => s.addEventListener('change', validate));
     $('groups').appendChild(tr);
     validate();
 }
@@ -308,23 +320,63 @@ function readRows() {
             count: parseInt(q('.count').value, 10),
             min_nm: parseFloat(q('.min').value), max_nm: parseFloat(q('.max').value),
             alt_min: parseInt(q('.amin').value, 10), alt_max: parseInt(q('.amax').value, 10),
+            sid: q('.sid')?.value.trim().toUpperCase() || '',
+            star: q('.star')?.value.trim().toUpperCase() || '',
             flight: q('.cs').value.trim().toUpperCase(),
         };
     });
 }
 
+function refreshProcedureOptions() {
+    const dep = $('dst').value.trim().toUpperCase();
+    const depInfo = airports[dep];
+    const depSids = depInfo?.sids || [];
+    for (const tr of $('groups').children) {
+        const sidSelect = tr.querySelector('.sid');
+        const starSelect = tr.querySelector('.star');
+        const dst = tr.querySelector('.dep').value.trim().toUpperCase();
+        const starInfo = airports[dst];
+        const stars = starInfo?.stars || [];
+        if (sidSelect) {
+            const oldSid = sidSelect.value;
+            sidSelect.innerHTML = '<option value="">Choose SID</option>' +
+                depSids.map(name => `<option value="${esc(name)}">${esc(name)}</option>`).join('');
+            sidSelect.value = depSids.includes(oldSid) ? oldSid : '';
+        }
+        if (starSelect) {
+            const oldStar = starSelect.value;
+            starSelect.innerHTML = '<option value="">Choose STAR</option>' +
+                stars.map(name => `<option value="${esc(name)}">${esc(name)}</option>`).join('');
+            starSelect.value = stars.includes(oldStar) ? oldStar : '';
+        }
+    }
+}
+
 function validate() {
     const dst = $('dst').value.trim().toUpperCase();
     const dstOk = !!airports[dst];
+    const ground = $('mode').value === 'departure';
     $('dst').classList.toggle('bad', !!dst && !dstOk);
     let ok = dstOk, total = 0;
     for (const r of readRows()) {
         const q = c => r.tr.querySelector(c);
+        let depBad = false;
+        let distanceBad = false;
+        let altitudeBad = false;
+        if (ground) {
+            depBad = !r.dep || !airports[r.dep] || r.dep === dst;
+        } else {
+            depBad = !!r.dep && (!airports[r.dep] || r.dep === dst);
+            distanceBad = !(r.min_nm >= 0) || !(r.max_nm >= r.min_nm && r.max_nm > 0);
+            altitudeBad = !(r.alt_min >= 1000) || !(r.alt_max >= r.alt_min && r.alt_max <= 41000);
+        }
         const bad = {
-            '.dep': r.dep && (!airports[r.dep] || r.dep === dst),
+            '.dep': depBad,
             '.count': !(r.count >= 1 && r.count <= 500) || (r.flight && r.count !== 1),
-            '.min': !(r.min_nm >= 0), '.max': !(r.max_nm >= r.min_nm && r.max_nm > 0),
-            '.amin': !(r.alt_min >= 1000), '.amax': !(r.alt_max >= r.alt_min && r.alt_max <= 41000),
+            '.min': distanceBad, '.max': distanceBad,
+            '.amin': altitudeBad, '.amax': altitudeBad,
+            '.sid': ground && !r.sid,
+            '.star': ground && !r.star,
             '.cs': r.flight && !/^[A-Z0-9]{2,8}$/.test(r.flight),
         };
         for (const [c, b] of Object.entries(bad)) { q(c).classList.toggle('bad', !!b); if (b) ok = false; }
@@ -340,15 +392,48 @@ function validate() {
 }
 let pendingAdd = 0;
 
+function applyMode() {
+    const ground = $('mode').value === 'departure';
+    $('airport-card-title').textContent = ground ? 'Departure airport' : 'Destination';
+    $('dst-label').textContent = ground ? 'Departure airport' : 'Destination airport';
+    $('dst-name').textContent = ground
+        ? 'Flights will queue on the ground at this airport.'
+        : 'Pick any airport the simulator knows.';
+    $('from-heading').textContent = ground ? 'Destination' : 'From';
+    document.querySelectorAll('.groups .start-col, .groups .alt-col').forEach(el => {
+        el.style.display = ground ? 'none' : '';
+    });
+    document.querySelectorAll('.groups .sid-col, .groups .star-col').forEach(el => {
+        el.style.display = ground ? '' : 'none';
+    });
+    if (ground) {
+        document.querySelectorAll('.groups .dep').forEach(input => {
+            input.placeholder = 'KMDW';
+        });
+    } else {
+        document.querySelectorAll('.groups .dep').forEach(input => {
+            input.placeholder = 'random';
+        });
+    }
+    $('groups-hint').innerHTML = ground
+        ? 'Each row adds aircraft on the ground at the departure airport, queued for takeoff. Select a published SID and STAR for the departure/destination pair. A callsign can only be given when count is 1.'
+        : 'Each row starts its flights at random spots on the side of the destination facing the origin, spread ±18° around that bearing, between the two distances. Leave <b>From</b> blank for random origins. A callsign can only be given when the count is 1.';
+    refreshProcedureOptions();
+    validate();
+}
+
 // ---------------------------------------------------------------- insert
 function setMsg(kind, html) { $('msg').innerHTML = html ? `<div class="msg ${kind}">${html}</div>` : ''; }
 
 async function insert() {
     if (!validate()) return;
     const dst = $('dst').value.trim().toUpperCase();
+    const ground = $('mode').value === 'departure';
     const flights = readRows().map(r => {
-        const o = { dst, count: r.count, min_nm: r.min_nm, max_nm: r.max_nm, alt_min: r.alt_min, alt_max: r.alt_max };
-        if (r.dep) o.dep = r.dep;
+        const o = ground
+            ? { dep: dst, dst: r.dep, count: r.count, phase: 'departure', sid: r.sid, star: r.star }
+            : { dst, count: r.count, min_nm: r.min_nm, max_nm: r.max_nm, alt_min: r.alt_min, alt_max: r.alt_max };
+        if (!ground && r.dep) o.dep = r.dep;
         if (r.flight) o.flight = r.flight;
         return o;
     });
@@ -873,12 +958,19 @@ setInterval(() => { if (!spdEditing) loadSpeeds(); }, 30000);
 // ---------------------------------------------------------------- start
 $('dst').addEventListener('input', pickDst);
 $('dst').addEventListener('change', pickDst);
+$('dst').addEventListener('input', refreshProcedureOptions);
+$('dst').addEventListener('change', refreshProcedureOptions);
+$('mode').addEventListener('change', applyMode);
 $('add-row').onclick = () => addRow({ count: 10 });
 $('go').onclick = insert;
 addRow({ dep: '', count: 10 });
 loadAirports().then(() => {
-    const q = new URLSearchParams(location.search).get('dst');
-    if (q) { $('dst').value = q.toUpperCase(); pickDst(); }
+    const q = new URLSearchParams(location.search);
+    const mode = (q.get('mode') || '').toLowerCase();
+    if (mode === 'departure' || mode === 'ground') $('mode').value = 'departure';
+    const airport = q.get('dst');
+    if (airport) { $('dst').value = airport.toUpperCase(); pickDst(); }
+    applyMode();
 });
 </script>
 </body>

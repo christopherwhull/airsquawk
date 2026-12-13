@@ -2,6 +2,26 @@
 
 All notable changes to the Aircraft Dashboard project will be documented in this file.
 
+## [3.5.0] - 2026-12-12
+
+### Added
+- Dedicated dashboard pages for Live, Airlines, Flights, Positions, Squawk, Reception and Cache Status with a shared Pages menu.
+- Reception analysis with bearing, altitude and 3D altitude coverage, preset windows, custom time ranges, unique-aircraft counts and receiver coordinates.
+- Cache Status dashboard combining server caches, reference databases, heatmap statistics, logo coverage, S3 operations and recent processing times.
+- Automatic en-route IFR/IFR conflict resolution with temporary 12 nm, 45-degree `SEPxxxx` fly-to fixes while retaining later route fixes; IFR/VFR conflicts continue to use vertical resolution.
+- Updated tracker handling for callsign and registration searches, including N-numbers.
+
+### Changed
+- Aircraft tracker zoom now follows Heatmap v2 behavior: it centers at `max(current zoom, 8)` instead of repeatedly resetting a user-selected closer zoom.
+- Heatmap and tracker pages show ATC separation vectors as `vector` next fixes and draw the temporary fix clearly on the tracker.
+- API metadata and project references now document page routes, cache/reception response fields, simulator speed behavior, log locations and the published HTML guide.
+
+### Fixed
+- Reception endpoint custom time ranges, string coordinate/altitude handling and 3D altitude display.
+- Squawk transition merging, current live snapshot freshness and N-number enrichment.
+- Tracker searches no longer remain at "Searching…" when the simulator is unavailable or the aircraft is not live.
+- Cache, reception and tracker guide screenshots now reflect the current layouts and use IFR chart tiles without a street-map haze.
+
 ## [3.0.0] - 2026-12-12
 
 A new major version: the simulator flies international routes (North Atlantic

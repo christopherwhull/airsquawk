@@ -105,6 +105,7 @@ a.ac-link:hover { color: var(--accent); border-bottom-color: var(--accent); }
 .tab-button {
   background: var(--panel-2); color: var(--muted); border: none; border-right: 1px solid var(--line-2);
   border-radius: 0; padding: 6px 14px; font-size: 12px; font-weight: 500; margin: 0;
+  display: inline-block; text-decoration: none;
 }
 .tab-button:last-child { border-right: none; }
 .tab-button:hover { background: var(--hover); color: var(--text-2); }

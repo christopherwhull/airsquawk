@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Flights — AirSquawk</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/page-nav.css"><script src="/page-nav.js" defer></script>
+<style>.page{padding:16px}.toolbar{display:flex;gap:8px;margin-bottom:12px}select,button{background:var(--panel-2);border:1px solid var(--line-2);color:var(--text);padding:6px 8px;border-radius:5px}table{width:100%;border-collapse:collapse;font-size:.82rem}th{color:var(--muted);text-align:left;padding:8px;border-bottom:1px solid var(--line)}td{padding:8px;border-bottom:1px solid rgba(48,54,61,.4)}.logo{height:24px;max-width:60px;object-fit:contain}.error{color:var(--bad)}</style></head>
+<body><div id="sim-warning">SIMULATED DATA — All aircraft positions, flights and identifiers are computer-generated and do not represent real traffic.</div><div id="header"><h1>✈ Flights <span>Records</span></h1></div>
+<main class="page"><div class="toolbar"><select id="window"><option value="1h">1 Hour</option><option value="24h" selected>24 Hours</option><option value="168h">7 Days</option></select><button id="refresh">Refresh</button><button id="clear-filter" style="display:none">Clear airline filter</button></div><div id="filter-label" class="error" style="color:var(--accent)"></div><table><thead><tr><th>Flight</th><th>Airline</th><th>Logo</th><th>Registration</th><th>Type</th><th>Aircraft Model</th><th>Manufacturer</th><th>Manufacturer Logo</th><th>From</th><th>To</th><th>First seen</th><th>Last seen</th></tr></thead><tbody id="rows"></tbody></table><div id="error" class="error"></div></main>
+<script>const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const filterParams=new URLSearchParams(location.search);
+let airlineFilter=(filterParams.get('airline')||'').trim().toUpperCase();
+let airlineNameFilter=(filterParams.get('name')||'').trim();
+const clearButton=document.getElementById('clear-filter');
+const filterLabel=document.getElementById('filter-label');
+if(airlineFilter||airlineNameFilter){
+ clearButton.style.display='';
+ filterLabel.textContent=airlineNameFilter?`Filtered by ${airlineNameFilter}${airlineFilter?` (${airlineFilter})`:''}`:`Filtered by ${airlineFilter}`;
+}
+clearButton.onclick=()=>{
+ history.replaceState(null,'','/flights');
+ airlineFilter='';
+ airlineNameFilter='';
+ clearButton.style.display='none';
+ filterLabel.textContent='';
+ refresh();
+};
+const haversineNm=(lat1,lon1,lat2,lon2)=>{
+ const R=3440.065,p1=lat1*Math.PI/180,p2=lat2*Math.PI/180,dlat=(lat2-lat1)*Math.PI/180,dlon=(lon2-lon1)*Math.PI/180;
+ const h=Math.sin(dlat/2)**2+Math.cos(p1)*Math.cos(p2)*Math.sin(dlon/2)**2;
+ return R*2*Math.asin(Math.sqrt(h));
+};
+function resolveAirport(lat,lon,airports){
+ if(!Number.isFinite(lat)||!Number.isFinite(lon)||!airports?.length)return null;
+ let best=null,bestDistance=Infinity;
+ for(const airport of airports){
+  if(!Number.isFinite(airport.lat)||!Number.isFinite(airport.lon))continue;
+  const distance=haversineNm(lat,lon,airport.lat,airport.lon);
+  if(distance<bestDistance){bestDistance=distance;best={...airport,distance};}
+ }
+ return best&&bestDistance<=35?best:null;
+}
+function formatAirportLabel(f,kind,airports){
+ const icao=f[kind]||f[kind==='dep'?'from':'to']||null;
+ const lat=f[kind==='dep'?'start_lat':'end_lat'];
+ const lon=f[kind==='dep'?'start_lon':'end_lon'];
+ if(icao){
+  const airport=airports.find(a=>a.icao===icao.toUpperCase());
+  return airport?`${airport.icao} — ${airport.name||'Airport'}`:`${icao.toUpperCase()} — Airport`;
+ }
+ const latNum=Number(lat),lonNum=Number(lon);
+ if(!Number.isFinite(latNum)||!Number.isFinite(lonNum))return '—';
+ const nearest=resolveAirport(latNum,lonNum,airports);
+ return nearest?`${nearest.icao} — ${nearest.name||'Airport'}`:`Fix ${latNum.toFixed(4)}, ${lonNum.toFixed(4)}`;
+}
+async function refresh(){try{
+ const [fr,db,types,airportData]=await Promise.all([
+  fetch('/api/flights?window='+document.getElementById('window').value+'&gap=5',{cache:'no-store'}).then(r=>r.json()),
+  fetch('/api/airline-database',{cache:'no-store'}).then(r=>r.json()),
+  fetch('/api/aircraft-types',{cache:'no-store'}).then(r=>r.json()),
+  fetch('/api/sim/airports',{cache:'no-store'}).then(r=>r.ok?r.json():{airports:[]})
+ ]);
+ let list=fr.flights||fr.active||[];
+ const icao24=list.map(f=>f.icao||f.hex).filter(Boolean);
+ let aircraftResults={};
+ if(icao24.length){
+  try{
+   const batch=await fetch('/api/aircraft/batch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({icao24:icao24}),cache:'no-store'}).then(r=>r.json());
+   aircraftResults=batch.results||{};
+  }catch{}
+ }
+ const typeMap=types.types||types||{};
+ if(airlineFilter||airlineNameFilter){
+  list=list.filter(f=>{
+   const callsign=String(f.callsign||f.flight||'');
+   const code=String(f.airline_code||callsign.match(/^([A-Z]{2,3})/i)?.[1]||'').toUpperCase();
+   const name=String(f.airline_name||'');
+   return (!airlineFilter||code===airlineFilter)&&(!airlineNameFilter||name.toLowerCase().includes(airlineNameFilter.toLowerCase()));
+  });
+ }
+ document.getElementById('rows').innerHTML=list.slice(0,2000).map(f=>{
+  const callsign=String(f.callsign||f.flight||'').trim();
+  const icao=String(f.icao||f.hex||'').toLowerCase();
+  const aircraftDb=icao?aircraftResults[icao]:null;
+  const match=callsign.match(/^([A-Z]{2,3})/i);
+  const code=String(f.airline_code||match?.[1]||'').toUpperCase();
+  const airlineEntry=code&&db[code]?db[code]:null;
+  const airlineName=f.airline_name||(typeof airlineEntry==='string'?airlineEntry:(airlineEntry?.name||'—'));
+  const airlineLogo=f.airlineLogo||(airlineEntry&&typeof airlineEntry==='object'&&airlineEntry.logo?airlineEntry.logo:(code?`/api/v2logos/${encodeURIComponent(code)}`:null));
+  const registration=f.registration||aircraftDb?.registration||'—';
+  const typeCode=f.type||f.aircraft_type||aircraftDb?.typecode||aircraftDb?.type||'—';
+  const typeInfo=typeCode!=='—'?typeMap[typeCode]:null;
+  const model=f.aircraft_model||f.model||aircraftDb?.model||typeInfo?.model||'—';
+  const manufacturer=f.manufacturer||aircraftDb?.manufacturer||typeInfo?.manufacturer||'—';
+  let manufacturerLogo=f.manufacturerLogo||null;
+  if(!manufacturerLogo&&manufacturer!=='—'){
+   for(const [mcode,entry] of Object.entries(db)){
+    if(typeof entry==='string'&&entry===manufacturer){manufacturerLogo=`/api/v2logos/${encodeURIComponent(mcode)}`;break;}
+    if(entry&&typeof entry==='object'&&entry.name===manufacturer&&entry.logo){manufacturerLogo=entry.logo;break;}
+   }
+  }
+  const tracker=icao?`/tracker?hex=${encodeURIComponent(icao)}`:null;
+  const flightLink=tracker?`<a href="${esc(tracker)}">${esc(callsign||'—')}</a>`:esc(callsign||'—');
+  const startLat=Number(f.start_lat);
+  const startLon=Number(f.start_lon);
+  const endLat=Number(f.end_lat);
+  const endLon=Number(f.end_lon);
+  const fromAirport=f.dep||f.from||(Number.isFinite(startLat)&&Number.isFinite(startLon)?`${startLat.toFixed(4)}, ${startLon.toFixed(4)}`:'—');
+  const toAirport=f.dst||f.to||(Number.isFinite(endLat)&&Number.isFinite(endLon)?`${endLat.toFixed(4)}, ${endLon.toFixed(4)}`:'—');
+  const firstSeen=f.start_time?new Date(f.start_time).toLocaleString():
+    (f.firstSeen?new Date(f.firstSeen).toLocaleString():f.first_time?new Date(f.first_time).toLocaleString():'—');
+  const lastSeen=f.end_time?new Date(f.end_time).toLocaleString():
+    (f.lastSeen?new Date(f.lastSeen).toLocaleString():f.last_time?new Date(f.last_time).toLocaleString():'—');
+  return `<tr${tracker?` onclick="window.location.href='${esc(tracker)}'" style="cursor:pointer"`:''}><td>${flightLink}</td><td>${esc(airlineName)}</td><td>${airlineLogo?`<img class="logo" src="${esc(airlineLogo)}" alt="">`: '—'}</td><td>${esc(registration)}</td><td>${esc(typeCode)}</td><td>${esc(model)}</td><td>${esc(manufacturer)}</td><td>${manufacturerLogo?`<img class="logo" src="${esc(manufacturerLogo)}" alt="">`: '—'}</td><td>${esc(fromAirport)}</td><td>${esc(toAirport)}</td><td>${esc(firstSeen)}</td><td>${esc(lastSeen)}</td></tr>`;
+ }).join('');
+ document.getElementById('error').textContent='';
+}catch(e){document.getElementById('error').textContent=e.message}}
+document.getElementById('refresh').onclick=refresh;document.getElementById('window').onchange=refresh;refresh();setInterval(refresh,60000);</script></body></html>

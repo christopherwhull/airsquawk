@@ -101,28 +101,12 @@
   .leaflet-control-attribution { background: rgba(10,14,26,0.7) !important; color: #4a5a7a !important; }
   .leaflet-control-attribution a { color: #5a7aa0 !important; }
 </style>
+<link rel="stylesheet" href="/page-nav.css">
+<script src="/page-nav.js" defer></script>
 </head>
 <body>
 <div id="header">
   <h1>✈ Heatmap <span>v2</span></h1>
-  <div id="nav">
-    <button id="nav-btn" title="Go to another page (Alt+P)">☰ Pages ▾</button>
-    <div id="nav-menu">
-      <div class="grp">Maps</div>
-      <a href="/heatmap-v2" class="cur">Heatmap v2 <small>this page</small></a>
-      <a href="/heatmap-leaflet">Heatmap (classic)</a>
-      <a href="/" >Dashboard</a>
-      <div class="grp">Flights</div>
-      <a href="/tracker" data-hex="hex">Aircraft Tracker <small class="for"></small></a>
-      <a href="/flightplan-lookup.html" data-hex="hex">Flight Plan Lookup <small class="for"></small></a>
-      <a href="/arrival-sequence.html">Arrival Sequence</a>
-      <div class="grp">Simulator</div>
-      <a href="/insert-flights">Insert Flights</a>
-      <a href="/divert" data-hex="hex">Divert a Flight <small class="for"></small></a>
-      <div class="grp">Reference</div>
-      <a href="/api" target="_blank">API routes <small>JSON</small></a>
-    </div>
-  </div>
   <div class="ctl">Window
     <div class="seg" id="win-seg">
       <button data-h="1">1h</button><button data-h="4">4h</button><button data-h="12">12h</button><button data-h="24">24h</button><button data-h="168">7d</button>
@@ -132,13 +116,20 @@
     <select id="base-sel">
       <option value="carto">Dark</option>
       <option value="osm">Street</option>
-      <option value="ifr-high">IFR High</option>
-      <option value="ifr-low">IFR Low</option>
     </select>
   </div>
+  <label class="ctl" title="FAA IFR Area Low overlay"><input type="checkbox" id="show-ifr-low"> IFR Low</label>
+  <label class="ctl" title="FAA IFR Enroute High overlay"><input type="checkbox" id="show-ifr-high" checked> IFR High</label>
+  <label class="ctl" title="FAA VFR Sectional overlay"><input type="checkbox" id="show-vfr-sectional" checked> VFR Sectional</label>
+  <label class="ctl" title="FAA VFR Terminal overlay"><input type="checkbox" id="show-vfr-terminal" checked> VFR Terminal</label>
   <label class="ctl"><input type="checkbox" id="show-heat" checked> Heatmap</label>
   <label class="ctl">Opacity <input type="range" id="heat-opacity" min="0.1" max="1" step="0.05" value="0.75"></label>
   <label class="ctl"><input type="checkbox" id="show-ac" checked> Aircraft</label>
+  <span class="ctl" id="flight-layers" title="Filter live aircraft by flight category">
+    <label><input type="checkbox" id="show-vfr" checked> VFR</label>
+    <label><input type="checkbox" id="show-ifr" checked> IFR</label>
+    <label><input type="checkbox" id="show-other" checked> Other</label>
+  </span>
   <label class="ctl"><input type="checkbox" id="show-trails" checked> Trails</label>
   <label class="ctl"><input type="checkbox" id="show-labels"> Labels</label>
   <label class="ctl" title="Localizer feathers on runways with ILS arrivals"><input type="checkbox" id="show-ils" checked> ILS</label>
@@ -194,7 +185,9 @@
 // ---------------------------------------------------------------------------
 const SETTINGS_KEY = 'heatmapV2';
 const settings = Object.assign({
-    hours: 24, base: 'carto', heat: true, opacity: 0.75, ac: true, trails: true, labels: false, ils: true, view: null
+    hours: 24, base: 'carto', heat: true, opacity: 0.75, ac: true,
+    vfr: true, ifr: true, other: true, trails: true, labels: false, ils: true,
+    ifrLow: false, ifrHigh: true, vfrSectional: true, vfrTerminal: true, view: null
 }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
 const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 
@@ -246,13 +239,12 @@ document.getElementById('alt-bar').style.background = `linear-gradient(90deg, ${
 // Map
 // ---------------------------------------------------------------------------
 const map = L.map('map', { zoomControl: true, worldCopyJump: true, minZoom: 3, maxZoom: 15 });
+window.map = map;
 const tile = (layer, opts = {}) => L.tileLayer(`/tile/${layer}/{z}/{x}/{y}`, Object.assign({ maxZoom: 15 }, opts));
 // "Dark" is the OSM street map with a CSS filter: the proxy's CARTO dark tiles need an API key.
 const baseLayers = {
     carto: tile('osm', { attribution: '© OpenStreetMap' }),
-    osm: tile('osm', { attribution: '© OpenStreetMap' }),
-    'ifr-high': tile('ifr-enroute-high', { attribution: '© FAA', maxNativeZoom: 12 }),
-    'ifr-low': tile('ifr-arealow', { attribution: '© FAA', maxNativeZoom: 12 })
+    osm: tile('osm', { attribution: '© OpenStreetMap' })
 };
 let currentBase = null;
 function setBase(name) {
@@ -264,6 +256,57 @@ function setBase(name) {
         ? 'invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.85) saturate(0.4)'
         : 'brightness(0.55) saturate(0.8)';
     settings.base = name; saveSettings();
+}
+
+const ifrLowLayer = tile('ifr-arealow', {
+    attribution: '© FAA',
+    maxNativeZoom: 12,
+    minZoom: 7,
+    opacity: 0.75
+});
+const ifrHighLayer = tile('ifr-enroute-high', {
+    attribution: '© FAA',
+    maxNativeZoom: 9,
+    minZoom: 5,
+    opacity: 0.75
+});
+
+const vfrSectionalLayer = tile('vfr-sectional', {
+    attribution: '© FAA',
+    maxNativeZoom: 12,
+    minZoom: 8,
+    opacity: 0.75
+});
+const vfrTerminalLayer = tile('vfr-terminal', {
+    attribution: '© FAA',
+    maxNativeZoom: 12,
+    minZoom: 10,
+    opacity: 0.75
+});
+
+function setIfrOverlayVisibility() {
+    if (settings.ifrLow) {
+        if (!map.hasLayer(ifrLowLayer)) ifrLowLayer.addTo(map);
+    } else if (map.hasLayer(ifrLowLayer)) {
+        map.removeLayer(ifrLowLayer);
+    }
+    if (settings.ifrHigh) {
+        if (!map.hasLayer(ifrHighLayer)) ifrHighLayer.addTo(map);
+    } else if (map.hasLayer(ifrHighLayer)) {
+        map.removeLayer(ifrHighLayer);
+    }
+}
+function setVfrOverlayVisibility() {
+    if (settings.vfrSectional) {
+        if (!map.hasLayer(vfrSectionalLayer)) vfrSectionalLayer.addTo(map);
+    } else if (map.hasLayer(vfrSectionalLayer)) {
+        map.removeLayer(vfrSectionalLayer);
+    }
+    if (settings.vfrTerminal) {
+        if (!map.hasLayer(vfrTerminalLayer)) vfrTerminalLayer.addTo(map);
+    } else if (map.hasLayer(vfrTerminalLayer)) {
+        map.removeLayer(vfrTerminalLayer);
+    }
 }
 
 /** A full-viewport canvas in its own pane, redrawn on demand. */
@@ -384,6 +427,18 @@ let lastUpdateAt = 0;
 let selectedHex = null;
 let selectedTrack = null;     // flat [t, lat, lon, alt, ...]
 
+function flightLayer(rec) {
+    const squawk = String(rec?.s || '').trim();
+    if (/^(7500|7600|7700)$/.test(squawk)) return 'other';
+    if (squawk === '1200') return 'vfr';
+    if (/^[0-7][0-7]{3}$/.test(squawk)) return 'ifr';
+    return 'other';
+}
+function flightLayerVisible(rec) {
+    const layer = flightLayer(rec);
+    return settings[layer];
+}
+
 // `change` is a full record (snapshot, new aircraft) or { h, ...changed fields } (delta)
 function applyRecord(change, now, serverT) {
     let a = aircraft.get(change.h);
@@ -428,7 +483,9 @@ function onDelta(msg) {
 }
 
 function afterUpdate() {
-    document.getElementById('ac-count').textContent = aircraft.size;
+    let visible = 0;
+    for (const a of aircraft.values()) if (flightLayerVisible(a.rec)) visible++;
+    document.getElementById('ac-count').textContent = visible;
     if (selectedHex) {
         if (aircraft.has(selectedHex)) fillPanel(aircraft.get(selectedHex).rec);
         else document.getElementById('p-note').textContent = 'No longer tracked.';
@@ -472,6 +529,7 @@ function drawAircraft(ctx, m) {
 
     const scale = zoom >= 9 ? 1.15 : zoom >= 7 ? 0.95 : zoom >= 5 ? 0.75 : 0.6;
     for (const [hex, a] of aircraft) {
+        if (!flightLayerVisible(a.rec)) continue;
         const [lat, lon] = currentLatLon(a, now);
         const [x, y] = toPt(lat, lon);
         if (x < -40 || y < -40 || x > size.x + 40 || y > size.y + 40) continue;
@@ -684,7 +742,7 @@ async function loadFlightplan(hex) {
         const nf = fp.next_fix;
         const KIND = { intercept: 'intercept fix', orbit: 'intercept fix, orbiting to descend',
                        runway: 'on the localizer', heading: 'climbing out', hold: 'holding',
-                       waypoint: 'route fix', airport: 'destination' };
+                       vector: 'ATC separation vector', waypoint: 'route fix', airport: 'destination' };
         document.getElementById('p-nextrow').style.display = nf ? '' : 'none';
         if (nf) {
             setText('p-next', nf.id);
@@ -701,6 +759,7 @@ document.getElementById('p-close').onclick = deselect;
 // ── Pages menu: links for the selected aircraft carry its hex ──────────────
 (() => {
     const nav = document.getElementById('nav');
+    if (!nav) return;
     const links = [...nav.querySelectorAll('a[data-hex]')];
     links.forEach(a => { a.dataset.base = a.getAttribute('href'); });
     function refresh() {
@@ -729,6 +788,7 @@ document.getElementById('search').addEventListener('keydown', (e) => {
     if (!q) return;
     for (const [hex, a] of aircraft) {
         const r = a.rec;
+        if (!flightLayerVisible(r)) continue;
         if (hex.toUpperCase() === q || (r.f || '').toUpperCase() === q || (r.r || '').toUpperCase() === q) {
             map.setView([r.la, r.lo], Math.max(map.getZoom(), 8));
             select(hex);
@@ -827,9 +887,16 @@ const bindCheck = (id, key, after) => {
 };
 bindCheck('show-heat', 'heat', () => heatLayer.redraw());
 bindCheck('show-ac', 'ac', () => acLayer.redraw());
+bindCheck('show-vfr', 'vfr', () => { afterUpdate(); acLayer.redraw(); });
+bindCheck('show-ifr', 'ifr', () => { afterUpdate(); acLayer.redraw(); });
+bindCheck('show-other', 'other', () => { afterUpdate(); acLayer.redraw(); });
 bindCheck('show-trails', 'trails');
 bindCheck('show-labels', 'labels');
 bindCheck('show-ils', 'ils', drawIls);
+bindCheck('show-ifr-low', 'ifrLow', setIfrOverlayVisibility);
+bindCheck('show-ifr-high', 'ifrHigh', setIfrOverlayVisibility);
+bindCheck('show-vfr-sectional', 'vfrSectional', setVfrOverlayVisibility);
+bindCheck('show-vfr-terminal', 'vfrTerminal', setVfrOverlayVisibility);
 const op = document.getElementById('heat-opacity');
 op.value = settings.opacity;
 op.oninput = () => { settings.opacity = +op.value; saveSettings(); heatLayer.redraw(); };
@@ -840,6 +907,8 @@ map.on('moveend', () => { const c = map.getCenter(); settings.view = [c.lat, c.l
 // Start
 // ---------------------------------------------------------------------------
 (async function start() {
+    setIfrOverlayVisibility();
+    setVfrOverlayVisibility();
     let view = settings.view;
     if (!view) {
         try {

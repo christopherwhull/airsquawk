@@ -72,6 +72,47 @@ describe('API Routes', () => {
     downloadAndParseS3File.mockResolvedValue([]);
   });
 
+  describe('GET /api/squawk-transitions', () => {
+    test('merges current live transitions with older snapshots even on a cache hit', async () => {
+      const now = Date.now();
+      const historical = { hex: 'old', from: '1200', to: '1234', timestamp: now - 40000 };
+      const snapshot = { hex: 'live', from: '1234', to: '7700', timestamp: now - 10000 };
+      const live = { ...snapshot, timestamp: now - 9000 };
+      const state = { serverStart: now - 30000, squawkTransitions: [live] };
+      const cache = { squawkTransitions: { h1: { ts: now, data: {
+        transitions: [snapshot, historical], totalTransitions: 2,
+      } } } };
+      const localApp = express();
+      setupApiRoutes(localApp, mockS3, mockReadBucket, mockWriteBucket, () => state, cache, mockPositionCache);
+      let response = await request(localApp).get('/api/squawk-transitions?hours=1').expect(200);
+      expect(response.body.transitions).toEqual([live, historical]);
+      const resolved = { hex: 'live', from: '7700', to: '2345', timestamp: now - 1000 };
+      state.squawkTransitions.push(resolved);
+      response = await request(localApp).get('/api/squawk-transitions?hours=1').expect(200);
+      expect(response.body.transitions).toEqual([resolved, live, historical]);
+      expect(response.body.totalTransitions).toBe(3);
+    });
+
+    test('merges live transitions into a custom range spanning server startup', async () => {
+      const now = Date.now();
+      const start = now - 60000;
+      const end = now - 1000;
+      const historical = { hex: 'old', from: '1200', to: '1234', timestamp: now - 40000 };
+      const snapshot = { hex: 'live', from: '1234', to: '7700', timestamp: now - 10000 };
+      const live = { ...snapshot, timestamp: now - 9000 };
+      const state = { serverStart: now - 30000, squawkTransitions: [live] };
+      const cache = { squawkTransitions: { [`${start}-${end}`]: { ts: now, data: {
+        transitions: [snapshot, historical], totalTransitions: 2,
+      } } } };
+      const localApp = express();
+      setupApiRoutes(localApp, mockS3, mockReadBucket, mockWriteBucket, () => state, cache, mockPositionCache);
+      const response = await request(localApp)
+        .get(`/api/squawk-transitions?startTime=${start}&endTime=${end}`).expect(200);
+      expect(response.body.transitions).toEqual([live, historical]);
+      expect(response.body.totalTransitions).toBe(2);
+    });
+  });
+
   describe('GET /api/health', () => {
     test('should return health status', async () => {
       const response = await request(app)
@@ -81,6 +122,84 @@ describe('API Routes', () => {
       expect(response.body).toHaveProperty('status');
       expect(response.body).toHaveProperty('timestamp');
       expect(response.body.status).toBe('ok');
+    });
+  });
+
+  describe('GET /api/reception-range', () => {
+    test('supports custom ranges and reports coverage statistics', async () => {
+      const startTime = Date.now() - 20000;
+      const endTime = Date.now() - 5000;
+      const positions = [
+        { hex: 'aaa111', lat: '41.9', lon: '-87.7', alt: '5000', timestamp: startTime + 1000 },
+        { hex: 'aaa111', lat: 42.0, lon: -87.7, alt: 10000, timestamp: endTime - 1000 },
+        { hex: 'bbb222', lat: 42.1, lon: -87.7, alt: 15000, timestamp: startTime - 1000 }
+      ];
+      const localApp = express();
+      const receptionCache = {
+        ...mockPositionCache,
+        getPositionsByTimeWindow: () => positions
+      };
+      setupApiRoutes(
+        localApp,
+        mockS3,
+        mockReadBucket,
+        mockWriteBucket,
+        () => ({ receiver_lat: 41.8, receiver_lon: -87.8 }),
+        {},
+        receptionCache
+      );
+
+      const response = await request(localApp)
+        .get(`/api/reception-range?startTime=${startTime}&endTime=${endTime}`)
+        .expect(200);
+
+      expect(response.body.positionCount).toBe(2);
+      expect(response.body.uniqueAircraft).toBe(1);
+      expect(response.body.startTime).toBe(startTime);
+      expect(response.body.endTime).toBe(endTime);
+      expect(response.body.earliestPosition).toBe(startTime + 1000);
+      expect(response.body.latestPosition).toBe(endTime - 1000);
+      expect(Object.keys(response.body.sectors)).toHaveLength(2);
+    });
+
+    test('requires both custom range boundaries and a valid order', async () => {
+      await request(app).get('/api/reception-range?startTime=1000').expect(400);
+      await request(app).get('/api/reception-range?startTime=2000&endTime=1000').expect(400);
+    });
+  });
+
+  describe('POST /api/gemini/summarize', () => {
+    test('rejects missing text', async () => {
+      await request(app)
+        .post('/api/gemini/summarize')
+        .send({})
+        .expect(400);
+    });
+
+    test('rejects text over the size limit', async () => {
+      await request(app)
+        .post('/api/gemini/summarize')
+        .send({ text: 'a'.repeat(20001) })
+        .expect(400);
+    });
+
+    test('returns a local summary when Gemini is not configured', async () => {
+      const previousUrl = process.env.GEMINI_API_URL;
+      const previousKey = process.env.GEMINI_API_KEY;
+      delete process.env.GEMINI_API_URL;
+      delete process.env.GEMINI_API_KEY;
+
+      const response = await request(app)
+        .post('/api/gemini/summarize')
+        .send({ text: 'This is one sentence. This is another sentence.' })
+        .expect(200);
+
+      expect(response.body.summary).toContain('This is one sentence.');
+
+      if (previousUrl === undefined) delete process.env.GEMINI_API_URL;
+      else process.env.GEMINI_API_URL = previousUrl;
+      if (previousKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = previousKey;
     });
   });
 
@@ -275,12 +394,18 @@ describe('API Routes', () => {
       readable.push(null);
       mockS3.send.mockResolvedValue({ Body: readable });
 
-      // Mock the airline DB to contain DAL entry
-      downloadAndParseS3File.mockResolvedValueOnce({ DAL: { name: 'Delta Air Lines', logo: '/api/v2logos/DAL' } });
-
       const localApp = express();
       localApp.use(express.json());
-      setupApiRoutes(localApp, mockS3, mockReadBucket, mockWriteBucket, mockGetInMemoryState, mockCache, mockPositionCache);
+      setupApiRoutes(
+        localApp,
+        mockS3,
+        mockReadBucket,
+        mockWriteBucket,
+        mockGetInMemoryState,
+        mockCache,
+        mockPositionCache,
+        { airlineDB: { DAL: { name: 'Delta Air Lines', logo: '/api/v2logos/DAL' } } }
+      );
 
       const response = await request(localApp).get('/api/flights');
       expect(response.status).toBe(200);

@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AirSquawk Dashboard</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/page-nav.css">
+<script src="/page-nav.js" defer></script>
+<style>
+.dashboard-page { max-width: 1500px; margin: 0 auto; padding: 16px 20px 30px; }
+.dashboard-page h2 { color: #7ba7d4; margin-bottom: 14px; }
+.metric-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin-bottom:16px; }
+.metric { background:#161b22; border:1px solid #30363d; border-radius:8px; padding:14px; }
+.metric .k { color:#8b949e; font-size:.72rem; text-transform:uppercase; letter-spacing:.05em; }
+.metric .v { color:#e6edf3; font-size:1.35rem; font-weight:700; margin-top:5px; }
+.toolbar { display:flex; gap:8px; align-items:center; margin-bottom:12px; flex-wrap:wrap; }
+.toolbar input,.toolbar select { background:#131a2e;border:1px solid #2a3f5f;color:#e6edf3;padding:6px 8px;border-radius:5px; }
+.dashboard-table { width:100%; border-collapse:collapse; font-size:.82rem; }
+.dashboard-table th { text-align:left; color:#8b949e;font-size:.68rem;text-transform:uppercase;letter-spacing:.05em;padding:8px;border-bottom:1px solid #30363d; }
+.dashboard-table td { padding:8px;border-bottom:1px solid rgba(48,54,61,.5);vertical-align:top; }
+.logo { height:24px;max-width:50px;object-fit:contain; }
+.error { color:#f85149; }
+canvas.chart { width:100%; max-width:100%; height:360px; border:1px solid #30363d; border-radius:6px; background:#131a2e; }
+</style>
+</head>
+<body>
+<div id="sim-warning">SIMULATED DATA — All aircraft positions, flights and identifiers are computer-generated and do not represent real traffic.</div>
+<div id="header">
+  <h1 id="page-title">✈ AirSquawk Dashboard</h1>
+  <div id="nav">
+    <button id="nav-btn" type="button">☰ Pages ▾</button>
+    <div id="nav-menu">
+      <div class="grp">Maps</div><a href="/heatmap-v2">Heatmap v2</a>
+      <div class="grp">Dashboard</div>
+      <a href="/live">Live</a><a href="/airlines">Airlines</a>
+      <a href="/flights">Flights</a><a href="/positions">Positions</a>
+      <a href="/squawk">Squawk</a><a href="/reception">Reception</a>
+      <a href="/cache">Cache Status</a>
+      <div class="grp">Flights</div><a href="/tracker">Aircraft Tracker</a>
+      <a href="/arrivals-departures">Arrivals &amp; Departures</a>
+      <div class="grp">Simulator</div><a href="/insert-flights">Insert Flights</a><a href="/divert">Divert a Flight</a>
+      <div class="grp">Reference</div><a href="/api" target="_blank">API routes</a>
+    </div>
+  </div>
+  <div class="right"><div id="connection-status" class="status-disconnected">● Disconnected</div></div>
+</div>
+<main class="dashboard-page">
+  <h2 id="section-title"></h2>
+  <div id="content"></div>
+</main>
+<script>
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const page=location.pathname.split('/').pop();
+const titles={live:'Live Statistics',airlines:'Airline Statistics',flights:'Flight Records',positions:'Position Statistics',squawk:'Squawk Transitions',reception:'Reception Range',cache:'Cache Status'};
+document.title=`${titles[page]||'Dashboard'} — AirSquawk`;
+document.getElementById('section-title').textContent=titles[page]||'Dashboard';
+document.getElementById('page-title').textContent=`✈ ${titles[page]||'Dashboard'}`;
+
+async function json(url){const r=await fetch(url,{cache:'no-store'});if(!r.ok)throw new Error(`${url}: HTTP ${r.status}`);return r.json();}
+function table(headers,rows){return `<table class="dashboard-table"><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>`;}
+function metrics(items){return `<div class="metric-grid">${items.map(x=>`<div class="metric"><div class="k">${esc(x.k)}</div><div class="v">${esc(x.v)}</div></div>`).join('')}</div>`;}
+function errorBox(e){document.getElementById('content').innerHTML=`<div class="error">${esc(e.message)}</div>`;}
+
+async function live(){
+  const [status,ac]=await Promise.all([json('/api/server-status'),json('/api/aircraft')]);
+  document.getElementById('connection-status').className='status-connected';
+  document.getElementById('connection-status').textContent='● Connected';
+  document.getElementById('content').innerHTML=metrics([
+    {k:'Aircraft',v:(ac.aircraft||[]).length},{k:'Receiver',v:status.receiverLocation?`${status.receiverLocation.lat}, ${status.receiverLocation.lon}`:'—'},
+    {k:'Server uptime',v:Math.round(status.serverUptimeMs/60000)+' min'},{k:'Position cache',v:status.positionCacheReady?'Ready':'Loading'}
+  ])+table(['Callsign','Hex','Altitude','Speed','Squawk','Position'],(ac.aircraft||[]).slice(0,500).map(a=>`<tr><td>${esc(a.flight||'—')}</td><td>${esc(a.hex||'—')}</td><td>${esc(a.alt_baro??'—')}</td><td>${esc(a.gs??'—')}</td><td>${esc(a.squawk||'—')}</td><td>${esc(a.lat&&a.lon?`${a.lat.toFixed(4)}, ${a.lon.toFixed(4)}`:'—')}</td></tr>`));
+}
+async function airlines(){
+  const d=await json('/api/airline-stats?window=24h');
+  const rows=[];for(const [src,v] of Object.entries(d)){const map=v?.byAirline||{};for(const [name,s] of Object.entries(map)){rows.push(`<tr><td>${esc(s.code||'—')}</td><td>${s.logo?`<img class="logo" src="${esc(s.logo)}" alt="">`:''}</td><td>${esc(name)}</td><td>${esc(s.count||0)}</td></tr>`);}}
+  document.getElementById('content').innerHTML=table(['Code','Logo','Airline','Flights'],rows);
+}
+async function flights(){const d=await json('/api/flights?window=24h&gap=5');const list=d.flights||d.active||[];document.getElementById('content').innerHTML=table(['Callsign','From','To','Type','First seen','Last seen'],list.slice(0,1000).map(f=>`<tr><td>${esc(f.callsign||f.flight||'—')}</td><td>${esc(f.dep||'—')}</td><td>${esc(f.dst||'—')}</td><td>${esc(f.type||'—')}</td><td>${esc(f.firstSeen?new Date(f.firstSeen).toLocaleString():'—')}</td><td>${esc(f.lastSeen?new Date(f.lastSeen).toLocaleString():'—')}</td></tr>`));}
+async function positions(){const d=await json('/api/position-timeseries-live?minutes=60&resolution=1');document.getElementById('content').innerHTML=metrics([{k:'Positions',v:Array.isArray(d?.series)?d.series.length:'Available'}])+'<canvas class="chart" id="chart"></canvas>';drawChart(d);}
+async function squawk(){const d=await json('/api/squawk-transitions?hours=24');const list=d.transitions||d||[];document.getElementById('content').innerHTML=table(['Flight','From','To','Time','Altitude'],(Array.isArray(list)?list:[]).slice(0,1000).map(t=>`<tr><td>${esc(t.flight||'—')}</td><td>${esc(t.from||'—')}</td><td>${esc(t.to||'—')}</td><td>${esc(t.timestamp?new Date(t.timestamp).toLocaleString():'—')}</td><td>${esc(t.altitude||'—')}</td></tr>`));}
+async function reception(){const d=await json('/api/reception-range?hours=24');document.getElementById('content').innerHTML=metrics([{k:'Max range',v:d.maxRange!=null?d.maxRange+' nm':'—'},{k:'Positions',v:d.positionCount??'—'}]);}
+async function cache(){const d=await json('/api/cache-status');document.getElementById('content').innerHTML=`<pre style="white-space:pre-wrap">${esc(JSON.stringify(d,null,2))}</pre>`;}
+function drawChart(d){const c=document.getElementById('chart');if(!c)return;const ctx=c.getContext('2d');const values=Array.isArray(d?.series)?d.series.map(x=>Number(x.count||x.positions||0)):[];ctx.clearRect(0,0,c.width,c.height);ctx.strokeStyle='#58a6ff';ctx.beginPath();values.forEach((v,i)=>{const x=values.length>1?i/(values.length-1)*(c.width-20)+10:c.width/2;const max=Math.max(...values,1);const y=c.height-10-v/max*(c.height-20);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke();}
+
+(async()=>{try{await ({live,airlines,flights,positions,squawk,reception,cache})[page]?.()}catch(e){errorBox(e)}})();
+</script>
+</body>
+</html>

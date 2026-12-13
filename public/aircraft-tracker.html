@@ -20,6 +20,17 @@
     flex-shrink: 0;
   }
   #header h1 { font-size: 14px; font-weight: 600; color: #7ba7d4; letter-spacing: 0.08em; text-transform: uppercase; }
+  #nav { position: relative; margin-right: 2px; }
+  #nav-btn { background: #131a2e; border: 1px solid #2a3f5f; color: #c8dff5; padding: 5px 10px; border-radius: 4px; font-size: 12px; cursor: pointer; }
+  #nav-btn:hover, #nav.open #nav-btn { background: #1e4d8c; border-color: #4a90d9; }
+  #nav-menu { display: none; position: absolute; left: 0; top: calc(100% + 6px); z-index: 1000; min-width: 250px; background: rgba(13,18,37,0.98); border: 1px solid #2a3f5f; border-radius: 6px; padding: 6px 0; box-shadow: 0 8px 24px rgba(0,0,0,0.45); }
+  #nav.open #nav-menu { display: block; }
+  #nav-menu .grp { color: #4a6a8f; font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; padding: 6px 14px 3px; }
+  #nav-menu a { display: flex; justify-content: space-between; gap: 12px; padding: 5px 14px; color: #c8dff5; text-decoration: none; }
+  #nav-menu a:hover { background: #18223c; color: #fff; }
+  #nav-menu a.cur { color: #4a90d9; }
+  #nav-menu a small { color: #4a6a8f; }
+  #nav-menu a .for { color: #e3b341; font-weight: 600; }
   #search-box {
     display: flex; gap: 8px; align-items: center; margin-left: auto;
   }
@@ -40,9 +51,6 @@
     border-radius: 4px; font-size: 12px; cursor: pointer; font-weight: 500; transition: background 0.15s, color 0.15s, border-color 0.15s;
   }
   #center-btn:hover { background: #132040; }
-  #divert-btn { background: #0d1a30; border: 1px solid #2a3f5f; color: #7ba7d4; padding: 5px 10px;
-    border-radius: 4px; font-size: 12px; cursor: pointer; font-weight: 500; }
-  #divert-btn:hover { background: #132040; color: #c8dff5; }
   #center-btn.active { background: #1a3a6a; border-color: #4a90d9; color: #c8dff5; }
   .other-ac { cursor: pointer; opacity: 0.85; }
   #others-toggle, #track-toggle { display: inline-flex; align-items: center; gap: 5px; color: #7ba7d4; font-size: 12px;
@@ -191,6 +199,8 @@
   #atc-badge.slowed  { background: rgba(147,197,253,0.14); color: #93c5fd; }
   #atc-detail { font-size: 11px; color: #8aa0c0; margin-top: 4px; }
 </style>
+<link rel="stylesheet" href="/page-nav.css">
+<script src="/page-nav.js" defer></script>
 </head>
 <body>
 
@@ -200,7 +210,6 @@
     <input id="hex-input" type="text" placeholder="Hex or callsign (e.g. AAL123)" maxlength="10">
     <button id="track-btn">Track</button>
     <button id="center-btn" title="Keep aircraft centered on map">⊕ Center</button>
-    <button id="divert-btn" title="Divert the tracked flight to another airport">Divert…</button>
 <label id="track-toggle" title="Show the track the aircraft has flown, colored by altitude"><input type="checkbox" id="show-track"> Track</label>
 <label id="others-toggle" class="hdr-toggle" title="Show the other aircraft on the map; click one to track it"><input type="checkbox" id="show-others"> Others</label>
   </div>
@@ -723,6 +732,24 @@ function drawWaypoints(fp, currentWptIdx) {
     color: '#1e4d8c', weight: 1.5, opacity: 0.4, dashArray: '4,4'
   }).addTo(map);
 
+  const vector = fp.next_fix;
+  if (vector && vector.kind === 'vector' && vector.lat != null && vector.lon != null) {
+    const vectorPoint = [vector.lat, vector.lon];
+    if (fp.ac_lat != null && fp.ac_lon != null) {
+      wptMarkers.push(L.polyline([[fp.ac_lat, fp.ac_lon], vectorPoint], {
+        color: '#f59e0b', weight: 2.5, opacity: 0.95, dashArray: '6,4'
+      }).addTo(map));
+    }
+    const vectorMarker = L.circleMarker(vectorPoint, {
+      radius: 7, color: '#fbbf24', weight: 2, fillColor: '#92400e', fillOpacity: 0.9
+    }).addTo(map);
+    vectorMarker.bindTooltip(`${vector.id} · separation vector`, {
+      permanent: true, direction: 'right', offset: [8, 0],
+      className: 'star-label next'
+    });
+    wptMarkers.push(vectorMarker);
+  }
+
   // Waypoint dots
   wpts.forEach((w, i) => {
     const ll = toLl(w);
@@ -788,6 +815,7 @@ function nextFixIndex(fp, wpts, acLat, acLon) {
     const hit = wpts.findIndex(w => w.id === nf.id &&
       (nf.lat == null || (Math.abs(w.lat - nf.lat) < 0.02 && Math.abs(w.lon - nf.lon) < 0.02)));
     if (hit >= 0) return hit;
+    if (nf.kind === 'vector') return 0;
     if (nf.kind && nf.kind !== 'waypoint') return wpts.length;   // runway / airport: route done
   }
   if (acLat == null) return 0;
@@ -1108,10 +1136,33 @@ function updateAtc(fp) {
 async function poll() {
   if (!targetHex) return;
   try {
+    // Callsigns and registrations need to resolve to the simulator ICAO hex
+    // before they can be matched against the compact live-aircraft feed.
+    if (!/^[0-9a-f]{6}$/.test(targetHex)) {
+      const fpr = await fetch(`${API_BASE}/api/flightplan/${encodeURIComponent(targetHex)}`);
+      if (fpr.ok) {
+        const fp = await fpr.json();
+        if (/^[0-9a-f]{6}$/i.test(fp.hex || '')) targetHex = fp.hex.toLowerCase();
+      } else if (fpr.status === 502) {
+        setStatus('lost');
+        document.getElementById('route-line').textContent = 'Aircraft feed unavailable';
+        return;
+      }
+    }
+
     // Fetch aircraft list
     const r = await fetch(`${API_BASE}/api/aircraft`);
+    if (!r.ok) {
+      setStatus('lost');
+      document.getElementById('route-line').textContent = 'Aircraft feed unavailable';
+      return;
+    }
     const data = await r.json();
-    if (!data.aircraft) return;
+    if (!Array.isArray(data.aircraft)) {
+      setStatus('lost');
+      document.getElementById('route-line').textContent = 'Aircraft feed unavailable';
+      return;
+    }
     lastAircraftList = data.aircraft;
     drawOthers(lastAircraftList);
     const ac = data.aircraft.find(a =>
@@ -1121,6 +1172,7 @@ async function poll() {
 
     if (!ac || !ac.lat) {
       setStatus('lost');
+      document.getElementById('route-line').textContent = 'No live aircraft found';
       return;
     }
 
@@ -1200,12 +1252,13 @@ async function poll() {
 
     // Keep map centered on aircraft if autoCenter is on
     if (autoCenter) {
-      map.setView([ac.lat, ac.lon], trail.length <= 2 ? 8 : map.getZoom(), { animate: true, duration: 1 });
+      map.setView([ac.lat, ac.lon], Math.max(map.getZoom(), 8), { animate: true, duration: 1 });
     }
 
   } catch(e) {
     console.error('poll error:', e);
     setStatus('lost');
+    document.getElementById('route-line').textContent = 'Aircraft feed unavailable';
   }
 }
 
@@ -1239,10 +1292,26 @@ function startTracking(query) {
 }
 
 // ── UI events ─────────────────────────────────────────────────────────────
-document.getElementById('divert-btn').addEventListener('click', () => {
-  const hex = /^[0-9a-f]{6}$/.test(targetHex || '') ? targetHex : '';
-  window.open(`/divert${hex ? '?hex=' + hex : ''}`, '_blank');
-});
+(() => {
+  const nav = document.getElementById('nav');
+  if (!nav) return;
+  const toggle = open => nav.classList.toggle('open', open ?? !nav.classList.contains('open'));
+  const refreshNavLinks = () => {
+    const hex = /^[0-9a-f]{6}$/.test(targetHex || '') ? targetHex : '';
+    nav.querySelectorAll('a[data-hex]').forEach(a => {
+      const base = a.dataset.base || a.getAttribute('href');
+      a.dataset.base = base;
+      a.href = hex ? `${base}?hex=${encodeURIComponent(hex)}` : base;
+      const forLabel = a.querySelector('.for');
+      if (forLabel) forLabel.textContent = hex ? hex.toUpperCase() : '';
+    });
+  };
+  document.getElementById('nav-btn').addEventListener('click', e => { e.stopPropagation(); toggle(); });
+  document.addEventListener('click', e => { if (!nav.contains(e.target)) toggle(false); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') toggle(false); });
+  setInterval(refreshNavLinks, 500);
+  refreshNavLinks();
+})();
 document.getElementById('track-btn').addEventListener('click', () => {
   const v = document.getElementById('hex-input').value.trim();
   if (v) startTracking(v);

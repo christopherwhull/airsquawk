@@ -1,0 +1,31 @@
+#page-nav { position: absolute; right: 18px; top: 50%; transform: translateY(-50%); z-index: 1200; }
+#page-nav-btn { background: #131a2e; border: 1px solid #2a3f5f; color: #c8dff5; padding: 5px 10px; border-radius: 4px; font-size: 12px; cursor: pointer; }
+#page-nav-btn:hover, #page-nav.open #page-nav-btn { background: #1e4d8c; border-color: #4a90d9; }
+#page-nav-menu { display: none; position: absolute; left: 0; top: calc(100% + 6px); min-width: 250px; background: rgba(13,18,37,0.98); border: 1px solid #2a3f5f; border-radius: 6px; padding: 6px 0; box-shadow: 0 8px 24px rgba(0,0,0,0.45); }
+#page-nav.open #page-nav-menu { display: block; }
+#page-nav-menu .grp { color: #4a6a8f; font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; padding: 6px 14px 3px; }
+#page-nav-menu a { display: flex; justify-content: space-between; gap: 12px; padding: 5px 14px; color: #c8dff5; text-decoration: none; }
+#page-nav-menu a:hover { background: #18223c; color: #fff; }
+#page-nav-menu a small { color: #4a6a8f; }
+
+/* The Pages menu is always anchored to the right edge of page headers,
+   even on pages that use their own existing #nav markup. */
+header,
+#header {
+  position: relative;
+}
+#nav {
+  position: absolute !important;
+  right: 18px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1200;
+}
+#nav-menu {
+  left: auto !important;
+  right: 0;
+}
+#page-nav-menu {
+  right: 0;
+  left: auto;
+}

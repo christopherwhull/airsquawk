@@ -306,8 +306,8 @@ Returns squawk code transition data.
   "transitions": [
     {
       "hex": "A1B2C3",
-      "from_squawk": "1200",
-      "to_squawk": "1234",
+      "from": "1200",
+      "to": "1234",
       "timestamp": 1700000000000,
       "altitude": 15000
     }
@@ -322,18 +322,31 @@ Returns reception range analysis by bearing and altitude.
 
 **Parameters:**
 - `hours` (number, optional): Hours to look back (default: 24)
+- `startTime` (number, optional): Custom range start in Unix milliseconds
+- `endTime` (number, optional): Custom range end in Unix milliseconds
+
+When supplied, `startTime` and `endTime` must be provided together.
 
 **Response:**
 ```json
 {
-  "bearing": {
-    "0": { "max_range": 250, "count": 45 },
-    "15": { "max_range": 275, "count": 52 }
+  "sectors": {
+    "0_5000": {
+      "bearing": 0,
+      "altBand": 5000,
+      "maxRange": 250.4,
+      "count": 45
+    }
   },
-  "altitude": {
-    "0-4999": { "max_range": 150, "count": 120 },
-    "5000-9999": { "max_range": 200, "count": 95 }
-  }
+  "maxRange": 250.4,
+  "positionCount": 120,
+  "uniqueAircraft": 18,
+  "startTime": 1765573200000,
+  "endTime": 1765659600000,
+  "earliestPosition": 1765576800000,
+  "latestPosition": 1765659000000,
+  "receiverLat": 41.8,
+  "receiverLon": -87.8
 }
 ```
 
@@ -357,22 +370,67 @@ Returns system health status.
 ---
 
 ### GET `/api/cache-status`
-Returns cache statistics and connectivity status.
+Returns current server cache, reference database, logo, S3 operation and processing
+status. The `/cache` page combines this endpoint with `/api/heatmap-stats` for heatmap
+coverage details.
 
 **Response:**
 ```json
 {
   "positionCache": {
-    "size": 1250,
-    "lastUpdate": 1700000000000
+    "totalPositions": 1250,
+    "uniqueAircraft": 45,
+    "uniqueFlights": 38,
+    "uniqueAirlines": 12,
+    "lastRefresh": "2026-12-12T18:00:00.000Z",
+    "cacheMemoryMb": 2.4
   },
-  "aircraftCache": {
-    "size": 500,
-    "ttl": 60
+  "aircraftDatabase": {
+    "loaded": true,
+    "aircraftCount": 516721,
+    "source": "opensky_aircraft_cache.json",
+    "downloaded": "2026-12-08T22:59:49.569Z"
   },
-  "s3": {
-    "readBucket": "connected",
-    "writeBucket": "connected"
+  "typeDatabase": {
+    "loaded": true,
+    "typeCount": 296,
+    "created": "2025-11-30T23:40:32.727Z",
+    "version": "1.0"
+  },
+  "apiCache": {
+    "historicalStats": 4,
+    "squawkTransitions": 2,
+    "airlineStats": 3
+  },
+  "logoCache": {
+    "cachedLogos": 10,
+    "totalRequests": 20,
+    "cacheHits": 15,
+    "cacheMisses": 5
+  },
+  "logoCoverage": {
+    "airlinesWithLogos": 100,
+    "totalAirlines": 120,
+    "cargoWithLogos": 8,
+    "totalCargo": 10,
+    "manufacturersWithLogos": 20,
+    "totalManufacturers": 25,
+    "logosInS3": 145
+  },
+  "s3Operations": {
+    "reads": 120,
+    "writes": 80,
+    "errors": 0,
+    "lastRead": "2026-12-12T18:00:00.000Z",
+    "lastWrite": "2026-12-12T17:59:30.000Z"
+  },
+  "lastProcessing": {
+    "flights": "2026-12-12T18:00:00.000Z",
+    "airlines": "Never",
+    "squawks": "2026-12-12T17:59:00.000Z",
+    "heatmap": "2026-12-12T17:58:00.000Z",
+    "positions": "2026-12-12T17:57:00.000Z",
+    "hourlyRollup": "2026-12-12T17:00:00.000Z"
   }
 }
 ```
@@ -461,6 +519,7 @@ in [docs/SIM_ATC.md](docs/SIM_ATC.md).
 | POST | `/api/sim/flights` | Insert flights: one item, a list, or `{flights:[...]}`. Each item needs `dst` |
 | GET | `/api/sim/divert/:hex?dst=ICAO` | Divert choices for an airborne IFR flight: routes, STAR entries and runways with wind alignment |
 | POST | `/api/sim/divert/:hex` | Divert an airborne IFR flight (see below) |
+| POST | `/api/sim/send-to-fix/:hex` | Insert a named fix before the remaining flight plan and preserve later fixes |
 | GET / POST | `/api/sim/spacing` | Landing spacing: `{"seconds": 75}` (30–600) or `{"nm": 3}` (1.5–15) |
 | GET / POST | `/api/sim/speeds` | Approach speeds: `ils_max_kt` (140–250), `ils_min_kt` (120–250), `landing_kt` (100–200) |
 | POST | `/api/sim/restart` | Save the simulator's state and restart it with the same arguments |
@@ -468,6 +527,12 @@ in [docs/SIM_ATC.md](docs/SIM_ATC.md).
 | GET | `/api/ils` | Active ILS approaches, for drawing |
 | GET | `/api/incidents` | Incident log. Filters: `since`, `type`, `airport`, `flight`, `limit` |
 | GET | `/api/flightplans?fields=hex,phase,atc` | All flight plans. `fields` trims each one to the keys listed: the full list is about 780 KB, the trimmed one about 66 KB |
+
+`conflict` incidents include the two aircraft, measured horizontal/vertical
+separation and the resolution. IFR/IFR lateral resolutions add `fix`, `fix_lat`,
+`fix_lon`, `vector_bearing` and `vector_nm`; IFR/VFR resolutions retain the
+vertical-climb resolution. The assigned temporary fix is exposed as
+`next_fix: { id: "SEPxxxx", kind: "vector", lat, lon, dist_nm }`.
 
 ### POST `/api/sim/runways`
 
@@ -524,6 +589,8 @@ is returned. 404 if no airborne IFR flight has that hex.
 | Field | Contents |
 |---|---|
 | `flight` | `hex`, `flight`, `dep`, `dst`, `phase`, `lat`, `lon`, `alt`, `gs`, `track`, `star`, `rwy`, and `divert` if it has been diverted |
+| `flight.next_fix` | The live next waypoint fix, with `id`, coordinates and `dist_nm` |
+| `flight.flightplan` | The complete current flight-plan block, including route, SID/STAR, waypoint arrays and `route_block` |
 | `dst` | `icao`, `lat`, `lon`, `elev`, `wind_from` (degrees), `landing_rwys` (in use now), `dist_nm` (direct) |
 | `routes` | `origin`: the filed route from the airport it took off from, joined at its earliest fix within 60° of the way to `dst` that keeps the trip within 8% of the shortest join, so there is no long dogleg (a North Atlantic Track and US airways for international flights). `direct`: from where it is. Each has `available`, `reason` (when not available), `waypoints` and `dist_nm` |
 | `stars` | Every STAR: `name`, `open`, `runways`, `generated`, `recommended`, and `entries` (`transition`, entry `fix`, `lat`, `lon`, `dist_nm`, `recommended`). `transition: null` is the common route |
@@ -555,6 +622,31 @@ is kept across sim restarts and logged as a `divert` incident.
 `{"error"}` for an unknown airport, route mode, STAR, transition or runway, or a closed
 runway. The page is `/divert` (the tracker's **Divert…** button opens it for the tracked
 flight).
+
+### POST `/api/sim/send-to-fix/:hex`
+
+Send an airborne IFR flight directly to a named fix while retaining the rest of the
+remaining flight plan.
+
+```json
+{ "fix": "JUDDI" }
+```
+
+You may provide explicit coordinates instead of a named fix:
+
+```json
+{ "fix": "CUSTOM", "lat": 38.75936, "lon": -86.44017 }
+```
+
+**Behavior:**
+- The fix is inserted immediately before the current remaining waypoint segment.
+- Existing later fixes remain in order.
+- The aircraft steers toward the supplied fix.
+- An unknown named fix is rejected.
+- 404 is returned when the hex is not an airborne IFR aircraft.
+
+**Response:** `hex`, `flight`, `fix`, `lat`, `lon`, `dist_nm`, and
+`waypoints_retained`.
 
 ### Simulator speed
 
