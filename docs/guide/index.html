@@ -179,6 +179,16 @@ npm run configure:data-source -- fdps --lat 41.6 --lon -86.7 --radius-nm 0     #
     between position reports, the assigned altitude and the distance to the destination.</li>
 </ul>
 
+<p>Sample footprint with the whole FDPS feed (<code>--radius-nm 0</code>, about 490 aircraft), Windows 11, 2026-12-13.
+  Allow about 3 GB of RAM for the Node processes; a smaller radius uses less.</p>
+<table>
+  <tr><th>Process</th><th>Memory in use (working set)</th><th>Private memory</th><th>CPU time so far</th></tr>
+  <tr><td><code>server.js</code> (dashboard)</td><td>2,195 MB</td><td>2,326 MB</td><td>~11.7 h</td></tr>
+  <tr><td><code>tools/fdps-relay.js</code></td><td>395 MB</td><td>458 MB</td><td>~2.5 h</td></tr>
+  <tr><td><code>tile-proxy-server.js</code></td><td>9 MB</td><td>81 MB</td><td>17 s</td></tr>
+  <tr><td><b>Total</b></td><td><b>~2.6 GB</b></td><td>~2.9 GB</td><td></td></tr>
+</table>
+
 <figure><a href="img/tracker-fdps-sia7445.png"><img src="img/tracker-fdps-sia7445.png" alt="Aircraft tracker on FDPS flight SIA7445" loading="lazy"></a>
   <figcaption>Tracker on live FAA FDPS data: SIA7445, a Singapore Airlines Cargo Boeing 777 freighter (type code B77L) on an international freight
     flight from Cincinnati (KCVG) to Nagoya (RJGG), cruising

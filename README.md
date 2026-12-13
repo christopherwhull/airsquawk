@@ -373,6 +373,19 @@ ATC-assigned codes from flight plan messages (position reports carry none), and 
 Squawk page shows live transitions only. Pages hide the SIMULATED DATA banner whenever the source
 is not the simulator (`GET /api/data-source`).
 
+Sample footprint with the whole FDPS feed (`--radius-nm 0`, about 490 aircraft), measured on
+Windows 11 on 2026-12-13:
+
+| Process | Memory in use (working set) | Private memory | CPU time so far |
+|---|---|---|---|
+| `server.js` (dashboard) | 2,195 MB | 2,326 MB | ~11.7 h |
+| `tools/fdps-relay.js` | 395 MB | 458 MB | ~2.5 h |
+| `tile-proxy-server.js` | 9 MB | 81 MB | 17 s |
+| **Total** | **~2.6 GB** | ~2.9 GB | |
+
+`node_modules` takes 232 MB on disk. Allow about 3 GB of RAM for the Node processes in this mode;
+a smaller `--radius-nm` uses less.
+
 For a keyed adsb.lol quota, set `ADSBLOL_API_KEY` in the environment or in `.env`
 before restarting the Node server. The key is read by `config-loader.js` and is not
 stored in `config.json` by the configuration script.
