@@ -33,6 +33,11 @@
   .lbl { color:#cfe; font:10px/1.1 Consolas,monospace; white-space:nowrap; text-shadow:0 0 3px #000,0 0 3px #000; }
   .leaflet-tooltip.lbl { background:none; border:none; box-shadow:none; padding:0; }
   .leaflet-tooltip.lbl::before { display:none; }
+  .leaflet-tooltip.metar-tip { white-space:normal; width:max(400px, calc(var(--map-w, 1200px) / 3)); font-size:13px; }
+  table.metar td:last-child { max-width:none; }
+  table.metar { margin-top:4px; width:100%; font-variant-numeric:tabular-nums; }
+  table.metar td { border:none; padding:1px 8px 1px 0; text-align:left; white-space:normal; max-width:320px; vertical-align:top; }
+  table.metar td:first-child { color:#777; white-space:nowrap; }
   .ils-lbl { transform:translate(-50%,-50%); white-space:nowrap; font:700 11px/1.2 system-ui,sans-serif; color:#f5d0fe;
              background:rgba(20,10,30,.7); border:1px solid #e879f9; border-radius:3px; padding:1px 4px; }
   .ils-lbl span { font-weight:500; margin-left:4px; color:#d8b4fe; }
@@ -63,7 +68,7 @@
     <label><input type="checkbox" data-layer="boat"><span class="sw" style="background:var(--boat)"></span>Boats</label>
     <label><input type="checkbox" data-layer="ground"><span class="sw" style="background:var(--veh)"></span>Ground vehicles</label><br>
     <label title="Localizer feathers on runways the sim's ATC has assigned to arrivals"><input type="checkbox" id="showIls" checked>ILS (runways in use)</label><br>
-    <label title="Sim wind at your aircraft + real-world METAR wind at airports (aviationweather.gov). Arrows point downwind; dot = flight category"><input type="checkbox" id="showWind" checked>Wind</label>
+    <label title="Sim wind at your aircraft + real-world METAR wind at airports (aviationweather.gov). Standard wind barbs: staff points to where the wind comes from; half barb 5 kt, full 10 kt, pennant 50 kt; dot = flight category"><input type="checkbox" id="showWind" checked>Wind</label>
     <label><input type="checkbox" id="labels" checked>Labels</label>
     <label><input type="checkbox" id="follow" checked>Follow my aircraft</label>
   </div>
@@ -285,20 +290,35 @@ function renderIls(objs) {
   }
 }
 
-// --- wind layer: one arrow per sim object (its ambient wind), pointing DOWNWIND ---
+// --- wind layer: one wind barb per sim object (its ambient wind) ---
 map.createPane('windPane').style.zIndex = 440;  // above ILS, below aircraft
 const windLayer = L.layerGroup().addTo(map);
 $('showWind').checked = mapSettings.wind !== false;
 $('showWind').onchange = () => { mapSettings.wind = $('showWind').checked; saveMap(); render(); };
 const windColor = kt => kt < 5 ? '#9ad1ff' : kt < 15 ? '#5eead4' : kt < 25 ? '#fde047' : kt < 35 ? '#fb923c' : '#f87171';
+/** Standard wind barb SVG body (60x60 box, station at the centre). The staff points to where the wind
+ *  blows FROM; Northern-Hemisphere barbs on the clockwise side. Pennant 50 kt, full barb 10, half barb 5. */
+function barbSvg(dirFrom, kt, color, extra = '') {
+  const cx = 30, cy = 30, staff = 24, tip = cy - staff, step = 4.5, bl = 11;
+  let r = Math.round(kt / 5) * 5, y = tip, parts = '';
+  const pennants = Math.floor(r / 50); r -= pennants * 50;
+  const fulls = Math.floor(r / 10); r -= fulls * 10;
+  const half = r >= 5;
+  for (let i = 0; i < pennants; i++) { parts += `<path d="M${cx} ${y} L${cx + bl} ${y - 3} L${cx} ${y + 5} Z"/>`; y += 6.5; }
+  for (let i = 0; i < fulls; i++) { parts += `<path d="M${cx} ${y} L${cx + bl} ${y - 4.5}"/>`; y += step; }
+  if (half) {
+    if (!pennants && !fulls) y += step;  // a lone half barb sits one step in from the tip
+    parts += `<path d="M${cx} ${y} L${cx + bl / 2} ${y - 2.25}"/>`;
+  }
+  const g = (stroke, w) => `<g stroke="${stroke}" stroke-width="${w}" stroke-linecap="round" fill="${stroke}">
+    <path d="M${cx} ${cy} L${cx} ${tip}"/>${parts}</g>`;
+  return `<g transform="rotate(${dirFrom} ${cx} ${cy})">${g('#000', 3.6)}${g(color, 1.7)}</g>${extra}`;
+}
 function windIcon(dirFrom, kt, big) {
-  const s = big ? 46 : 30, c = windColor(kt), len = Math.min(1, 0.45 + kt / 40);  // longer arrow = stronger wind
-  const y0 = 15 + 11 * len, y1 = 15 - 11 * len;
+  const s = big ? 64 : 48;
   return L.divIcon({ className:'', iconSize:[s, s], iconAnchor:[s / 2, s / 2],
-    html:`<svg width="${s}" height="${s}" viewBox="0 0 30 30" style="transform:rotate(${(dirFrom + 180) % 360}deg)">
-      <line x1="15" y1="${y0}" x2="15" y2="${y1 + 3}" stroke="#000" stroke-width="3.4"/>
-      <line x1="15" y1="${y0}" x2="15" y2="${y1 + 3}" stroke="${c}" stroke-width="1.8"/>
-      <path d="M15 ${y1 - 1} L19 ${y1 + 6} L11 ${y1 + 6} Z" fill="${c}" stroke="#000" stroke-width=".8"/></svg>` });
+    html:`<svg width="${s}" height="${s}" viewBox="0 0 60 60" style="overflow:visible">${barbSvg(dirFrom, kt, windColor(kt),
+      `<circle cx="30" cy="30" r="2.6" fill="${windColor(kt)}" stroke="#000" stroke-width=".8"/>`)}</svg>` });
 }
 function renderWind(objs) {
   windLayer.clearLayers();
@@ -336,17 +356,63 @@ const CAT_COLOR = { VFR:'#22c55e', MVFR:'#3b82f6', IFR:'#ef4444', LIFR:'#d946ef'
 let metarTimer = null;
 function metarIcon(m) {
   const kt = m.wspd || 0, vrb = m.wdir === 'VRB', calm = kt < 1, cat = CAT_COLOR[m.fltCat] || '#9ca3af';
-  const dot = `<circle cx="15" cy="15" r="3.2" fill="${cat}" stroke="#000" stroke-width=".8"/>`;
-  if (calm || vrb || typeof m.wdir !== 'number')
+  const dot = `<circle cx="15" cy="15" r="3.2" fill="${cat}" stroke="#000" stroke-width=".8"/>`;  if (calm || vrb || typeof m.wdir !== 'number')
     return L.divIcon({ className:'', iconSize:[30, 30], iconAnchor:[15, 15], html:`<svg width="30" height="30" viewBox="0 0 30 30">
       <circle cx="15" cy="15" r="7" fill="none" stroke="${calm ? '#9ad1ff' : windColor(kt)}" stroke-width="1.5" ${vrb ? 'stroke-dasharray="3 2"' : ''}/>${dot}</svg>` });
-  // arrow starts at the station and points DOWNWIND (the way the wind blows)
-  const c = windColor(kt), L1 = Math.min(13, 6 + kt / 3);
-  return L.divIcon({ className:'', iconSize:[30, 30], iconAnchor:[15, 15], html:`<svg width="30" height="30" viewBox="0 0 30 30" style="overflow:visible;transform:rotate(${(m.wdir + 180) % 360}deg)">
-    <line x1="15" y1="15" x2="15" y2="${15 - L1}" stroke="#000" stroke-width="3.4"/>
-    <line x1="15" y1="15" x2="15" y2="${15 - L1}" stroke="${c}" stroke-width="1.8"/>
-    <path d="M15 ${15 - L1 - 4} L18.5 ${15 - L1 + 2} L11.5 ${15 - L1 + 2} Z" fill="${c}" stroke="#000" stroke-width=".8"/>${dot}</svg>` });
+  // standard wind barb from the station (staff toward where the wind comes FROM)
+  return L.divIcon({ className:'', iconSize:[48, 48], iconAnchor:[24, 24],
+    html:`<svg width="48" height="48" viewBox="0 0 60 60" style="overflow:visible">${barbSvg(m.wdir, kt, windColor(kt),
+      `<circle cx="30" cy="30" r="4" fill="${cat}" stroke="#000" stroke-width="1"/>`)}</svg>` });
 }
+// --- plain-language METAR decode (from the structured fields + the raw report for remarks) ---
+const WX_DESC = { MI:'shallow', PR:'partial', BC:'patches of', DR:'low drifting', BL:'blowing', SH:'showers of', TS:'thunderstorm', FZ:'freezing' };
+const WX_PHEN = { DZ:'drizzle', RA:'rain', SN:'snow', SG:'snow grains', IC:'ice crystals', PL:'ice pellets', GR:'hail', GS:'small hail',
+  UP:'unknown precipitation', BR:'mist', FG:'fog', FU:'smoke', VA:'volcanic ash', DU:'dust', SA:'sand', HZ:'haze', PY:'spray',
+  PO:'dust whirls', SQ:'squalls', FC:'funnel cloud', SS:'sandstorm', DS:'duststorm' };
+const COVER = { FEW:'few', SCT:'scattered', BKN:'broken', OVC:'overcast', OVX:'sky obscured', VV:'vertical visibility', CLR:'clear', SKC:'clear', NCD:'no clouds', NSC:'no significant cloud', CAVOK:'ceiling and visibility OK' };
+const CAT_TEXT = { VFR:'VFR (ceiling above 3,000 ft and visibility over 5 mi)', MVFR:'Marginal VFR (ceiling 1,000–3,000 ft or visibility 3–5 mi)',
+  IFR:'IFR (ceiling 500–1,000 ft or visibility 1–3 mi)', LIFR:'Low IFR (ceiling below 500 ft or visibility under 1 mi)' };
+function decodeWx(s) {
+  return (s || '').split(/\s+/).filter(Boolean).map(tok => {
+    let t = tok, out = [];
+    if (t[0] === '-') { out.push('light'); t = t.slice(1); } else if (t[0] === '+') { out.push('heavy'); t = t.slice(1); }
+    else out.push('moderate');
+    if (t.startsWith('VC')) { out.push('in the vicinity:'); t = t.slice(2); }
+    for (let i = 0; i < t.length; i += 2) { const c = t.slice(i, i + 2); out.push(WX_DESC[c] || WX_PHEN[c] || c); }
+    if (out[0] === 'moderate' && !/DZ|RA|SN|SG|PL|GR|GS|UP/.test(tok)) out.shift();  // intensity only applies to precipitation
+    return out.join(' ');
+  }).join('; ');
+}
+function decodeMetar(m) {
+  const rows = [], c2f = c => Math.round(c * 9 / 5 + 32);
+  const raw = m.rawOb || '', time = raw.match(/\b(\d{2})(\d{2})(\d{2})Z\b/);
+  const age = m.obsTime ? Math.round((Date.now() / 1000 - m.obsTime) / 60) : null;
+  rows.push(['Report', `${/^SPECI/.test(raw) ? 'Special report (SPECI)' : 'Routine report'}${/\bAUTO\b/.test(raw) ? ', automated station' : ''}` +
+    `${time ? `, observed day ${+time[1]} at ${time[2]}:${time[3]} UTC` : ''}${age != null ? ` (${age} min ago)` : ''}`]);
+  const vrbRange = raw.match(/\b(\d{3})V(\d{3})\b/);
+  rows.push(['Wind', m.wspd < 1 ? 'Calm' :
+    `${m.wdir === 'VRB' ? 'Variable direction' : `From ${fmt.deg(m.wdir)}° true`} at ${m.wspd} kt` +
+    `${m.wgst ? `, gusting ${m.wgst} kt` : ''}${vrbRange ? `, varying between ${vrbRange[1]}° and ${vrbRange[2]}°` : ''}`]);
+  if (m.visib != null) rows.push(['Visibility', String(m.visib).endsWith('+') ? `${parseFloat(m.visib)} statute miles or more` : `${m.visib} statute miles`]);
+  if (m.wxString) rows.push(['Weather', decodeWx(m.wxString)]);
+  const clouds = (m.clouds || []).filter(c => c.cover);
+  if (clouds.length) {
+    const ceil = clouds.find(c => ['BKN', 'OVC', 'OVX', 'VV'].includes(c.cover) && c.base != null);
+    rows.push(['Clouds', clouds.map(c => `${COVER[c.cover] || c.cover}${c.base != null ? ` at ${fmt.n(c.base)} ft` : ''}`).join(', ') +
+      (ceil ? ` · ceiling ${fmt.n(ceil.base)} ft` : ' · no ceiling')]);
+  }
+  if (m.temp != null) rows.push(['Temperature', `${m.temp.toFixed(1)} °C (${c2f(m.temp)} °F)` +
+    (m.dewp != null ? ` · dew point ${m.dewp.toFixed(1)} °C (${c2f(m.dewp)} °F), spread ${(m.temp - m.dewp).toFixed(1)} °C` : '')]);
+  if (m.altim != null) rows.push(['Altimeter', `${(m.altim * 0.02953).toFixed(2)} inHg (${Math.round(m.altim)} hPa)`]);
+  const slp = raw.match(/\bSLP(\d{3})\b/);
+  if (slp) { const v = +slp[1] / 10; rows.push(['Sea-level pressure', `${(v < 50 ? 1000 + v : 900 + v).toFixed(1)} hPa`]); }
+  const p1 = raw.match(/\bP(\d{4})\b/);
+  if (p1) rows.push(['Precip last hour', `${(+p1[1] / 100).toFixed(2)} in`]);
+  if (m.fltCat) rows.push(['Category', `<span style="color:${CAT_COLOR[m.fltCat]}">${CAT_TEXT[m.fltCat] || m.fltCat}</span>`]);
+  if (/\$\s*$/.test(raw)) rows.push(['Note', 'Station needs maintenance ($)']);
+  return `<table class="metar">${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table>`;
+}
+
 async function loadMetars() {
   clearTimeout(metarTimer);
   metarTimer = setTimeout(loadMetars, 5 * 60 * 1000);
@@ -362,8 +428,8 @@ async function loadMetars() {
       const age = m.obsTime ? Math.round((Date.now() / 1000 - m.obsTime) / 60) : null;
       const wind = m.wspd < 1 ? 'calm' : `${m.wdir === 'VRB' ? 'VRB' : fmt.deg(m.wdir) + '°'} / ${m.wspd} kt${m.wgst ? ` G${m.wgst}` : ''}`;
       L.marker([m.lat, m.lon], { pane:'windPane', icon:metarIcon(m), keyboard:false })
-        .bindTooltip(`<b>${m.icaoId}</b> ${m.name || ''}<br>Wind ${wind} · <span style="color:${CAT_COLOR[m.fltCat] || '#aaa'}">${m.fltCat || '?'}</span>` +
-                     `${age != null ? ` · ${age} min old` : ''}<br><span style="font-family:Consolas,monospace;font-size:11px">${m.rawOb}</span>`)
+        .bindTooltip(`<b>${m.icaoId}</b> ${m.name || ''}${decodeMetar(m)}` +
+                     `<div style="font-family:Consolas,monospace;font-size:11px;color:#9aa;margin-top:4px">${m.rawOb}</div>`, { className:'metar-tip' })
         .addTo(metarLayer);
       if ($('labels').checked && map.getZoom() >= 8)
         L.marker([m.lat, m.lon], { pane:'windPane', interactive:false, icon:L.divIcon({ className:'', iconSize:null,
@@ -371,6 +437,9 @@ async function loadMetars() {
     }
   } catch {}
 }
+// weather box is at least a third of the map's width
+const setMapW = () => document.documentElement.style.setProperty('--map-w', `${map.getSize().x}px`);
+map.on('resize', setMapW); setMapW();
 let metarDebounce = null;
 map.on('moveend', () => { clearTimeout(metarDebounce); metarDebounce = setTimeout(loadMetars, 600); });
 $('showWind').addEventListener('change', loadMetars);

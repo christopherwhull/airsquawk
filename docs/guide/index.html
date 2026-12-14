@@ -96,6 +96,7 @@
     <a href="#divert">Divert</a>
     <a href="#international">International</a>
     <a href="#atc">ATC</a>
+    <a href="#fs">FS Live Map</a>
     <a href="#api">API</a>
   </nav>
   <a class="gh" href="https://github.com/christopherwhull/airsquawk">GitHub ↗</a>
@@ -120,6 +121,7 @@
   <a class="card" href="#tracker"><b>Aircraft Tracker</b><span>One aircraft: telemetry, route, SID and STAR fixes on aviation charts.</span></a>
   <a class="card" href="#divert"><b>Divert</b><span>Send a flight to another airport by route, STAR entry and runway.</span></a>
   <a class="card" href="#international"><b>International</b><span>Seven overseas airports, North Atlantic Tracks and US airways.</span></a>
+  <a class="card" href="#fs"><b>FS Live Map</b><span>MSFS 2020: your flight plan, all sim traffic, ILS runways and wind barbs.</span></a>
   <a class="card" href="#api"><b>API</b><span>Self-documenting REST API: <code>/api</code> and OpenAPI.</span></a>
 </div>
 
@@ -360,6 +362,50 @@ KORD CFBKC CESNA ALBNG NORAK FANES HRDNG ROSII JOGUR RJTT</code></pre>
 <p>Full rules: <a href="https://github.com/christopherwhull/airsquawk/blob/main/docs/SIM_ATC.md">SIM_ATC.md</a>.
   How the simulator differs from real operations:
   <a href="https://github.com/christopherwhull/airsquawk/blob/main/docs/SIM_VS_NAS.md">SIM_VS_NAS.md</a>.</p>
+
+<!-- ───────────────────────────── FS Live Map ───────────────────────────── -->
+<h2 id="fs">FS Live Map</h2>
+<h3>Microsoft Flight Simulator 2020: your flight plan and the traffic around you</h3>
+<p class="lead">A separate local page for a running copy of MSFS 2020. It shows the flight plan you set in the World Map
+  and your GPS progress along it, plus every aircraft, helicopter, boat and ground vehicle the sim reports within
+  about 108 nm. It also draws the runways the sim's ATC is using and airport wind barbs. The map tiles and FAA charts
+  come from the AirSquawk tile proxy.</p>
+<pre><code>node tile-proxy-server.js      # or start-all.cmd
+python tools/fs_web.py         # then open http://localhost:8765</code></pre>
+<p>It needs Windows, Python and the <code>SimConnect</code> package (<code>python -m pip install SimConnect</code>).
+  Start the sim before or after the page; it connects on its own.</p>
+<figure><a href="img/fs-live-map.jpg"><img src="img/fs-live-map.jpg" alt="FS Live Map overview" loading="lazy"></a>
+  <figcaption>Your DA62 (yellow) flying its KGYY → KMDW plan (magenta) over Indiana, with AI airliners in green and
+    airport wind barbs. The left panel shows the next waypoint, cross-track error and the plan's waypoints. The
+    table lists every visible object with squawk, origin, destination and AI state.</figcaption></figure>
+<div class="grid2">
+  <figure><a href="img/fs-live-map-selected.jpg"><img src="img/fs-live-map-selected.jpg" alt="Selected AI aircraft with destination line" loading="lazy"></a>
+    <figcaption>Click an aircraft for its details. Here United 2004 (KORD → KIND) is selected: a dashed line runs to
+      Indianapolis with distance and bearing, and the panel lists squawk, AI state, altitudes, heading, wind, gear,
+      flaps, engines and lights.</figcaption></figure>
+  <figure><a href="img/fs-live-map-sectional.jpg"><img src="img/fs-live-map-sectional.jpg" alt="FS Live Map on the VFR sectional" loading="lazy"></a>
+    <figcaption>The same area on the FAA <b>VFR sectional</b>. Base maps (dark, street, satellite, topo) and the
+      VFR sectional, VFR terminal, IFR low and IFR high charts match heatmap v2.</figcaption></figure>
+</div>
+<table>
+  <tr><th>Layer</th><th>What it shows</th></tr>
+  <tr><td>Aircraft, helicopters, boats, ground vehicles</td><td>Everything the sim reports within 200 km. Parked
+    aircraft are grey. Boats and ground vehicles start hidden.</td></tr>
+  <tr><td>ILS (runways in use)</td><td>Localizer feathers on each runway the sim's ATC has assigned to an arriving
+    aircraft; hover for the course and the aircraft assigned. Neither data source says which runways have an ILS,
+    so every runway in use gets a feather.</td></tr>
+  <tr><td>Wind</td><td>Standard wind barbs: the staff points toward where the wind comes <i>from</i>, half barb 5 kt,
+    full barb 10 kt, pennant 50 kt. A barb beside your aircraft shows the sim's wind. Barbs at airports show
+    real-world wind from aviationweather.gov airport weather reports (METARs), with a dot for the flight category,
+    so they match the sim only with live weather. Hover an airport to read its report decoded: wind, visibility,
+    weather, clouds and ceiling, temperature and dew point, altimeter and flight category. MSFS gives every AI aircraft your own wind, so the sim has no wind
+    field of its own.</td></tr>
+</table>
+<p>Limits: the sim gives AI aircraft an origin, destination and assigned runway but never their route. The flight
+  plan is the one saved from the World Map, so changes made in the aircraft's FMS later are not drawn (the GPS
+  progress panel does follow them). AI airliners report 0 for ground speed, airspeed and vertical speed, and the
+  sim's heavy flag can be wrong (the A320neos above are marked heavy). Full details:
+  <a href="https://github.com/christopherwhull/airsquawk/blob/main/docs/FS_LIVE_MAP.md">FS_LIVE_MAP.md</a>.</p>
 
 <!-- ───────────────────────────── API ───────────────────────────── -->
 <h2 id="api">API</h2>

@@ -79,7 +79,7 @@ def metars(s, w, n, e):
     with urllib.request.urlopen(req, timeout=20) as r:
         raw = r.read()
     data = [{k: m.get(k) for k in ("icaoId", "name", "lat", "lon", "wdir", "wspd", "wgst", "fltCat",
-                                   "rawOb", "obsTime", "temp", "dewp", "visib", "altim")}
+                                   "rawOb", "obsTime", "temp", "dewp", "visib", "altim", "wxString", "clouds", "metarType")}
             for m in (json.loads(raw) if raw.strip() else [])]
     _metar_cache[key] = (time.time(), data)
     return data

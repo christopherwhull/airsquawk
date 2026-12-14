@@ -73,8 +73,13 @@ ATC has assigned to an arriving aircraft. Hover a feather for the approach cours
 aircraft assigned to it.
 
 **Wind.** The sim's wind at your aircraft, plus real-world wind from airport weather reports
-(METARs, from aviationweather.gov) at each airport in view. Arrows point downwind, the way the
-wind blows, and are coloured by speed. The dot in each airport symbol is the flight category:
+(METARs, from aviationweather.gov) at each airport in view. Wind is drawn as standard wind barbs:
+the staff points toward where the wind is coming from, and the feathers give the speed rounded
+to 5 kt (half barb 5 kt, full barb 10 kt, pennant 50 kt). Barbs are coloured by speed, and a
+plain circle means calm (a dashed circle means variable direction). Hover an airport for its
+report decoded into plain language (time and age, wind and gusts, visibility, weather, cloud
+layers and ceiling, temperature and dew point in °C and °F, altimeter, sea-level pressure, last
+hour's precipitation, flight category), with the raw report underneath. The dot in each airport symbol is the flight category:
 green VFR, blue MVFR, red IFR, magenta LIFR. Hover for the full report.
 
 ## Limits
@@ -91,6 +96,8 @@ green VFR, blue MVFR, red IFR, magenta LIFR. Hover for the full report.
 - **Wind.** MSFS gives every AI object the user's own wind, so the sim provides only one wind
   value. The page skips those copies. Airport wind is real-world weather, so it matches the sim
   only when the sim is set to live weather.
+- **AI speeds.** AI airliners report 0 for ground speed, airspeed and vertical speed, and the
+  sim's heavy flag can be wrong (A320neos marked heavy).
 - **Pitch and bank** signs have not been checked against the sim and may be reversed.
 
 ## Files
