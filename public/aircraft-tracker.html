@@ -298,7 +298,9 @@
 
       <!-- Route -->
       <div class="panel" id="route-panel" style="display:none">
-        <div class="panel-title">Route String</div>
+        <div class="panel-title">Route String
+          <button id="route-copy" type="button" title="Copy route" style="margin-left:6px;background:none;border:1px solid rgba(138,174,204,0.35);border-radius:4px;color:#8aaecc;cursor:pointer;font-size:11px;line-height:1;padding:1px 4px;vertical-align:middle;">⧉</button>
+        </div>
         <div id="route-string" style="font-size:11px;color:#8aaecc;font-family:monospace;word-break:break-all;line-height:1.6;"></div>
       </div>
     </div>
@@ -1075,7 +1077,16 @@ function updateFlightPlan(fp, ac) {
     row('Dst Lon',  fp.dst_lon ? fp.dst_lon.toFixed(4) : null),
   ].join('');
 
-  // Route string
+  // Route string (the copy button reads the panel's text, so it always copies what is shown)
+  if (!document.getElementById('route-copy').onclick) {
+    document.getElementById('route-copy').onclick = async e => {
+      const b = e.currentTarget, text = document.getElementById('route-string').textContent;
+      try { await navigator.clipboard.writeText(text); }
+      catch { const t = document.createElement('textarea'); t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); }
+      b.textContent = '✓'; b.style.color = '#8ff0b0';
+      setTimeout(() => { b.textContent = '⧉'; b.style.color = '#8aaecc'; }, 1500);
+    };
+  }
   if (fp.route_block || fp.route) {
     document.getElementById('route-string').textContent = fp.route_block || fp.route;
     document.getElementById('route-panel').style.display = '';

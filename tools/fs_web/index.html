@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>FS Live Map</title>
+<link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -27,6 +28,9 @@
   th.l, td.l { text-align:left; }
   tbody tr:hover { background:#1b2a36; cursor:pointer; } tr.sel { background:#24384a !important; } tr.you { color:var(--you); }
   .wp { display:grid; grid-template-columns: 22px 1fr auto auto; gap:0 8px; padding:1px 0; font-variant-numeric:tabular-nums; }
+  button.copy { background:none; border:1px solid var(--line); border-radius:4px; color:var(--dim); cursor:pointer;
+                font-size:11px; line-height:1; padding:1px 4px; vertical-align:middle; }
+  button.copy:hover { color:var(--text); border-color:var(--dim); } button.copy.done { color:#8ff0b0; border-color:#1e4a30; }
   .wp.done { color:#55687a; } .wp.next { color:var(--you); font-weight:600; }
   label { margin-right:10px; white-space:nowrap; } .layers { line-height:1.9; }
   .sw { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:3px; }
@@ -69,6 +73,7 @@
     <label><input type="checkbox" data-layer="ground"><span class="sw" style="background:var(--veh)"></span>Ground vehicles</label><br>
     <label title="Localizer feathers on runways the sim's ATC has assigned to arrivals"><input type="checkbox" id="showIls" checked>ILS (runways in use)</label><br>
     <label title="Sim wind at your aircraft + real-world METAR wind at airports (aviationweather.gov). Standard wind barbs: staff points to where the wind comes from; half barb 5 kt, full 10 kt, pennant 50 kt; dot = flight category"><input type="checkbox" id="showWind" checked>Wind</label>
+    <label title="Filed route of the selected AI aircraft from FAA FDPS (needs the AirSquawk main server on port 3002). Orange dashes; while it shows, your own plan's line is hidden."><input type="checkbox" id="faaRoutes" checked>FAA routes</label>
     <label><input type="checkbox" id="labels" checked>Labels</label>
     <label><input type="checkbox" id="follow" checked>Follow my aircraft</label>
   </div>
@@ -182,7 +187,8 @@ function renderTable(objs) {
     return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y))) * sortDir;
   });
   $('tbody').innerHTML = objs.map(o => `<tr data-obj="${o.obj}" class="${o.user ? 'you' : ''} ${o.obj === selected ? 'sel' : ''}">
-    <td class="l">${o.call || '—'}${o.heavy ? ' heavy' : ''}${o.user ? ' (you)' : ''}</td><td class="l">${o.type}</td><td class="l">${o.tail}</td>
+    <td class="l">${o.call || '—'}${o.heavy ? ' heavy' : ''}${o.user ? ' (you)' : ''}</td><td class="l">${o.type}</td><td class="l">${(() => { const p = faaCallsign(o) && (faaCache.get(faaCallsign(o)) || {}).plan;
+      return p && p.route ? `<b title="FAA route received: ${p.route}">${o.tail}</b>` : o.tail; })()}</td>
     <td class="l">${o.squawk}</td><td class="l">${o.from}</td><td class="l">${o.to}</td><td class="l">${(o.ai_state||'').replace('STATE_','')}</td>
     <td>${o.gnd ? 'GND' : fmt.n(o.alt)}</td><td>${fmt.n(o.agl)}</td><td>${fmt.n(o.gs)}</td><td>${fmt.n(o.ias)}</td>
     <td>${o.vs > 0 ? '+' : ''}${fmt.n(o.vs)}</td><td>${fmt.deg(o.hdg)}</td><td>${fmt.n(o.dist, 1)}</td><td>${o.brg == null ? '' : fmt.deg(o.brg)}</td></tr>`).join('');
@@ -194,6 +200,8 @@ function select(id, pan) {
   const o = last && last.objects.find(o => o.obj === id);
   if (o && pan) { $('follow').checked = !!o.user; map.panTo([o.lat, o.lon]); }
 }
+map.on('click', () => { if (selected != null) select(null); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && selected != null) select(null); });
 
 // --- line from the selected object to its destination airport ---
 const destLayer = L.layerGroup().addTo(map);
@@ -446,6 +454,57 @@ $('showWind').addEventListener('change', loadMetars);
 $('labels').addEventListener('change', loadMetars);
 setTimeout(loadMetars, 800);
 
+// --- FAA FDPS filed routes for AI aircraft (main server via fs_web.py /api/faa/<callsign>) ---
+const FAA_COLOR = '#ff9a3c', FAA_TTL = 60000, FAA_MISS_TTL = 300000;
+const faaLayer = L.layerGroup().addTo(map);
+const faaCache = new Map();  // callsign -> { t, plan|null, pending }
+let faaKey = '';
+// The ATC callsign as the FAA files it: sim live traffic puts it in the tail field (JBU2124).
+function faaCallsign(o) {
+  if (o.user || o.kind !== 'aircraft') return null;
+  const t = (o.tail || '').replace(/[\s-]/g, '').toUpperCase();
+  return /^[A-Z]{3}\d{1,4}[A-Z]{0,2}$/.test(t) || /^N\d[0-9A-Z]{0,4}$/.test(t) ? t : null;
+}
+function faaFetch(cs) {
+  const c = faaCache.get(cs);
+  if (c && (c.pending || Date.now() - c.t < (c.plan ? FAA_TTL : FAA_MISS_TTL))) return;
+  faaCache.set(cs, { t: Date.now(), plan: c && c.plan, pending: true });
+  fetch(`/api/faa/${encodeURIComponent(cs)}`).then(r => r.ok ? r.json() : null).catch(() => null)
+    .then(plan => { faaCache.set(cs, { t: Date.now(), plan: plan && (plan.route || plan.ac_lat != null) ? plan : null, pending: false }); faaKey = ''; render(); });
+}
+function faaPoints(p) {
+  const pts = [];
+  if (p.dep_lat != null) pts.push({ id: p.dep, lat: p.dep_lat, lon: p.dep_lon, apt: true });
+  for (const w of [...(p.sid_waypoints || []), ...(p.waypoints || []), ...(p.star_waypoints || [])])
+    if (w.lat != null) pts.push(w);
+  if (p.dst_lat != null) pts.push({ id: p.dst, lat: p.dst_lat, lon: p.dst_lon, apt: true });
+  return pts;
+}
+function renderFaa(objs) {
+  const on = $('faaRoutes').checked;
+  const ac = on ? objs.filter(o => faaCallsign(o) && layers.aircraft && map.hasLayer(layers.aircraft)) : [];
+  ac.forEach(o => faaFetch(faaCallsign(o)));
+  const plans = ac.map(o => [o, (faaCache.get(faaCallsign(o)) || {}).plan]).filter(([, p]) => p);
+  const key = plans.map(([o, p]) => `${o.obj}:${p.gufi}:${p.ac_position_time}:${o.obj === selected}`).join('|') + $('labels').checked;
+  if (key === faaKey) return;
+  faaKey = key; faaLayer.clearLayers();
+  for (const [o, p] of plans) {
+    const sel = o.obj === selected, pts = sel && p.route ? faaPoints(p) : [];  // route line only for the selected aircraft
+    if (pts.length > 1) L.polyline(pts.map(w => [w.lat, w.lon]), { color: FAA_COLOR, weight: sel ? 3 : 1.8, opacity: sel ? .95 : .6,
+      dashArray: '8 5', interactive: false }).addTo(faaLayer);
+    pts.forEach(w => {
+      const m = L.circleMarker([w.lat, w.lon], { radius: w.apt ? 4 : 2.5, color: FAA_COLOR, fillOpacity: 1, weight: 1 });
+      if (sel || w.apt) m.bindTooltip(w.id, { permanent: sel && $('labels').checked, direction: 'right', className: 'lbl', offset: [4, 0] });
+      m.addTo(faaLayer);
+    });
+  }
+  // One route on the map at a time: the selected aircraft's FAA route replaces your plan's line.
+  faaShown = faaLayer.getLayers().length > 0;
+  if (faaShown) map.removeLayer(routeLayer); else if (!map.hasLayer(routeLayer)) routeLayer.addTo(map);
+}
+let faaShown = false;
+$('faaRoutes').addEventListener('change', () => { faaKey = ''; render(); });
+
 function renderSelected(o) {
   renderDest(o);
   if (!o) { $('sel').innerHTML = 'Click an aircraft on the map or in the table.'; $('sel').className = 'dim'; return; }
@@ -457,6 +516,8 @@ function renderSelected(o) {
   ${row('Kind', o.kind)}${row('Type / tail', `${o.type} · ${o.tail}`)}${row('Squawk', o.squawk)}
   ${row('Route', o.from || o.to ? `${o.from || '?'} → ${o.to || '?'}` : '')}
   ${o._dest ? row('To dest', `${o._dest.ap.name}<br>${fmt.n(o._dest.d)} nm · ${fmt.deg(o._dest.b)}°${o.gs > 30 ? ' · ' + fmt.ete(o._dest.d / o.gs * 3600) : ''}`) : ''}
+  ${(() => { const p = faaCallsign(o) && (faaCache.get(faaCallsign(o)) || {}).plan; return p ? row('FAA route', !p.route ? `<span class="dim">${p.dep || '?'} → ${p.dst || '?'} · route not received yet</span>` :
+    `<span style="color:${FAA_COLOR};word-break:break-all">${p.route}</span> ${copyBtn(p.route)}<br><span class="dim">${p.status || ''} · ${p.aircraft_type || ''} ${p.registration || ''} · FL${String(Math.round((p.target_alt || 0) / 100)).padStart(3, '0')}${p.route_unresolved && p.route_unresolved.length ? ' · unplaced: ' + p.route_unresolved.join(' ') : ''}</span>`) : ''; })()}
   ${row('AI state', (o.ai_state || '').replace('STATE_', ''))}${row('Runway', o.ai_rwy)}${row('Parking', o.ai_parking)}
   ${row('Position', `${fmt.ll(o.lat,'N','S')} ${fmt.ll(o.lon,'E','W')}`)}
   ${row('Altitude', o.gnd ? `on ground (${fmt.n(o.alt)} ft)` : `${fmt.n(o.alt)} ft · ${fmt.n(o.agl)} AGL`)}
@@ -473,9 +534,95 @@ function renderSelected(o) {
   ${row('From you', o.dist == null ? '' : `${fmt.n(o.dist, 1)} nm, bearing ${fmt.deg(o.brg)}°`)}</dl>`;
 }
 
+// Decode an FAA (NAS) route string against the server's expanded points: which airway, SID/STAR or
+// direct leg brings the aircraft to each waypoint. "KLAX./.VIO155056..HOXIE.Q476.WLKES.PUCKY1.KJFK*":
+// '.' separates items, an empty item ('..') is a direct leg, '/' or './.' is a point after takeoff.
+// Copy button; one delegated handler, since the panels are re-rendered every second.
+let copied = { text: null, until: 0 };  // kept outside the DOM so the ✓ survives re-renders
+const copyBtn = text => {
+  const ok = copied.text === text && Date.now() < copied.until;
+  return `<button class="copy${ok ? ' done' : ''}" title="Copy route" data-copy="${String(text).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">${ok ? '✓' : '⧉'}</button>`;
+};
+document.addEventListener('click', async e => {
+  const b = e.target.closest('button.copy'); if (!b) return;
+  e.stopPropagation();
+  try { await navigator.clipboard.writeText(b.dataset.copy); }
+  catch { const t = document.createElement('textarea'); t.value = b.dataset.copy; document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); }
+  copied = { text: b.dataset.copy, until: Date.now() + 1500 };
+  b.textContent = '✓'; b.classList.add('done');
+});
+
+function decodeFaaRoute(p) {
+  const toks = String(p.route || '').replace(/\*$/, '').split('.').map(t => t.replace(/\/\d+$/, ''));
+  const pts = faaPoints(p), sid = new Set((p.sid_waypoints || []).map(w => w.id)), star = new Set((p.star_waypoints || []).map(w => w.id));
+  const isAirway = t => /^(J|V|Q|T|A|B|G|R|M|L|N|W|Y)\d+$/.test(t);
+  const isProc = t => /^[A-Z]{3,6}\d[A-Z]?$/.test(t) && !isAirway(t);
+  const out = []; let cur = 'DCT', ti = 0;
+  pts.forEach((w, n) => {
+    let via;
+    if (w.apt) via = n === 0 ? '' : (p.star ? p.star : 'DCT');
+    else if (sid.has(w.id) && !toks.includes(w.id)) via = p.sid || 'SID';
+    else if (star.has(w.id) && !toks.slice(ti).some((t, k) => t === w.id && isAirway(toks[ti + k - 1] || ''))) via = p.star || 'STAR';
+    else {
+      const k = toks.indexOf(w.id, ti);
+      if (k >= 0) {
+        const prev = toks[k - 1] || '';
+        via = isAirway(prev) || isProc(prev) ? prev : (prev === '/' || toks[k - 2] === '/' ? 'after dep' : 'DCT');
+        ti = k + 1;
+        cur = isAirway(toks[k + 1] || '') ? toks[k + 1] : 'DCT';
+      } else via = cur;  // a fix along the airway the route is flying
+    }
+    out.push(Object.assign({}, w, { via }));
+  });
+  return out;
+}
+
+// The leg the aircraft is on: the one it is closest to while between its ends (flat projection,
+// fine at leg lengths); returns the index of the leg's end, the current "to" waypoint.
+function toWaypointIndex(pts, pos) {
+  const k = Math.cos(pos.lat * Math.PI / 180);
+  let best = -1, bestD = Infinity;
+  for (let i = 1; i < pts.length; i++) {
+    const ax = pts[i-1].lon * k, ay = pts[i-1].lat, bx = pts[i].lon * k, by = pts[i].lat, px = pos.lon * k, py = pos.lat;
+    const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+    const t = L2 ? ((px - ax) * dx + (py - ay) * dy) / L2 : 0;
+    if (t < 0 || t > 1) continue;
+    const d = Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  if (best < 0) {  // not alongside any leg: head for the nearest waypoint, or the one after it once past
+    let n = 0, nd = Infinity;
+    pts.forEach((w, i) => { const d = distBrg(pos, w)[0]; if (d < nd) { nd = d; n = i; } });
+    best = n === 0 ? Math.min(1, pts.length - 1) : n;
+  }
+  return best;
+}
+
+function renderFaaPlan(o, p) {
+  const pts = decodeFaaRoute(p);
+  // follow the sim aircraft live; the FAA's own next_fix only refreshes with each fetch
+  const pos = o.lat != null ? o : { lat: p.ac_lat, lon: p.ac_lon };
+  const nextIdx = pts.length > 1 && pos.lat != null ? toWaypointIndex(pts, pos) : -1;
+  let tot = 0, prev = nextIdx >= 0 ? pos : null;
+  $('plansub').textContent = `${p.flight || o.call} · ${p.dep || '?'} → ${p.dst || '?'} · FAA`;
+  $('plan').className = '';
+  $('plan').innerHTML = `<div class="dim" style="margin-bottom:4px">${p.status || ''} · ${p.flight_rules || p.type || ''} · ${p.aircraft_type || ''} ${p.registration || ''} · cruise ${fmt.n(p.target_alt)} ft${p.requested_speed_kt ? ` · ${fmt.n(p.requested_speed_kt)} kt` : ''}</div>
+    <div style="color:${FAA_COLOR};word-break:break-all;font-size:11px;margin-bottom:4px">${p.route} ${copyBtn(p.route)}</div>` +
+    pts.map((w, n) => {
+      if (n >= nextIdx && nextIdx >= 0 && prev) { tot += distBrg(prev, w)[0]; prev = w; }
+      const cls = nextIdx < 0 ? '' : n < nextIdx ? 'done' : n === nextIdx ? 'next' : '';
+      return `<div class="wp ${cls}"><span class="dim">${n}</span><span>${w.id}${w.via ? ` <span class="dim">${w.via}</span>` : ''}</span><span></span><span>${nextIdx >= 0 && n >= nextIdx ? fmt.n(tot) : ''}</span></div>`;
+    }).join('') +
+    (p.route_unresolved && p.route_unresolved.length ? `<div class="dim" style="margin-top:4px">Not placed: ${p.route_unresolved.join(' ')}</div>` : '') +
+    `<div class="dim" style="margin-top:4px;font-size:11px">FAA FDPS filed route for the selected aircraft, decoded with ${p.navdata || 'the FAA CIFP'}. Bold is the waypoint the sim aircraft is heading to; distances are nm to go from it. Deselect (Esc or click the map) to show your own plan.</div>`;
+}
+
 function renderPlan(s) {
+  const sel = selected != null && s.objects.find(o => o.obj === selected);
+  const fp = sel && faaCallsign(sel) && (faaCache.get(faaCallsign(sel)) || {}).plan;
+  if (fp && fp.route) { renderFaaPlan(sel, fp); planKey = null; return; }
   const p = s.plan, g = s.gps || {};
-  if (!p) return;
+  if (!p) { $('plansub').textContent = ''; $('plan').className = 'dim'; $('plan').textContent = 'No plan loaded.'; return; }
   const key = p.saved;
   if (key !== planKey) {
     planKey = key; routeLayer.clearLayers();
@@ -487,7 +634,10 @@ function renderPlan(s) {
     $('plansub').textContent = `${i.DepartureID} → ${i.DestinationID}`;
   }
   let tot = 0, prev = null;
-  const idx = g.active ? g.wp_index : -1;
+  // the "to" waypoint from where you are on this saved plan (the purple line), not the sim GPS's
+  // index: the GPS may be flying a different plan
+  const me = s.objects.find(o => o.user), placed = p.wps.map((w, n) => [w, n]).filter(([w]) => w.lat != null);
+  const idx = me && placed.length > 1 ? placed[toWaypointIndex(placed.map(([w]) => w), me)][1] : -1;
   $('plan').className = '';
   $('plan').innerHTML = `<div class="dim" style="margin-bottom:4px">${p.info.Title} · ${p.info.FPType} · cruise ${fmt.n(+p.info.CruisingAlt)} ft</div>` +
     p.wps.map((w, n) => {
@@ -496,7 +646,7 @@ function renderPlan(s) {
       const cls = n < idx ? 'done' : n === idx ? 'next' : '';
       return `<div class="wp ${cls}"><span class="dim">${n}</span><span>${w.id}${w.via ? ` <span class="dim">${w.via}</span>` : ''}</span><span>${w.alt ? fmt.n(w.alt) : ''}</span><span>${fmt.n(tot)}</span></div>`;
     }).join('') +
-    `<div class="dim" style="margin-top:4px;font-size:11px">Saved World Map plan. Highlighting uses the sim GPS's waypoint index, so it lines up only while the GPS flies this same plan.</div>`;
+    `<div class="dim" style="margin-top:4px;font-size:11px">Saved World Map plan (the purple line). Bold is the waypoint you are heading to on it, from your position.</div>`;
 }
 
 function renderProgress(s, me) {
@@ -547,8 +697,10 @@ function render() {
 
   renderIls(s.objects);
   renderWind(s.objects);
+  renderFaa(s.objects);
   renderTable(s.objects.filter(visible));
   renderSelected(s.objects.find(o => o.obj === selected));
+  if (faaShown) destLayer.clearLayers();  // the FAA route already ends at the destination
   renderProgress(s, me);
   renderPlan(s);
 }

@@ -21,6 +21,7 @@ from fs_traffic import KINDS, Traffic  # noqa: E402
 
 PORT = int(os.environ.get("FS_WEB_PORT", 8765))
 TILE_PROXY = os.environ.get("TILE_PROXY", "http://localhost:3004")  # node tile-proxy-server.js
+AIRSQUAWK = os.environ.get("AIRSQUAWK_URL", "http://localhost:3002")  # main server: FAA FDPS flight plans
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fs_web")
 PLAN_PATH = sys.argv[1] if len(sys.argv) > 1 else next((p for p in CANDIDATES if os.path.exists(p)), None)
 
@@ -141,6 +142,20 @@ class Handler(SimpleHTTPRequestHandler):
                 status, body = 200, json.dumps(metars(s, w, n, e)).encode()
             except Exception as ex:
                 status, body = 502, json.dumps({"error": str(ex)}).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path.startswith("/api/faa/"):  # FAA FDPS plan by callsign, route expanded (main server)
+            ident = urllib.parse.quote(self.path.split("/")[-1].split("?")[0])
+            try:
+                with urllib.request.urlopen(f"{AIRSQUAWK}/api/flightplan/{ident}", timeout=10) as r:
+                    status, body = r.status, r.read()
+            except urllib.error.HTTPError as e:
+                status, body = e.code, e.read()
+            except Exception as e:
+                status, body = 502, json.dumps({"error": str(e)}).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
