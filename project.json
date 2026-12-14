@@ -20,14 +20,16 @@
       "configure_data_source": "npm run configure:data-source -- adsblol --lat 41 --lon -86 --radius-nm 250  (or: -- piaware --url http://localhost:8080/data/aircraft.json); restart the dashboard afterwards",
       "fdps_relay": "npm run fdps:relay  (needs FDPS_USERNAME, FDPS_PASSWORD and FDPS_QUEUE in the environment or .env)",
       "fdps_harness": "npm run fdps:harness -- --duration 60  (independent of the dashboard; FDPS_HARNESS_* settings in .env; also --max <n>, --save sample|all|none, --out <dir>)",
-      "navdb_build": "npm run navdb:build  (builds runtime/nas-navdb.json from the CIFP cycle in effect in tools/; add -- --route \"KSLC.RUGGD3.PERTY..KAMPR.LONGZ4.KDEN/0058\" to test an expansion, -- --check to see which cycle would be used)"
+      "navdb_build": "npm run navdb:build  (builds runtime/nas-navdb.json from the CIFP cycle in effect in tools/; add -- --route \"KSLC.RUGGD3.PERTY..KAMPR.LONGZ4.KDEN/0058\" to test an expansion, -- --check to see which cycle would be used)",
+      "fs_live_map": "python tools/fs_web.py  (MSFS 2020 live map at http://localhost:8765; needs the sim, pip package SimConnect, and the tile proxy on 3004 for map tiles; see docs/FS_LIVE_MAP.md)"
     },
     "ports": {
       "dashboard": 3002,
       "geotiff_tiles": 3003,
       "tile_proxy": 3004,
       "piaware_or_simulator": 8080,
-      "s3": 9000
+      "s3": 9000,
+      "fs_live_map": 8765
     },
     "pages": {
       "/": "main dashboard (public/index.html)",
@@ -72,6 +74,7 @@
     "data_files": [
       "Licensed or downloaded nav data (tools/ifr-routes.json, tools/sids-stars.json, tools/runways.json) is local only and gitignored; never commit it.",
       "Do not extract navigation data from Microsoft Flight Simulator or other licensed products.",
+      "The FS live map (tools/fs_web.py, tools/fs_traffic.py, tools/fs_flightplan.py, tools/fs_web/index.html) reads only live SimConnect state and the user's saved World Map plan (%APPDATA%\\Microsoft Flight Simulator\\MISSIONS\\Custom\\CustomFlight\\CUSTOMFLIGHT.PLN); keep it that way. MSFS gives AI objects the user's ambient wind, so wind comes from aviationweather.gov METARs (GET /api/metar, cached 5 min). *.py is gitignored, so new tools/*.py files need git add -f.",
       "Simulator console output is written to runtime/logs/piaware-sim.log by tools/start-all.py; it contains tick periods, processing durations and deconfliction decisions. Direct simulator launches have no persistent log unless stdout is redirected.",
       "tools/start-all.py writes service stdout to runtime/logs/<service>.log (including seaweedfs.log, tile-proxy.log, geotiff.log and dashboard.log); runtime/logs/access-YYYY-MM-DD.log is the dashboard W3C access log.",
       "Other local runtime files include runtime/server.log, runtime/access.log, tile-proxy.log, startup-bucket-compare.log, runtime/logs/geotiff.log and runtime/geotiff-server-YYYY-MM-DD.log.",
@@ -112,7 +115,8 @@
       "github_pages": "https://christopherwhull.github.io/airsquawk/",
       "html_guide": "https://christopherwhull.github.io/airsquawk/docs/guide/",
       "html_guide_source": "docs/guide/index.html",
-      "html_guide_images": "docs/guide/img/"
+      "html_guide_images": "docs/guide/img/",
+      "fs_live_map": "docs/FS_LIVE_MAP.md"
     }
   }
 }

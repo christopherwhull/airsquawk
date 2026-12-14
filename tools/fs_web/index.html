@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FS Live Map</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root { --bg:#0f161d; --panel:#16212b; --line:#263644; --text:#d6e2ea; --dim:#7d93a3;
+          --you:#ffd040; --air:#40e070; --gnd:#8a949c; --heli:#5fb8ff; --boat:#4fd1c5; --veh:#c08a5a; --route:#d060d0; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:13px/1.35 "Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--text);
+         display:grid; grid-template-columns: 340px 1fr; grid-template-rows: 1fr 260px; height:100vh; }
+  #side { grid-row:1 / span 2; background:var(--panel); border-right:1px solid var(--line); overflow:auto; padding:10px 12px; }
+  #map { background:#0b1116; }
+  #tablewrap { overflow:auto; border-top:1px solid var(--line); }
+  h1 { font-size:15px; margin:0 0 2px; } h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em;
+       color:var(--dim); margin:14px 0 6px; font-weight:600; }
+  .dim { color:var(--dim); } .pill { display:inline-block; padding:1px 7px; border-radius:9px; font-size:11px; }
+  .ok { background:#1e4a30; color:#8ff0b0; } .bad { background:#4a1e1e; color:#f09090; }
+  dl { display:grid; grid-template-columns: auto 1fr; gap:2px 10px; margin:0; }
+  dt { color:var(--dim); } dd { margin:0; font-variant-numeric:tabular-nums; }
+  table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; }
+  th, td { padding:3px 7px; text-align:right; white-space:nowrap; border-bottom:1px solid #1c2933; }
+  th { position:sticky; top:0; background:var(--panel); color:var(--dim); font-weight:600; cursor:pointer; user-select:none; }
+  th.l, td.l { text-align:left; }
+  tbody tr:hover { background:#1b2a36; cursor:pointer; } tr.sel { background:#24384a !important; } tr.you { color:var(--you); }
+  .wp { display:grid; grid-template-columns: 22px 1fr auto auto; gap:0 8px; padding:1px 0; font-variant-numeric:tabular-nums; }
+  .wp.done { color:#55687a; } .wp.next { color:var(--you); font-weight:600; }
+  label { margin-right:10px; white-space:nowrap; } .layers { line-height:1.9; }
+  .sw { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:3px; }
+  .lbl { color:#cfe; font:10px/1.1 Consolas,monospace; white-space:nowrap; text-shadow:0 0 3px #000,0 0 3px #000; }
+  .leaflet-tooltip.lbl { background:none; border:none; box-shadow:none; padding:0; }
+  .leaflet-tooltip.lbl::before { display:none; }
+  .ils-lbl { transform:translate(-50%,-50%); white-space:nowrap; font:700 11px/1.2 system-ui,sans-serif; color:#f5d0fe;
+             background:rgba(20,10,30,.7); border:1px solid #e879f9; border-radius:3px; padding:1px 4px; }
+  .ils-lbl span { font-weight:500; margin-left:4px; color:#d8b4fe; }
+  .lights span { margin-right:6px; } .on { color:#ffe680; } .off { color:#45525c; }
+</style>
+</head>
+<body>
+<aside id="side">
+  <h1>FS Live Map</h1>
+  <div><span id="conn" class="pill bad">offline</span> <span id="count" class="dim"></span></div>
+
+  <h2>Map</h2>
+  <div class="layers">
+    <select id="basesel" style="background:#0f161d;color:var(--text);border:1px solid var(--line);padding:2px 4px">
+      <option value="dark">Dark</option><option value="osm">Street</option>
+      <option value="imagery">Satellite</option><option value="topo">Topo</option>
+    </select><br>
+    <label><input type="checkbox" data-overlay="vfrSectional">VFR sectional</label>
+    <label><input type="checkbox" data-overlay="vfrTerminal">VFR terminal</label><br>
+    <label><input type="checkbox" data-overlay="ifrLow">IFR low</label>
+    <label><input type="checkbox" data-overlay="ifrHigh">IFR high</label>
+  </div>
+
+  <h2>Layers</h2>
+  <div class="layers">
+    <label><input type="checkbox" data-layer="aircraft" checked><span class="sw" style="background:var(--air)"></span>Aircraft</label>
+    <label><input type="checkbox" data-layer="helicopter" checked><span class="sw" style="background:var(--heli)"></span>Helicopters</label>
+    <label><input type="checkbox" data-layer="boat"><span class="sw" style="background:var(--boat)"></span>Boats</label>
+    <label><input type="checkbox" data-layer="ground"><span class="sw" style="background:var(--veh)"></span>Ground vehicles</label><br>
+    <label title="Localizer feathers on runways the sim's ATC has assigned to arrivals"><input type="checkbox" id="showIls" checked>ILS (runways in use)</label><br>
+    <label title="Sim wind at your aircraft + real-world METAR wind at airports (aviationweather.gov). Arrows point downwind; dot = flight category"><input type="checkbox" id="showWind" checked>Wind</label>
+    <label><input type="checkbox" id="labels" checked>Labels</label>
+    <label><input type="checkbox" id="follow" checked>Follow my aircraft</label>
+  </div>
+
+  <h2>My progress</h2>
+  <dl id="prog"><dt>—</dt><dd></dd></dl>
+
+  <h2 id="seltitle">Selected</h2>
+  <div id="sel" class="dim">Click an aircraft on the map or in the table.</div>
+
+  <h2>Flight plan <span id="plansub" class="dim" style="text-transform:none;letter-spacing:0"></span></h2>
+  <div id="plan" class="dim">No plan loaded.</div>
+</aside>
+<div id="map"></div>
+<div id="tablewrap"><table><thead><tr id="thead"></tr></thead><tbody id="tbody"></tbody></table></div>
+
+<script>
+const COLORS = { you:'#ffd040', aircraft:'#40e070', helicopter:'#5fb8ff', boat:'#4fd1c5', ground:'#c08a5a', parked:'#8a949c' };
+const NM = 1852;
+const map = L.map('map', { zoomControl:true, worldCopyJump:true, minZoom:3, maxZoom:15 }).setView([41.9, -87.9], 9);
+// Same tiles as heatmap-v2: served by the AirSquawk tile proxy (port 3004) through fs_web.py's /tile/ route.
+const tile = (layer, opts = {}) => L.tileLayer(`/tile/${layer}/{z}/{x}/{y}`, Object.assign({ maxZoom:15 }, opts));
+const baseLayers = {
+  dark: tile('osm', { attribution:'© OpenStreetMap' }),
+  osm: tile('osm', { attribution:'© OpenStreetMap' }),
+  imagery: tile('arcgis-imagery', { attribution:'© Esri' }),
+  topo: tile('arcgis-topo', { attribution:'© Esri' }),
+};
+const overlays = {
+  ifrLow:      tile('ifr-arealow',      { attribution:'© FAA', maxNativeZoom:12, minZoom:7,  opacity:.75 }),
+  ifrHigh:     tile('ifr-enroute-high', { attribution:'© FAA', maxNativeZoom:9,  minZoom:5,  opacity:.75 }),
+  vfrSectional:tile('vfr-sectional',    { attribution:'© FAA', maxNativeZoom:12, minZoom:8,  opacity:.75 }),
+  vfrTerminal: tile('vfr-terminal',     { attribution:'© FAA', maxNativeZoom:12, minZoom:10, opacity:.75 }),
+};
+const mapSettings = Object.assign({ base:'dark' }, JSON.parse(localStorage.getItem('fsMapSettings') || '{}'));
+const saveMap = () => localStorage.setItem('fsMapSettings', JSON.stringify(mapSettings));
+let currentBase = null;
+function setBase(name) {
+  if (!baseLayers[name]) name = 'dark';
+  if (currentBase) map.removeLayer(currentBase);
+  currentBase = baseLayers[name].addTo(map);
+  // heatmap-v2 styling: "Dark" = inverted street map; others dimmed so traffic stands out
+  map.getPane('tilePane').style.filter = name === 'dark'
+    ? 'invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.85) saturate(0.4)'
+    : name === 'imagery' ? 'brightness(0.75)' : 'brightness(0.55) saturate(0.8)';
+  mapSettings.base = name; saveMap();
+}
+// Charts go in their own pane so the dark filter doesn't invert them
+map.createPane('charts').style.zIndex = 250;
+Object.values(overlays).forEach(l => l.options.pane = 'charts');
+document.querySelector('#basesel').value = mapSettings.base;
+document.querySelector('#basesel').onchange = e => setBase(e.target.value);
+document.querySelectorAll('[data-overlay]').forEach(cb => {
+  const k = cb.dataset.overlay;
+  cb.checked = !!mapSettings[k];
+  const sync = () => { cb.checked ? overlays[k].addTo(map) : map.removeLayer(overlays[k]); mapSettings[k] = cb.checked; saveMap(); };
+  cb.onchange = sync; sync();
+});
+setBase(mapSettings.base);
+
+const layers = Object.fromEntries(['aircraft','helicopter','boat','ground'].map(k => [k, L.layerGroup()]));
+document.querySelectorAll('[data-layer]').forEach(cb => {
+  const sync = () => cb.checked ? layers[cb.dataset.layer].addTo(map) : map.removeLayer(layers[cb.dataset.layer]);
+  cb.onchange = () => { sync(); render(); }; sync();
+});
+const routeLayer = L.layerGroup().addTo(map);
+const markers = new Map();
+let last = null, selected = null, planKey = null, sortCol = 'dist', sortDir = 1;
+const $ = id => document.getElementById(id);
+$('labels').onchange = () => render();
+map.on('dragstart', () => { $('follow').checked = false; });
+
+const fmt = {
+  n: (v, d=0) => v == null || isNaN(v) ? '' : Number(v).toLocaleString(undefined, {minimumFractionDigits:d, maximumFractionDigits:d}),
+  deg: v => v == null ? '' : String(Math.round(v) % 360).padStart(3, '0'),
+  ete: s => { if (!s || s <= 0) return '—'; const h = Math.floor(s/3600), m = Math.round(s%3600/60); return h ? `${h}h${String(m).padStart(2,'0')}` : `${m} min`; },
+  ll: (v, pos, neg) => v == null ? '' : `${v < 0 ? neg : pos}${Math.abs(v).toFixed(4)}°`,
+};
+function distBrg(a, b) {
+  const r = Math.PI/180, la1 = a.lat*r, la2 = b.lat*r, dl = (b.lon - a.lon)*r;
+  const h = Math.sin((la2-la1)/2)**2 + Math.cos(la1)*Math.cos(la2)*Math.sin(dl/2)**2;
+  const d = 2*3440.065*Math.asin(Math.sqrt(h));
+  const y = Math.sin(dl)*Math.cos(la2), x = Math.cos(la1)*Math.sin(la2) - Math.sin(la1)*Math.cos(la2)*Math.cos(dl);
+  return [d, (Math.atan2(y, x)/r + 360) % 360];
+}
+function color(o) { return o.user ? COLORS.you : o.kind === 'aircraft' && o.gnd ? COLORS.parked : COLORS[o.kind]; }
+function icon(o) {
+  const c = color(o), s = o.user ? 26 : (o.kind === 'aircraft' || o.kind === 'helicopter') ? 20 : 12;
+  const shape = (o.kind === 'aircraft' || o.kind === 'helicopter')
+    ? `<path d="M12 2 L14 10 L22 14 L22 16 L14 14 L13.5 19 L16 21 L16 22 L12 21 L8 22 L8 21 L10.5 19 L10 14 L2 16 L2 14 L10 10 Z" fill="${c}" stroke="#000" stroke-width=".8"/>`
+    : `<path d="M12 3 L18 20 L12 16 L6 20 Z" fill="${c}" stroke="#000" stroke-width=".8"/>`;
+  const ring = o.obj === selected ? `<circle cx="12" cy="12" r="11" fill="none" stroke="#fff" stroke-width="1.2"/>` : '';
+  return L.divIcon({ className:'', iconSize:[s,s], iconAnchor:[s/2,s/2],
+    html:`<svg width="${s}" height="${s}" viewBox="0 0 24 24" style="transform:rotate(${o.hdg}deg)">${ring}${shape}</svg>` });
+}
+const visible = o => o.user || map.hasLayer(layers[o.kind]);
+
+const COLS = [
+  ['call','Callsign','l'], ['type','Type','l'], ['tail','Tail','l'], ['squawk','Sqwk','l'], ['from','From','l'], ['to','To','l'],
+  ['ai_state','State','l'], ['alt','Alt ft'], ['agl','AGL'], ['gs','GS'], ['ias','IAS'], ['vs','VS fpm'], ['hdg','Hdg°T'],
+  ['dist','Dist nm'], ['brg','Brg°'],
+];
+$('thead').innerHTML = COLS.map(([k, t, c]) => `<th class="${c||''}" data-k="${k}">${t}</th>`).join('');
+$('thead').onclick = e => { const k = e.target.dataset.k; if (!k) return; sortDir = sortCol === k ? -sortDir : 1; sortCol = k; render(); };
+
+function renderTable(objs) {
+  const key = sortCol;
+  objs = [...objs].sort((a, b) => {
+    if (a.user) return -1; if (b.user) return 1;
+    const x = a[key] ?? '', y = b[key] ?? '';
+    return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y))) * sortDir;
+  });
+  $('tbody').innerHTML = objs.map(o => `<tr data-obj="${o.obj}" class="${o.user ? 'you' : ''} ${o.obj === selected ? 'sel' : ''}">
+    <td class="l">${o.call || '—'}${o.heavy ? ' heavy' : ''}${o.user ? ' (you)' : ''}</td><td class="l">${o.type}</td><td class="l">${o.tail}</td>
+    <td class="l">${o.squawk}</td><td class="l">${o.from}</td><td class="l">${o.to}</td><td class="l">${(o.ai_state||'').replace('STATE_','')}</td>
+    <td>${o.gnd ? 'GND' : fmt.n(o.alt)}</td><td>${fmt.n(o.agl)}</td><td>${fmt.n(o.gs)}</td><td>${fmt.n(o.ias)}</td>
+    <td>${o.vs > 0 ? '+' : ''}${fmt.n(o.vs)}</td><td>${fmt.deg(o.hdg)}</td><td>${fmt.n(o.dist, 1)}</td><td>${o.brg == null ? '' : fmt.deg(o.brg)}</td></tr>`).join('');
+}
+$('tbody').onclick = e => { const tr = e.target.closest('tr'); if (tr) select(+tr.dataset.obj, true); };
+
+function select(id, pan) {
+  selected = id; render();
+  const o = last && last.objects.find(o => o.obj === id);
+  if (o && pan) { $('follow').checked = !!o.user; map.panTo([o.lat, o.lon]); }
+}
+
+// --- line from the selected object to its destination airport ---
+const destLayer = L.layerGroup().addTo(map);
+const airportCache = {};
+async function lookupAirport(code) {
+  if (!(code in airportCache)) {
+    airportCache[code] = null;
+    try { airportCache[code] = await (await fetch(`/api/airport/${encodeURIComponent(code)}`)).json(); } catch {}
+    render();
+  }
+  return airportCache[code];
+}
+function renderDest(o) {
+  destLayer.clearLayers();
+  if (!o || !o.to) return;
+  const ap = airportCache[o.to];
+  if (ap === undefined) { lookupAirport(o.to); return; }
+  if (!ap) return;
+  const [d, b] = distBrg(o, ap);
+  L.polyline([[o.lat, o.lon], [ap.lat, ap.lon]], { color:color(o), weight:2, dashArray:'6 6', opacity:.9, interactive:false }).addTo(destLayer);
+  L.circleMarker([ap.lat, ap.lon], { radius:6, color:color(o), weight:2, fillOpacity:.15 })
+    .bindTooltip(`${o.to} · ${ap.name}<br>${d.toFixed(0)} nm · ${String(Math.round(b) % 360).padStart(3,'0')}°` +
+                 (o.gs > 30 ? ` · ${fmt.ete(d / o.gs * 3600)}` : ''),
+                 { permanent:true, direction:'right', className:'lbl', offset:[8,0] })
+    .addTo(destLayer);
+  o._dest = { ap, d, b };
+}
+
+// --- ILS feathers on runways in use (as heatmap-v2) ---
+const ILS_COLOR = '#e879f9', ILS_LEN_NM = 10, ILS_HALF_ANGLE = 3;
+map.createPane('ilsPane').style.zIndex = 430;
+const ilsLayer = L.layerGroup().addTo(map);
+const runwayCache = {};
+$('showIls').checked = mapSettings.ils !== false;
+$('showIls').onchange = () => { mapSettings.ils = $('showIls').checked; saveMap(); render(); };
+map.on('zoomend', () => render());
+
+function destPoint(lat, lon, brgDeg, nm) {
+  const r = Math.PI / 180, d = nm / 3440.065, b = brgDeg * r, la = lat * r, lo = lon * r;
+  const la2 = Math.asin(Math.sin(la) * Math.cos(d) + Math.cos(la) * Math.sin(d) * Math.cos(b));
+  const lo2 = lo + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(la2));
+  return [la2 / r, lo2 / r];
+}
+const normRwy = s => { const m = String(s || '').toUpperCase().match(/^0*(\d{1,2})([LRC]?)$/); return m ? `${m[1].padStart(2, '0')}${m[2]}` : null; };
+const oppRwy = s => { const n = (parseInt(s) + 17) % 36 + 1, side = { L:'R', R:'L', C:'C' }[s.slice(2)] || ''; return `${String(n).padStart(2, '0')}${side}`; };
+
+function runwayEnds(apt) {
+  if (!(apt in runwayCache)) {
+    runwayCache[apt] = null;
+    fetch(`/api/runways/${encodeURIComponent(apt)}`).then(r => r.json())
+      .then(list => { runwayCache[apt] = list; render(); }).catch(() => {});
+  }
+  return runwayCache[apt];
+}
+
+function renderIls(objs) {
+  ilsLayer.clearLayers();
+  if (!$('showIls').checked || map.getZoom() < 6) return;
+  // runways in use = (destination, assigned runway) of airborne arrivals, plus anything on the ground landing/taxiing in
+  const inUse = new Map();
+  for (const o of objs) {
+    const rwy = normRwy(o.ai_rwy);
+    if (!o.to || !rwy || (o.gnd && !o.user)) continue;
+    const k = `${o.to}|${rwy}`;
+    const e = inUse.get(k) || { apt:o.to, rwy, inbound:[], pattern:0 };
+    e.inbound.push(o.call || o.tail);
+    if (/PATTERN|LAND|FINAL|APPROACH/.test(o.ai_state || '')) e.pattern++;
+    inUse.set(k, e);
+  }
+  const z = map.getZoom(), opt = { pane:'ilsPane' };
+  for (const e of inUse.values()) {
+    const ends = runwayEnds(e.apt);
+    if (!ends) continue;
+    const thrEnd = ends.find(x => normRwy(x.id) === e.rwy), farEnd = ends.find(x => normRwy(x.id) === oppRwy(e.rwy));
+    if (!thrEnd) continue;
+    // final approach course: threshold toward the opposite threshold (true); fall back to the runway number
+    const crs = farEnd ? distBrg(thrEnd, farEnd)[1] : (thrEnd.hdg ?? parseInt(e.rwy) * 10);
+    const thr = [thrEnd.lat, thrEnd.lon], back = (crs + 180) % 360;
+    const far = destPoint(thrEnd.lat, thrEnd.lon, back, ILS_LEN_NM);
+    const w = ILS_LEN_NM / Math.cos(ILS_HALF_ANGLE * Math.PI / 180);
+    const lf = destPoint(thrEnd.lat, thrEnd.lon, back - ILS_HALF_ANGLE, w), rf = destPoint(thrEnd.lat, thrEnd.lon, back + ILS_HALF_ANGLE, w);
+    const tip = `<b>ILS ${e.apt} RWY ${e.rwy}</b><br>Final approach course ${crs.toFixed(0)}° true<br>` +
+                `${e.inbound.length} assigned${e.pattern ? ` · ${e.pattern} in the pattern` : ''}<br>` +
+                `<span style="color:#aaa">${e.inbound.slice(0, 8).join(', ')}</span>`;
+    L.polygon([thr, lf, far], Object.assign({ color:ILS_COLOR, weight:1.2, fill:false }, opt)).bindTooltip(tip, { sticky:true }).addTo(ilsLayer);
+    L.polygon([thr, far, rf], Object.assign({ color:ILS_COLOR, weight:1.2, fillColor:ILS_COLOR, fillOpacity:e.pattern ? .45 : .22 }, opt))
+      .bindTooltip(tip, { sticky:true }).addTo(ilsLayer);
+    L.polyline([thr, far], Object.assign({ color:ILS_COLOR, weight:1, dashArray:'4 4', opacity:.9, interactive:false }, opt)).addTo(ilsLayer);
+    if (z >= 8) {
+      const lbl = destPoint(thrEnd.lat, thrEnd.lon, back, ILS_LEN_NM * 1.12);
+      L.marker(lbl, { pane:'ilsPane', interactive:false, icon:L.divIcon({ className:'', iconSize:null,
+        html:`<div class="ils-lbl">ILS ${e.rwy}<span>${crs.toFixed(0)}°</span></div>` }) }).addTo(ilsLayer);
+    }
+  }
+}
+
+// --- wind layer: one arrow per sim object (its ambient wind), pointing DOWNWIND ---
+map.createPane('windPane').style.zIndex = 440;  // above ILS, below aircraft
+const windLayer = L.layerGroup().addTo(map);
+$('showWind').checked = mapSettings.wind !== false;
+$('showWind').onchange = () => { mapSettings.wind = $('showWind').checked; saveMap(); render(); };
+const windColor = kt => kt < 5 ? '#9ad1ff' : kt < 15 ? '#5eead4' : kt < 25 ? '#fde047' : kt < 35 ? '#fb923c' : '#f87171';
+function windIcon(dirFrom, kt, big) {
+  const s = big ? 46 : 30, c = windColor(kt), len = Math.min(1, 0.45 + kt / 40);  // longer arrow = stronger wind
+  const y0 = 15 + 11 * len, y1 = 15 - 11 * len;
+  return L.divIcon({ className:'', iconSize:[s, s], iconAnchor:[s / 2, s / 2],
+    html:`<svg width="${s}" height="${s}" viewBox="0 0 30 30" style="transform:rotate(${(dirFrom + 180) % 360}deg)">
+      <line x1="15" y1="${y0}" x2="15" y2="${y1 + 3}" stroke="#000" stroke-width="3.4"/>
+      <line x1="15" y1="${y0}" x2="15" y2="${y1 + 3}" stroke="${c}" stroke-width="1.8"/>
+      <path d="M15 ${y1 - 1} L19 ${y1 + 6} L11 ${y1 + 6} Z" fill="${c}" stroke="#000" stroke-width=".8"/></svg>` });
+}
+function renderWind(objs) {
+  windLayer.clearLayers();
+  if (!$('showWind').checked) return;
+  const me = objs.find(o => o.user);
+  // thin out: at most one sample per ~40 px grid cell so the map stays readable
+  const cells = new Set();
+  const sorted = [...objs].sort((a, b) => (b.user - a.user) || (a.gnd - b.gnd));
+  for (const o of sorted) {
+    if (o.wspd == null || isNaN(o.wspd)) continue;
+    // MSFS hands AI objects the *user's* ambient wind: skip exact copies so we don't fake a wind field
+    if (!o.user && me && Math.abs(o.wdir - me.wdir) < 0.01 && Math.abs(o.wspd - me.wspd) < 0.01) continue;
+    const p = map.latLngToContainerPoint([o.lat, o.lon]);
+    const cell = `${Math.floor(p.x / 40)},${Math.floor(p.y / 40)}`;
+    if (!o.user && cells.has(cell)) continue;
+    cells.add(cell);
+    const calm = o.wspd < 1;
+    const tip = `<b>Wind ${calm ? 'calm' : `${fmt.deg(o.wdir)}° / ${fmt.n(o.wspd)} kt`}</b><br>` +
+                `at ${o.call || o.kind}, ${o.gnd || o.kind === 'boat' || o.kind === 'ground' ? 'surface' : fmt.n(o.alt) + ' ft'}`;
+    // offset the arrow a little south-east of the object so it doesn't hide the aircraft icon
+    const pt = map.containerPointToLatLng([p.x + (o.user ? 30 : 16), p.y + (o.user ? 30 : 16)]);
+    if (calm) {
+      L.circleMarker(pt, { pane:'windPane', radius:4, color:'#9ad1ff', weight:1.5, fill:false }).bindTooltip(tip).addTo(windLayer);
+      continue;
+    }
+    const m = L.marker(pt, { pane:'windPane', icon:windIcon(o.wdir, o.wspd, o.user), keyboard:false }).bindTooltip(tip).addTo(windLayer);
+    if (o.user) m.bindTooltip(`${fmt.deg(o.wdir)}°/${fmt.n(o.wspd)}`, { permanent:true, direction:'right', className:'lbl', offset:[14, 0] });
+  }
+}
+map.on('zoomend', () => last && renderWind(last.objects));  // thinning grid depends on zoom
+
+// --- real-world METAR wind at airports (aviationweather.gov via /api/metar) ---
+const metarLayer = L.layerGroup().addTo(map);
+const CAT_COLOR = { VFR:'#22c55e', MVFR:'#3b82f6', IFR:'#ef4444', LIFR:'#d946ef' };
+let metarTimer = null;
+function metarIcon(m) {
+  const kt = m.wspd || 0, vrb = m.wdir === 'VRB', calm = kt < 1, cat = CAT_COLOR[m.fltCat] || '#9ca3af';
+  const dot = `<circle cx="15" cy="15" r="3.2" fill="${cat}" stroke="#000" stroke-width=".8"/>`;
+  if (calm || vrb || typeof m.wdir !== 'number')
+    return L.divIcon({ className:'', iconSize:[30, 30], iconAnchor:[15, 15], html:`<svg width="30" height="30" viewBox="0 0 30 30">
+      <circle cx="15" cy="15" r="7" fill="none" stroke="${calm ? '#9ad1ff' : windColor(kt)}" stroke-width="1.5" ${vrb ? 'stroke-dasharray="3 2"' : ''}/>${dot}</svg>` });
+  // arrow starts at the station and points DOWNWIND (the way the wind blows)
+  const c = windColor(kt), L1 = Math.min(13, 6 + kt / 3);
+  return L.divIcon({ className:'', iconSize:[30, 30], iconAnchor:[15, 15], html:`<svg width="30" height="30" viewBox="0 0 30 30" style="overflow:visible;transform:rotate(${(m.wdir + 180) % 360}deg)">
+    <line x1="15" y1="15" x2="15" y2="${15 - L1}" stroke="#000" stroke-width="3.4"/>
+    <line x1="15" y1="15" x2="15" y2="${15 - L1}" stroke="${c}" stroke-width="1.8"/>
+    <path d="M15 ${15 - L1 - 4} L18.5 ${15 - L1 + 2} L11.5 ${15 - L1 + 2} Z" fill="${c}" stroke="#000" stroke-width=".8"/>${dot}</svg>` });
+}
+async function loadMetars() {
+  clearTimeout(metarTimer);
+  metarTimer = setTimeout(loadMetars, 5 * 60 * 1000);
+  if (!$('showWind').checked || map.getZoom() < 6) { metarLayer.clearLayers(); return; }
+  const b = map.getBounds();
+  try {
+    const r = await fetch(`/api/metar?bbox=${b.getSouth().toFixed(2)},${b.getWest().toFixed(2)},${b.getNorth().toFixed(2)},${b.getEast().toFixed(2)}`);
+    if (!r.ok) return;
+    const list = await r.json();
+    metarLayer.clearLayers();
+    for (const m of list) {
+      if (m.lat == null) continue;
+      const age = m.obsTime ? Math.round((Date.now() / 1000 - m.obsTime) / 60) : null;
+      const wind = m.wspd < 1 ? 'calm' : `${m.wdir === 'VRB' ? 'VRB' : fmt.deg(m.wdir) + '°'} / ${m.wspd} kt${m.wgst ? ` G${m.wgst}` : ''}`;
+      L.marker([m.lat, m.lon], { pane:'windPane', icon:metarIcon(m), keyboard:false })
+        .bindTooltip(`<b>${m.icaoId}</b> ${m.name || ''}<br>Wind ${wind} · <span style="color:${CAT_COLOR[m.fltCat] || '#aaa'}">${m.fltCat || '?'}</span>` +
+                     `${age != null ? ` · ${age} min old` : ''}<br><span style="font-family:Consolas,monospace;font-size:11px">${m.rawOb}</span>`)
+        .addTo(metarLayer);
+      if ($('labels').checked && map.getZoom() >= 8)
+        L.marker([m.lat, m.lon], { pane:'windPane', interactive:false, icon:L.divIcon({ className:'', iconSize:null,
+          html:`<div class="lbl" style="transform:translate(10px,4px)">${m.icaoId} ${m.wspd < 1 ? 'CALM' : `${m.wdir === 'VRB' ? 'VRB' : fmt.deg(m.wdir)}/${m.wspd}${m.wgst ? 'G' + m.wgst : ''}`}</div>` }) }).addTo(metarLayer);
+    }
+  } catch {}
+}
+let metarDebounce = null;
+map.on('moveend', () => { clearTimeout(metarDebounce); metarDebounce = setTimeout(loadMetars, 600); });
+$('showWind').addEventListener('change', loadMetars);
+$('labels').addEventListener('change', loadMetars);
+setTimeout(loadMetars, 800);
+
+function renderSelected(o) {
+  renderDest(o);
+  if (!o) { $('sel').innerHTML = 'Click an aircraft on the map or in the table.'; $('sel').className = 'dim'; return; }
+  $('sel').className = '';
+  const light = (k, t) => `<span class="${o[k] ? 'on' : 'off'}">●${t}</span>`;
+  const row = (t, v) => v === '' || v == null ? '' : `<dt>${t}</dt><dd>${v}</dd>`;
+  $('sel').innerHTML = `<div style="font-weight:600;color:${color(o)}">${o.call || o.title}${o.heavy ? ' heavy' : ''}</div>
+  <div class="dim" style="margin-bottom:6px">${o.title}</div><dl>
+  ${row('Kind', o.kind)}${row('Type / tail', `${o.type} · ${o.tail}`)}${row('Squawk', o.squawk)}
+  ${row('Route', o.from || o.to ? `${o.from || '?'} → ${o.to || '?'}` : '')}
+  ${o._dest ? row('To dest', `${o._dest.ap.name}<br>${fmt.n(o._dest.d)} nm · ${fmt.deg(o._dest.b)}°${o.gs > 30 ? ' · ' + fmt.ete(o._dest.d / o.gs * 3600) : ''}`) : ''}
+  ${row('AI state', (o.ai_state || '').replace('STATE_', ''))}${row('Runway', o.ai_rwy)}${row('Parking', o.ai_parking)}
+  ${row('Position', `${fmt.ll(o.lat,'N','S')} ${fmt.ll(o.lon,'E','W')}`)}
+  ${row('Altitude', o.gnd ? `on ground (${fmt.n(o.alt)} ft)` : `${fmt.n(o.alt)} ft · ${fmt.n(o.agl)} AGL`)}
+  ${row('Pressure alt', `${fmt.n(o.palt)} ft`)}
+  ${row('Heading', `${fmt.deg(o.hdg)}°T · ${fmt.deg(o.hdgm)}°M`)}
+  ${row('Attitude', `pitch ${fmt.n(-o.pitch, 1)}° · bank ${fmt.n(-o.bank, 1)}°`)}
+  ${row('Speed', `GS ${fmt.n(o.gs)} · IAS ${fmt.n(o.ias)} · TAS ${fmt.n(o.tas)} kt · M${fmt.n(o.mach, 2)}`)}
+  ${row('Vertical', `${o.vs > 0 ? '+' : ''}${fmt.n(o.vs)} fpm`)}
+  ${row('Wind', `${fmt.deg(o.wdir)}° / ${fmt.n(o.wspd)} kt`)}
+  ${o.kind === 'aircraft' || o.kind === 'helicopter' ? `
+  ${row('Gear', o.gear ? 'down' : 'up')}${row('Flaps', `${fmt.n(o.flaps)}%`)}${row('Spoilers', `${fmt.n(o.spoilers)}%`)}
+  ${row('Engines', `${o.engines} · eng 1 ${o.eng_run ? 'running' : 'off'} · thr ${fmt.n(o.throttle)}%`)}
+  ${row('Lights', `<span class="lights">${light('l_beacon','BCN')}${light('l_strobe','STB')}${light('l_nav','NAV')}${light('l_landing','LDG')}${light('l_taxi','TAXI')}</span>`)}` : ''}
+  ${row('From you', o.dist == null ? '' : `${fmt.n(o.dist, 1)} nm, bearing ${fmt.deg(o.brg)}°`)}</dl>`;
+}
+
+function renderPlan(s) {
+  const p = s.plan, g = s.gps || {};
+  if (!p) return;
+  const key = p.saved;
+  if (key !== planKey) {
+    planKey = key; routeLayer.clearLayers();
+    const pts = p.wps.filter(w => w.lat != null).map(w => [w.lat, w.lon]);
+    L.polyline(pts, { color:'#d060d0', weight:2.5, opacity:.85 }).addTo(routeLayer);
+    p.wps.forEach(w => w.lat != null && L.circleMarker([w.lat, w.lon], { radius:3, color:'#d060d0', fillOpacity:1 })
+      .bindTooltip(w.id, { permanent:true, direction:'right', className:'lbl', offset:[4,0] }).addTo(routeLayer));
+    const i = p.info;
+    $('plansub').textContent = `${i.DepartureID} → ${i.DestinationID}`;
+  }
+  let tot = 0, prev = null;
+  const idx = g.active ? g.wp_index : -1;
+  $('plan').className = '';
+  $('plan').innerHTML = `<div class="dim" style="margin-bottom:4px">${p.info.Title} · ${p.info.FPType} · cruise ${fmt.n(+p.info.CruisingAlt)} ft</div>` +
+    p.wps.map((w, n) => {
+      if (prev && w.lat != null) tot += distBrg(prev, w)[0];
+      if (w.lat != null) prev = w;
+      const cls = n < idx ? 'done' : n === idx ? 'next' : '';
+      return `<div class="wp ${cls}"><span class="dim">${n}</span><span>${w.id}${w.via ? ` <span class="dim">${w.via}</span>` : ''}</span><span>${w.alt ? fmt.n(w.alt) : ''}</span><span>${fmt.n(tot)}</span></div>`;
+    }).join('') +
+    `<div class="dim" style="margin-top:4px;font-size:11px">Saved World Map plan. Highlighting uses the sim GPS's waypoint index, so it lines up only while the GPS flies this same plan.</div>`;
+}
+
+function renderProgress(s, me) {
+  const g = s.gps || {};
+  if (!me) { $('prog').innerHTML = '<dt>—</dt><dd>no user aircraft</dd>'; return; }
+  const row = (t, v) => `<dt>${t}</dt><dd>${v}</dd>`;
+  $('prog').innerHTML =
+    row('Aircraft', `${me.call} · ${me.type} · sqwk ${me.squawk || '—'}`) +
+    row('Alt / GS', `${fmt.n(me.alt)} ft · ${fmt.n(me.gs)} kt`) +
+    (g.active ? row('GPS plan', `leg ${fmt.n(g.wp_index)} of ${fmt.n(g.wp_count)}`) +
+      row('Leg', `${g.prev || '—'} → <b style="color:var(--you)">${g.next || '—'}</b>`) +
+      row('To next', `${fmt.n(g.wp_dist_nm, 1)} nm · brg ${fmt.deg(g.wp_brg)}° · ${fmt.ete(g.wp_ete_s)}`) +
+      row('Cross-track', `${fmt.n(Math.abs(g.xtk_nm), 2)} nm ${g.xtk_nm > 0.005 ? 'R' : g.xtk_nm < -0.005 ? 'L' : ''}`) +
+      row('ETE dest', fmt.ete(g.ete_s))
+    : row('GPS plan', 'no active flight plan'));
+}
+
+function render() {
+  const s = last; if (!s) return;
+  $('conn').className = 'pill ' + (s.connected ? 'ok' : 'bad');
+  $('conn').textContent = s.connected ? 'connected' : (s.error || 'offline');
+  const me = s.objects.find(o => o.user);
+  s.objects.forEach(o => { if (me && !o.user) [o.dist, o.brg] = distBrg(me, o); else { o.dist = null; o.brg = null; } });
+  const counts = {}; s.objects.forEach(o => counts[o.kind] = (counts[o.kind] || 0) + 1);
+  $('count').textContent = Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(' · ');
+
+  const seen = new Set(), showLabels = $('labels').checked;
+  for (const o of s.objects) {
+    seen.add(o.obj);
+    let m = markers.get(o.obj);
+    const grp = o.user ? layers.aircraft : layers[o.kind];
+    if (!m) {
+      m = L.marker([o.lat, o.lon], { icon:icon(o) }).on('click', () => select(o.obj, false));
+      markers.set(o.obj, m);
+    }
+    m.setLatLng([o.lat, o.lon]).setIcon(icon(o)).setZIndexOffset(o.user ? 1000 : 0);
+    if (!grp.hasLayer(m)) grp.addLayer(m);
+    if (o.user && !map.hasLayer(m)) m.addTo(map);
+    const lbl = o.user ? '' : (o.kind === 'aircraft' || o.kind === 'helicopter')
+      ? `${o.call}<br>${o.gnd ? 'GND' : String(Math.round(o.alt/100)).padStart(3,'0')} ${Math.round(o.gs)}${o.type ? ' ' + o.type : ''}` : o.call;
+    if (showLabels && lbl) {
+      if (!m.getTooltip()) m.bindTooltip(lbl, { permanent:true, direction:'right', className:'lbl', offset:[8,0] });
+      else m.setTooltipContent(lbl);
+    } else if (m.getTooltip()) m.unbindTooltip();
+  }
+  for (const [id, m] of markers) if (!seen.has(id)) { Object.values(layers).forEach(g => g.removeLayer(m)); m.remove(); markers.delete(id); }
+  if (me && $('follow').checked) map.panTo([me.lat, me.lon], { animate:false });
+
+  renderIls(s.objects);
+  renderWind(s.objects);
+  renderTable(s.objects.filter(visible));
+  renderSelected(s.objects.find(o => o.obj === selected));
+  renderProgress(s, me);
+  renderPlan(s);
+}
+
+async function tick() {
+  try { last = await (await fetch('/api/state', { cache:'no-store' })).json(); }
+  catch { last = { connected:false, error:'server not running', objects:[], gps:{}, plan:last && last.plan }; }
+  render();
+  setTimeout(tick, 1000);
+}
+tick();
+</script>
+</body>
+</html>
