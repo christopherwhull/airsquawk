@@ -2,6 +2,19 @@
 
 All notable changes to the Aircraft Dashboard project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- FS Live Map for Microsoft Flight Simulator 2020 (`python tools/fs_web.py`, port 8765; [docs/FS_LIVE_MAP.md](docs/FS_LIVE_MAP.md)):
+  - your World Map flight plan (`CUSTOMFLIGHT.PLN`) and GPS progress
+  - every aircraft, helicopter, boat and ground vehicle within 200 km, read through SimConnect with `ctypes` (`tools/fs_traffic.py`), with squawk, origin and destination, AI state, speeds, attitude, gear, flaps and lights
+  - a dashed line to the selected aircraft's destination airport
+  - ILS feathers on runways the sim's ATC has assigned to arrivals
+  - wind barbs for the sim's wind and for real-world airport METARs from aviationweather.gov, with a plain-language METAR decode
+  - base maps and FAA charts from the tile proxy, as on heatmap v2
+  - a small Tkinter viewer for the flight plan (`tools/fs_flightplan.py`)
+- Guide: FS Live Map section with screenshots.
+
 ## [4.0.0] - 2026-12-13
 
 ### Added

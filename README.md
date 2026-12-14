@@ -71,6 +71,7 @@ npm install
 - **Squawk Transitions** - Monitor squawk code changes
 - **Heatmap Visualization** - Geographic density of aircraft positions with color-coded icons by vertical rate and enhanced popups (including the current squawk code). Icons are chosen by aircraft type; private light aircraft (singles, piston twins, small turboprops) use the Cessna icon, while the same types in airline service (a named airline, or an airline-style callsign such as `FDX4082`) use the small-twin icon
 - **S3 Data Persistence** - Automatic archival of historical data
+- **FS Live Map** - A separate local page for Microsoft Flight Simulator 2020 (`python tools/fs_web.py`, http://localhost:8765). It shows your World Map flight plan with GPS progress, every aircraft, helicopter, boat and ground vehicle the sim reports within about 108 nm, destination lines, ILS feathers on runways in use, and wind barbs with decoded METARs, over the same base maps and FAA charts as heatmap v2. See [docs/FS_LIVE_MAP.md](docs/FS_LIVE_MAP.md)
 
 ## AI Assistant
 

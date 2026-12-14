@@ -4,6 +4,13 @@ This directory contains all the utility scripts and tools for the AirSquawk proj
 
 ## Categories
 
+### Microsoft Flight Simulator (FS Live Map)
+See [docs/FS_LIVE_MAP.md](../docs/FS_LIVE_MAP.md).
+- `fs_web.py` - Web server for the FS Live Map (http://localhost:8765): sim state, airports, runways, METARs, tile pass-through
+- `fs_web/index.html` - The FS Live Map page
+- `fs_traffic.py` - SimConnect client (ctypes): all sim objects plus the user's GPS progress; run it alone for a console list
+- `fs_flightplan.py` - Reads the MSFS World Map flight plan (`CUSTOMFLIGHT.PLN`); also a small Tkinter viewer
+
 ### Data Analysis & Processing
 - `aircraft-tracker.py` - Main aircraft tracking script
 - `analyze_readonly_source.py` - Analyze readonly data sources
