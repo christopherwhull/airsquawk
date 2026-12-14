@@ -51,9 +51,12 @@ Key benefits:
 - [Types Database](Types_Database.md) — How the curated `aircraft_types.json` is built & used
 - [API Summary](API.md) — New fields in endpoints (manufacturer, bodyType, aircraft_model) and examples
 - [Logo Management](Logo_Management.md) — Logo media pack generator and logo system documentation
+- [FS Live Map](FS_Live_Map.md) — Microsoft Flight Simulator 2020 live map: flight plan, sim traffic, ILS runways and wind barbs  
+	**APIs used:** `/api/state`, `/api/metar`, `/api/airport`, `/api/runways` (served by `tools/fs_web.py` on port 8765)
 - [Official Release Notes](https://github.com/christopherwhull/aircraft-dashboard/blob/main/CHANGELOG.md) — Changelog & release summaries
 
 ## Recent Documentation Updates
+- **December 2026**: Added the [FS Live Map](FS_Live_Map.md) page for Microsoft Flight Simulator 2020
 - **December 2025 (v1.1.1)**: Added dedicated wiki pages for all 8 dashboard tabs (Live, Airlines, Flights, Positions, Squawk, Heatmap, Reception, Cache Status)
 - **December 2025 (v1.1.1)**: Fixed Cache Status Tab functionality with full HTML content, JavaScript handlers, and API integration
 - **November 2025 (v1.0.5)**: Added Logo Media Pack Generator for downloading all logos into ZIP archives
