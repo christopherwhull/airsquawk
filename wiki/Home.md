@@ -52,7 +52,7 @@ Key benefits:
 - [API Summary](API.md) — New fields in endpoints (manufacturer, bodyType, aircraft_model) and examples
 - [Logo Management](Logo_Management.md) — Logo media pack generator and logo system documentation
 - [FS Live Map](FS_Live_Map.md) — Microsoft Flight Simulator 2020 live map: flight plan, sim traffic, ILS runways and wind barbs  
-	**APIs used:** `/api/state`, `/api/metar`, `/api/airport`, `/api/runways` (served by `tools/fs_web.py` on port 8765)
+	**APIs used:** `/api/state`, `/api/metar`, `/api/airport`, `/api/runways`, `/api/procedures`, `/api/load-arrival`, `/api/faa` (served by `tools/fs_web.py` on port 8765)
 - [Official Release Notes](https://github.com/christopherwhull/aircraft-dashboard/blob/main/CHANGELOG.md) — Changelog & release summaries
 
 ## Recent Documentation Updates

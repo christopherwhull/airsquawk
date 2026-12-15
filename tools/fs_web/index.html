@@ -45,6 +45,15 @@
   .ils-lbl { transform:translate(-50%,-50%); white-space:nowrap; font:700 11px/1.2 system-ui,sans-serif; color:#f5d0fe;
              background:rgba(20,10,30,.7); border:1px solid #e879f9; border-radius:3px; padding:1px 4px; }
   .ils-lbl span { font-weight:500; margin-left:4px; color:#d8b4fe; }
+  .gr { display:grid; grid-template-columns:1fr; margin-bottom:4px; }
+  .gr .t { display:flex; justify-content:space-between; font-size:11px; color:var(--dim); }
+  .gr .t b { color:var(--text); font-weight:600; font-variant-numeric:tabular-nums; }
+  .gr canvas { width:100%; height:46px; background:#0f161d; border:1px solid var(--line); border-radius:3px; }
+  .arr label { display:grid; grid-template-columns:78px 1fr; align-items:center; margin:3px 0; color:var(--dim); }
+  .arr select, .arr input { background:#0f161d; color:var(--text); border:1px solid var(--line); padding:2px 4px; min-width:0; }
+  .arr input { text-transform:uppercase; }
+  .arr button { background:#1c2933; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:2px 8px; cursor:pointer; margin-top:4px; }
+  .arr button.go { background:#1e4a30; border-color:#2c6a46; } .arr button:disabled { opacity:.5; cursor:default; }
   .lights span { margin-right:6px; } .on { color:#ffe680; } .off { color:#45525c; }
 </style>
 </head>
@@ -81,11 +90,28 @@
   <h2>My progress</h2>
   <dl id="prog"><dt>—</dt><dd></dd></dl>
 
+  <h2>Last 5 min <span id="graphsub" class="dim" style="text-transform:none;letter-spacing:0"></span></h2>
+  <div id="graphs"></div>
+
   <h2 id="seltitle">Selected</h2>
   <div id="sel" class="dim">Click an aircraft on the map or in the table.</div>
 
   <h2>Flight plan <span id="plansub" class="dim" style="text-transform:none;letter-spacing:0"></span></h2>
   <div id="plan" class="dim">No plan loaded.</div>
+  <h2 id="livetitle" style="display:none">Flight computer plan <span id="livesub" class="dim" style="text-transform:none;letter-spacing:0"></span></h2>
+  <div id="liveplan"></div>
+
+  <h2>Load arrival</h2>
+  <div id="arrbox" class="arr">
+    <div><span class="dim">To</span> <input id="arrDest" size="5" maxlength="4" placeholder="ICAO"> <button id="arrGet">Get</button>
+      <span id="arrName" class="dim"></span></div>
+    <label>Approach <select id="arrAppr"></select></label>
+    <label>App. trans <select id="arrApprTr"></select></label>
+    <label>Arrival <select id="arrStar"></select></label>
+    <label>Transition <select id="arrTr"></select></label>
+    <div><button id="arrPreview">Preview</button> <button id="arrLoad" class="go">Load into sim</button></div>
+    <div id="arrMsg" class="dim" style="font-size:11px"></div>
+  </div>
 </aside>
 <div id="map"></div>
 <div id="tablewrap"><table><thead><tr id="thead"></tr></thead><tbody id="tbody"></tbody></table></div>
@@ -617,11 +643,160 @@ function renderFaaPlan(o, p) {
     `<div class="dim" style="margin-top:4px;font-size:11px">FAA FDPS filed route for the selected aircraft, decoded with ${p.navdata || 'the FAA CIFP'}. Bold is the waypoint the sim aircraft is heading to; distances are nm to go from it. Deselect (Esc or click the map) to show your own plan.</div>`;
 }
 
+// Live GPS plan, built leg by leg from what the sim reports (index -> waypoint). Changing the plan in
+// the MCDU/EFB changes the waypoint count or the ids at known indexes, which starts a fresh list.
+let live = { count:0, wps:new Map(), key:'' };
+function updateLivePlan(g) {
+  if (!g.active || !g.wp_count) return null;
+  const i = Math.round(g.wp_index), put = (n, id, lat, lon, alt) => {
+    if (!id || n < 0) return;
+    const old = live.wps.get(n);
+    if (old && old.id !== id) live.wps = new Map();   // a different waypoint at this index: plan changed
+    live.wps.set(n, { id, lat, lon, alt });
+  };
+  if (live.count !== g.wp_count) live = { count:g.wp_count, wps:new Map(), key:'' };
+  if (g.prev_valid) put(i - 1, g.prev, g.prev_lat, g.prev_lon);
+  put(i, g.next, g.next_lat, g.next_lon, g.next_alt);
+  return live;
+}
+
+const LIVE_COLOR = '#5fd0ff';
+let liveLayer = null;
+function hideLivePlan() {
+  $('livetitle').style.display = 'none'; $('liveplan').innerHTML = '';
+  if (liveLayer) liveLayer.clearLayers(); live.key = '';
+}
+function renderLivePlan(s, g, lp, savedTime) {
+  if (!liveLayer) liveLayer = L.layerGroup().addTo(map);
+  $('livetitle').style.display = '';
+  const key = lp.count + '|' + [...lp.wps].map(([n, w]) => n + w.id).join(',');
+  if (key !== live.key) {
+    live.key = key; liveLayer.clearLayers();
+    const pts = [...lp.wps].sort((a, b) => a[0] - b[0]).map(([, w]) => w).filter(w => w.lat != null);
+    L.polyline(pts.map(w => [w.lat, w.lon]), { color:LIVE_COLOR, weight:2.5, opacity:.9, dashArray:'8 5' }).addTo(liveLayer);
+    pts.forEach(w => L.circleMarker([w.lat, w.lon], { radius:3, color:LIVE_COLOR, fillOpacity:1 })
+      .bindTooltip(w.id, { permanent:true, direction:'right', className:'lbl', offset:[4,0] }).addTo(liveLayer));
+  }
+  const ids = [...lp.wps.values()].map(w => w.id);
+  $('livesub').textContent = `${ids[0] || '?'} → ${lp.wps.get(lp.count - 1)?.id || '…'}`;
+  const idx = Math.round(g.wp_index);
+  let rows = '';
+  for (let n = 0; n < lp.count; n++) {
+    const w = lp.wps.get(n), cls = n < idx ? 'done' : n === idx ? 'next' : '';
+    rows += w ? `<div class="wp ${cls}"><span class="dim">${n}</span><span>${w.id}</span><span>${w.alt ? fmt.n(w.alt) : ''}</span><span></span></div>`
+              : `<div class="wp dim"><span>${n}</span><span>· not reported yet</span><span></span><span></span></div>`;
+  }
+  $('liveplan').innerHTML = `<div style="color:#f0b060;margin-bottom:4px">⚠ Differs from the filed plan above${savedTime ? ` (saved ${new Date(savedTime * 1000).toLocaleTimeString()})` : ''}. This is what the aircraft is flying.</div>` +
+    rows + `<div class="dim" style="margin-top:4px;font-size:11px">From the flight computer (dashed blue line). MSFS only reports the current leg, so waypoints fill in as you reach them.</div>`;
+}
+
+// ---- Load arrival: pick approach / STAR / transitions from the Little Navmap database, preview the
+// legs on the map (green), then load "departure -> arrival -> approach -> destination" into the sim.
+const ARR_COLOR = '#7dff9a';
+let arrProcs = null, arrLayer = null;
+const opt = (v, t) => `<option value="${v}">${t}</option>`;
+function arrPlanEnds() {
+  const s = last || {}, p = s.plan, lpDep = live.wps.get(0), lpDst = live.count && live.wps.get(live.count - 1);
+  // While the flight computer plan differs from the filed one, its destination isn't known until the
+  // GPS reports it: don't guess the filed destination then.
+  const liveShown = $('livetitle').style.display !== 'none';
+  return { dep: (lpDep && lpDep.id !== 'USER' && lpDep.id) || (p && p.info.DepartureID) || '',
+           dest: (lpDst && lpDst.id) || (!liveShown && p && p.info.DestinationID) || '' };
+}
+async function arrGet() {
+  const icao = $('arrDest').value.trim().toUpperCase(); if (!icao) return;
+  $('arrMsg').textContent = 'Loading…';
+  try {
+    const r = await fetch('/api/procedures/' + icao); arrProcs = await r.json();
+    if (!r.ok) throw new Error(arrProcs.error);
+    $('arrName').textContent = arrProcs.name || '';
+    $('arrAppr').innerHTML = opt('', '(none)') + arrProcs.approaches.map(a => opt(a.id, a.name)).join('');
+    const ils = arrProcs.approaches.find(a => a.type === 'ILS'); if (ils) $('arrAppr').value = ils.id;
+    arrFill(); $('arrMsg').textContent = `${arrProcs.stars.length} arrivals, ${arrProcs.approaches.length} approaches`;
+  } catch (e) { arrProcs = null; $('arrMsg').textContent = 'No procedures: ' + e.message; }
+}
+function arrFill(which) {
+  if (!arrProcs) return;
+  const a = arrProcs.approaches.find(x => String(x.id) === $('arrAppr').value), rw = a && a.runway;
+  if (which !== 'star' && which !== 'tr') {
+    $('arrApprTr').innerHTML = opt('', '(vectors / none)') + (a ? a.transitions.map(t => opt(t, t)).join('') : '');
+    // arrivals that serve this runway (exact, both-sides 'B', or all runways)
+    const fits = s => !rw || !s.runways.length || s.runways.includes(rw) || s.runways.includes(rw.slice(0, 2) + 'B');
+    const cur = $('arrStar').value;
+    $('arrStar').innerHTML = opt('', '(none)') + arrProcs.stars.filter(fits).map(s => opt(s.name, s.name)).join('');
+    if ([...$('arrStar').options].some(o => o.value === cur)) $('arrStar').value = cur;
+  }
+  if (which !== 'tr') {
+    const s = arrProcs.stars.find(x => x.name === $('arrStar').value);
+    $('arrTr').innerHTML = opt('', '(none)') + (s ? s.transitions.map(t => opt(t, t)).join('') : '');
+  }
+}
+function arrRequest(preview) {
+  return { dep: arrPlanEnds().dep, dest: $('arrDest').value.trim().toUpperCase(), star: $('arrStar').value,
+           transition: $('arrTr').value, approach_id: +$('arrAppr').value || null,
+           appr_transition: $('arrApprTr').value, preview };
+}
+async function arrSend(preview) {
+  const body = arrRequest(preview);
+  if (!body.star && !body.approach_id) { $('arrMsg').textContent = 'Pick an arrival or an approach.'; return; }
+  $('arrMsg').textContent = preview ? 'Building…' : 'Sending to the sim…';
+  try {
+    if (!preview) {   // ask first, saying what is kept
+      const pr = await (await fetch('/api/load-arrival', { method:'POST', headers:{ 'Content-Type':'application/json' },
+        body:JSON.stringify({ ...body, preview:true }) })).json();
+      if (pr.error) throw new Error(pr.error);
+      const what = `${body.star || ''}${body.transition ? ' (' + body.transition + ')' : ''} → ${$('arrAppr').selectedOptions[0].text}`;
+      if (!confirm(`Replace the sim's active flight plan?\n\n` + (pr.kept.length
+          ? `Keeps your route (${pr.kept.length} waypoints: ${pr.kept.slice(0, 6).join(' ')}${pr.kept.length > 6 ? ' …' : ''}) and replaces its arrival with ${what} → ${body.dest}.`
+          : `${body.dep} → ${what} → ${body.dest}. The filed plan goes elsewhere, so no route between is kept.`))) { $('arrMsg').textContent = 'Cancelled.'; return; }
+    }
+    const r = await fetch('/api/load-arrival', { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body) });
+    const j = await r.json(); if (!r.ok) throw new Error(j.error);
+    if (!arrLayer) arrLayer = L.layerGroup().addTo(map);
+    arrLayer.clearLayers();
+    const pts = j.legs.map(w => [w.lat, w.lon]);
+    L.polyline(pts, { color:ARR_COLOR, weight:2.5, opacity:.9, dashArray:'2 6' }).addTo(arrLayer);
+    j.legs.forEach(w => L.circleMarker([w.lat, w.lon], { radius:3, color:ARR_COLOR, fillOpacity:1 })
+      .bindTooltip(`${w.id}${w.alt ? ' ' + fmt.n(w.alt) : ''}`, { permanent:true, direction:'right', className:'lbl', offset:[4,0] }).addTo(arrLayer));
+    if (preview) map.fitBounds(L.latLngBounds(pts).pad(.2));
+    $('arrMsg').innerHTML = `${j.legs.map(w => w.id).join(' ')}<br>` +
+      (j.kept && j.kept.length ? `Keeps ${j.kept.length} waypoints of your route before it. ` : '') +
+      (preview ? 'Preview on the map (green). Nothing sent.' :
+      `Sent at ${new Date().toLocaleTimeString()}. Watch the Flight computer plan above; on the MCDU check F-PLN, then DIR to the first waypoint and push the heading knob for NAV.`);
+  } catch (e) { $('arrMsg').textContent = 'Failed: ' + e.message; }
+}
+$('arrGet').onclick = arrGet;
+$('arrDest').addEventListener('keydown', e => { if (e.key === 'Enter') arrGet(); });
+$('arrAppr').onchange = () => arrFill();
+$('arrStar').onchange = () => arrFill('star');
+$('arrPreview').onclick = () => arrSend(true);
+$('arrLoad').onclick = () => arrSend(false);
+let arrAuto = false, arrShownLoad = null;
+function arrInit() {   // first time a plan is known: fill in its destination and fetch its procedures
+  if (arrAuto) return;
+  const d = arrPlanEnds().dest; if (!d || !/^[A-Z0-9]{3,4}$/.test(d)) return;
+  arrAuto = true; if (!$('arrDest').value) { $('arrDest').value = d; arrGet(); }
+}
+
 function renderPlan(s) {
   const sel = selected != null && s.objects.find(o => o.obj === selected);
   const fp = sel && faaCallsign(sel) && (faaCache.get(faaCallsign(sel)) || {}).plan;
-  if (fp && fp.route) { renderFaaPlan(sel, fp); planKey = null; return; }
   const p = s.plan, g = s.gps || {};
+  const lp = updateLivePlan(g);
+  if (fp && fp.route) { renderFaaPlan(sel, fp); planKey = null; hideLivePlan(); return; }
+  // MSFS only writes CUSTOMFLIGHT.PLN from the World Map: a plan changed in flight (MCDU, EFB, ATC)
+  // never reaches the file. When the GPS flies waypoints the file doesn't have, show the flight
+  // computer's plan as well, under the filed one.
+  const ids = new Set(p ? p.wps.map(w => w.id) : []);
+  const stale = lp && (!p || (g.next && !ids.has(g.next)) || (g.prev_valid && g.prev && !ids.has(g.prev)) || Math.abs(g.wp_count - p.wps.length) > 2);
+  if (stale) renderLivePlan(s, g, lp, p ? p.saved : 0); else hideLivePlan();
+  arrInit();
+  const pl = s.plan_load;
+  if (pl && pl.t !== arrShownLoad && (pl.ok === false || pl.applied != null)) {
+    arrShownLoad = pl.t;
+    $('arrMsg').innerHTML += `<br><span style="color:${pl.applied ? '#8ff0b0' : '#f0b060'}">` +
+      (pl.applied ? '✓ The sim is flying the new plan.' : `⚠ Not applied: ${pl.error}. Enter it on the MCDU instead (F-PLN → button beside the destination → ARRIVAL).`) + '</span>';
+  }
   if (!p) { $('plansub').textContent = ''; $('plan').className = 'dim'; $('plan').textContent = 'No plan loaded.'; return; }
   const key = p.saved;
   if (key !== planKey) {
@@ -646,7 +821,7 @@ function renderPlan(s) {
       const cls = n < idx ? 'done' : n === idx ? 'next' : '';
       return `<div class="wp ${cls}"><span class="dim">${n}</span><span>${w.id}${w.via ? ` <span class="dim">${w.via}</span>` : ''}</span><span>${w.alt ? fmt.n(w.alt) : ''}</span><span>${fmt.n(tot)}</span></div>`;
     }).join('') +
-    `<div class="dim" style="margin-top:4px;font-size:11px">Saved World Map plan (the purple line). Bold is the waypoint you are heading to on it, from your position.</div>`;
+    `<div class="dim" style="margin-top:4px;font-size:11px">${p.loaded ? `Plan loaded from Load arrival at ${new Date(p.saved * 1000).toLocaleTimeString()} (the purple line).` : 'Saved World Map plan (the purple line).'} Bold is the waypoint you are heading to on it, from your position.</div>`;
 }
 
 function renderProgress(s, me) {
@@ -661,7 +836,27 @@ function renderProgress(s, me) {
       row('To next', `${fmt.n(g.wp_dist_nm, 1)} nm · brg ${fmt.deg(g.wp_brg)}° · ${fmt.ete(g.wp_ete_s)}`) +
       row('Cross-track', `${fmt.n(Math.abs(g.xtk_nm), 2)} nm ${g.xtk_nm > 0.005 ? 'R' : g.xtk_nm < -0.005 ? 'L' : ''}`) +
       row('ETE dest', fmt.ete(g.ete_s))
-    : row('GPS plan', 'no active flight plan'));
+    : row('GPS plan', 'no active flight plan')) +
+    renderAutopilot(g);
+}
+
+// Autopilot readout: engaged modes lit like the light indicators, then the set values.
+function renderAutopilot(g) {
+  if (g.ap_master == null) return '';
+  const m = (k, t) => `<span class="${g[k] ? 'on' : 'off'}">●${t}</span>`;
+  // Some aircraft (the A20N) hold "approach" in managed cruise: only call it APR with the glideslope too.
+  const lat = g.ap_apr && g.ap_gs ? 'APR' : g.ap_nav || (g.ap_apr && g.ap_gps_drives) ? (g.ap_gps_drives ? 'GPS' : 'NAV') : g.ap_hdg ? 'HDG' : g.ap_wlv ? 'LVL' : g.ap_master ? 'ROL' : '—';
+  const ver = g.ap_gs ? 'GS' : g.ap_alt ? 'ALT' : g.ap_vs ? 'VS' : g.ap_flc ? 'FLC' : g.ap_master ? 'PIT' : '—';
+  const sets = [
+    `<span class="${g.ap_hdg ? 'on' : ''}">HDG ${String(Math.round((g.ap_hdg_set % 360 + 360) % 360)).padStart(3, '0')}°M</span>`,
+    `<span class="${g.ap_alt ? 'on' : ''}">ALT ${fmt.n(g.ap_alt_set)}</span>`,
+    `<span class="${g.ap_vs ? 'on' : ''}">VS ${g.ap_vs_set > 0 ? '+' : ''}${fmt.n(g.ap_vs_set)}</span>`,
+    g.ap_mach ? `<span class="on">M${fmt.n(g.ap_mach_set, 2)}</span>` : `<span class="${g.ap_spd || g.ap_flc || g.ap_athr ? 'on' : ''}">IAS ${fmt.n(g.ap_spd_set)}</span>`,
+  ].join(' · ');
+  const row = (t, v) => `<dt>${t}</dt><dd>${v}</dd>`;
+  return row('Autopilot', `<span class="lights">${m('ap_master', 'AP')}${m('ap_fd', 'FD')}${m('ap_yd', 'YD')}${m('ap_athr', 'A/THR')}</span>`) +
+    row('Modes', `<b>${lat}</b> / <b>${ver}</b> <span class="lights" style="font-size:11px">${m('ap_hdg','HDG')}${m('ap_nav','NAV')}${m('ap_apr','APR')}${m('ap_alt','ALT')}${m('ap_vs','VS')}${m('ap_flc','FLC')}${m('ap_spd','SPD')}${m('ap_gs','GS')}</span>`) +
+    row('Set', sets);
 }
 
 function render() {
@@ -703,6 +898,88 @@ function render() {
   if (faaShown) destLayer.clearLayers();  // the FAA route already ends at the destination
   renderProgress(s, me);
   renderPlan(s);
+  recordHistory(s.objects);
+  renderGraphs(s.objects.find(o => o.obj === selected) || me);
+}
+
+// ---- Last-5-minute graphs: speed, course, vertical speed, throttle for the selected aircraft (or you) ----
+const HIST_MS = 5 * 60 * 1000;
+const histMap = new Map();   // obj id -> [{t, gs, ias, hdg, vs, thr}]
+const GRAPHS = [
+  { k:'gs',  t:'Speed',          u:'kt',  c:'#40e070', extra:'ias', ec:'#5fb8ff', min:0 },
+  { k:'hdg', t:'Course',         u:'°T',  c:'#ffd040', min:0, max:360, wrap:true },
+  { k:'vs',  t:'Vertical speed', u:'fpm', c:'#d060d0', zero:true },
+  { k:'thr', t:'Throttle',       u:'%',   c:'#ff9a3c', min:0, max:100 },
+];
+function recordHistory(objs) {
+  const now = Date.now(), live = new Set();
+  for (const o of objs) {
+    if (o.kind !== 'aircraft' && o.kind !== 'helicopter' && !o.user) continue;
+    live.add(o.obj);
+    let h = histMap.get(o.obj); if (!h) histMap.set(o.obj, h = []);
+    const p = { t:now, gs:o.gs, ias:o.ias, hdg:o.hdg, vs:o.vs, thr:o.throttle };
+    // Autopilot targets (you only), drawn as dashed lines; the heading bug is magnetic, the graph true.
+    const g = (o.user && last && last.gps) || {};
+    if (o.user && g.ap_master) {
+      p.tgt_hdg = ((g.ap_hdg_set + (o.hdg - o.hdgm)) % 360 + 360) % 360;
+      p.tgt_vs = g.ap_vs ? g.ap_vs_set : g.ap_alt ? 0 : null;
+      p.tgt_ias = g.ap_mach ? null : g.ap_spd || g.ap_flc || g.ap_athr ? g.ap_spd_set : null;
+      if (!g.ap_hdg) p.tgt_hdg = null;
+    }
+    h.push(p);
+    while (h.length && now - h[0].t > HIST_MS) h.shift();
+  }
+  for (const id of histMap.keys()) if (!live.has(id)) histMap.delete(id);
+}
+function renderGraphs(o) {
+  const box = $('graphs');
+  if (!o) { box.innerHTML = '<span class="dim">No aircraft.</span>'; $('graphsub').textContent = ''; return; }
+  $('graphsub').textContent = o.user ? '· you' : '· ' + (o.call || o.title);
+  if (!box.firstChild || box.dataset.ready !== '1') {
+    box.innerHTML = GRAPHS.map(g => `<div class="gr"><div class="t"><span>${g.t}${g.extra ? ' <span style="color:' + g.c + '">GS</span> / <span style="color:' + g.ec + '">IAS</span>' : ''}</span><b id="gv-${g.k}"></b></div><canvas id="gc-${g.k}"></canvas></div>`).join('');
+    box.dataset.ready = '1';
+  }
+  const h = histMap.get(o.obj) || [], now = Date.now();
+  for (const g of GRAPHS) {
+    const cur = h.length ? h[h.length - 1][g.k] : null;
+    $('gv-' + g.k).textContent = cur == null ? '—' : (g.k === 'vs' && cur > 0 ? '+' : '') + Math.round(cur) + ' ' + g.u;
+    drawGraph($('gc-' + g.k), h, g, now);
+  }
+}
+function drawGraph(cv, h, g, now) {
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  const x = cv.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H);
+  const keys = [g.k].concat(g.extra ? [g.extra] : []);
+  const tgtKey = { gs:'tgt_ias', hdg:'tgt_hdg', vs:'tgt_vs' }[g.k];
+  const vals = h.flatMap(p => keys.concat(tgtKey ? [tgtKey] : []).map(k => p[k])).filter(v => v != null && isFinite(v));
+  let lo = g.min ?? Math.min(0, ...vals), hi = g.max ?? Math.max(...vals, 1);
+  if (g.zero) { const m = Math.max(500, ...vals.map(Math.abs)); lo = -m; hi = m; }
+  else if (g.max == null) hi = Math.max(hi * 1.1, lo + 10);
+  const px = t => W - (now - t) / HIST_MS * W, py = v => H - 3 - (v - lo) / (hi - lo) * (H - 6);
+  // grid: one tick per minute, zero line for VS, 90° lines for course
+  x.strokeStyle = '#1c2933'; x.lineWidth = 1; x.beginPath();
+  for (let m = 1; m < 5; m++) { const xx = Math.round(W - m * W / 5) + .5; x.moveTo(xx, 0); x.lineTo(xx, H); }
+  if (g.wrap) for (const d of [90, 180, 270]) { const yy = Math.round(py(d)) + .5; x.moveTo(0, yy); x.lineTo(W, yy); }
+  if (g.zero) { const yy = Math.round(py(0)) + .5; x.moveTo(0, yy); x.lineTo(W, yy); }
+  x.stroke();
+  x.fillStyle = '#55687a'; x.font = '9px Consolas,monospace';
+  x.fillText(Math.round(hi), 2, 9); x.fillText(Math.round(lo), 2, H - 2);
+  const tk = { gs:'tgt_ias', hdg:'tgt_hdg', vs:'tgt_vs' }[g.k];
+  const series = keys.map((k, i) => [k, i ? g.ec : g.c, false]).reverse();
+  if (tk) series.unshift([tk, g.k === 'gs' ? g.ec : g.c, true]);
+  for (const [k, c, dash] of series) {
+    x.strokeStyle = c; x.lineWidth = dash ? 1 : 1.5; x.setLineDash(dash ? [4, 3] : []); x.globalAlpha = dash ? .8 : 1;
+    x.beginPath(); let prev = null;
+    for (const p of h) {
+      const v = p[k]; if (v == null || !isFinite(v)) { prev = null; continue; }
+      // break the course line where it wraps through north instead of drawing across the graph
+      if (prev == null || (g.wrap && Math.abs(v - prev) > 180)) x.moveTo(px(p.t), py(v)); else x.lineTo(px(p.t), py(v));
+      prev = v;
+    }
+    x.stroke();
+  }
+  x.setLineDash([]); x.globalAlpha = 1;
 }
 
 async function tick() {

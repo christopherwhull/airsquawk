@@ -69,6 +69,36 @@ GPS_FIELDS = [
     ("wp_count", "GPS FLIGHT PLAN WP COUNT", "number", FLOAT64),
     ("ete_s", "GPS ETE", "seconds", FLOAT64),
     ("active", "GPS IS ACTIVE FLIGHT PLAN", "bool", FLOAT64),
+    # The live (flight computer) plan's current leg; MSFS doesn't expose the rest of the plan.
+    ("next_lat", "GPS WP NEXT LAT", "degrees", FLOAT64),
+    ("next_lon", "GPS WP NEXT LON", "degrees", FLOAT64),
+    ("next_alt", "GPS WP NEXT ALT", "feet", FLOAT64),
+    ("prev_lat", "GPS WP PREV LAT", "degrees", FLOAT64),
+    ("prev_lon", "GPS WP PREV LON", "degrees", FLOAT64),
+    ("prev_valid", "GPS WP PREV VALID", "bool", FLOAT64),
+    # Autopilot (user aircraft only; add-ons with their own AP, e.g. Fenix/PMDG, may not fill these)
+    ("ap_master", "AUTOPILOT MASTER", "bool", FLOAT64),
+    ("ap_fd", "AUTOPILOT FLIGHT DIRECTOR ACTIVE", "bool", FLOAT64),
+    ("ap_yd", "AUTOPILOT YAW DAMPER", "bool", FLOAT64),
+    ("ap_at", "AUTOPILOT THROTTLE ARM", "bool", FLOAT64),
+    ("ap_athr", "AUTOTHROTTLE ACTIVE", "bool", FLOAT64),
+    ("ap_hdg", "AUTOPILOT HEADING LOCK", "bool", FLOAT64),
+    ("ap_nav", "AUTOPILOT NAV1 LOCK", "bool", FLOAT64),
+    ("ap_apr", "AUTOPILOT APPROACH HOLD", "bool", FLOAT64),
+    ("ap_loc", "AUTOPILOT BACKCOURSE HOLD", "bool", FLOAT64),
+    ("ap_wlv", "AUTOPILOT WING LEVELER", "bool", FLOAT64),
+    ("ap_alt", "AUTOPILOT ALTITUDE LOCK", "bool", FLOAT64),
+    ("ap_vs", "AUTOPILOT VERTICAL HOLD", "bool", FLOAT64),
+    ("ap_flc", "AUTOPILOT FLIGHT LEVEL CHANGE", "bool", FLOAT64),
+    ("ap_spd", "AUTOPILOT AIRSPEED HOLD", "bool", FLOAT64),
+    ("ap_mach", "AUTOPILOT MACH HOLD", "bool", FLOAT64),
+    ("ap_gs", "AUTOPILOT GLIDESLOPE HOLD", "bool", FLOAT64),
+    ("ap_hdg_set", "AUTOPILOT HEADING LOCK DIR", "degrees", FLOAT64),
+    ("ap_alt_set", "AUTOPILOT ALTITUDE LOCK VAR", "feet", FLOAT64),
+    ("ap_vs_set", "AUTOPILOT VERTICAL HOLD VAR", "feet per minute", FLOAT64),
+    ("ap_spd_set", "AUTOPILOT AIRSPEED HOLD VAR", "knots", FLOAT64),
+    ("ap_mach_set", "AUTOPILOT MACH HOLD VAR", "number", FLOAT64),
+    ("ap_gps_drives", "GPS DRIVES NAV1", "bool", FLOAT64),
     ("next", "GPS WP NEXT ID", None, STRING32),
     ("prev", "GPS WP PREV ID", None, STRING32),
 ]
@@ -115,6 +145,7 @@ class Traffic:
         d.SimConnect_RequestDataOnSimObjectType.argtypes = [H, DW, DW, DW, DW]
         d.SimConnect_GetNextDispatch.argtypes = [H, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(DW)]
         d.SimConnect_Close.argtypes = [H]
+        d.SimConnect_FlightPlanLoad.argtypes = [H, ctypes.c_char_p]
         self.dll = d
 
     def connect(self):
@@ -135,6 +166,15 @@ class Traffic:
         except OSError as e:
             self.error = str(e)
             return False
+
+    def load_flight_plan(self, path):
+        """Replace the sim's active flight plan with a .PLN file (path given without the extension,
+        as SimConnect expects). Returns True if SimConnect accepted the request; a bad file shows
+        up afterwards as a SimConnect exception in self.exceptions."""
+        if not self.h:
+            return False
+        base = path[:-4] if path.lower().endswith(".pln") else path
+        return self.dll.SimConnect_FlightPlanLoad(self.h, base.encode("mbcs")) == 0
 
     def close(self):
         if self.h:
@@ -176,6 +216,9 @@ class Traffic:
                 d["wp_dist_nm"] = d.pop("wp_dist_m") / 1852
                 d["xtk_nm"] = d.pop("xtk_m") / 1852
                 d["active"] = d["active"] > 0.5
+                for k in list(d):
+                    if k.startswith("ap_") and not k.endswith("_set"):
+                        d[k] = d[k] > 0.5
                 self.gps = d
                 continue
             for k, v in d.items():

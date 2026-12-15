@@ -8,6 +8,7 @@ import json
 import math
 import urllib.parse
 import os
+import queue
 import sys
 import threading
 import time
@@ -18,6 +19,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fs_flightplan import CANDIDATES, load_plan  # noqa: E402
 from fs_traffic import KINDS, Traffic  # noqa: E402
+import fs_procedures  # noqa: E402
 
 PORT = int(os.environ.get("FS_WEB_PORT", 8765))
 TILE_PROXY = os.environ.get("TILE_PROXY", "http://localhost:3004")  # node tile-proxy-server.js
@@ -90,17 +92,48 @@ state = {"connected": False, "error": "starting", "objects": [], "gps": {}, "pla
 lock = threading.Lock()
 
 
+plan_requests = queue.Queue()  # .PLN paths to load into the sim, from the web thread
+
+
 def sim_loop():
     tr = Traffic(kinds=tuple(KINDS))
     plan, plan_mtime = None, None
     while True:
         objs = tr.poll()
-        if PLAN_PATH and os.path.exists(PLAN_PATH):
-            m = os.path.getmtime(PLAN_PATH)
+        while not plan_requests.empty():  # SimConnect handle belongs to this thread
+            path = plan_requests.get()
+            ok = tr.load_flight_plan(path)
+            with lock:
+                state["plan_load"] = {"file": path, "ok": ok, "t": time.time(), "applied": None,
+                                      "error": None if ok else (tr.error or "Sim not connected")}
+        # The waypoint list shows the newest of the World Map plan and the last plan loaded from this
+        # page (Load arrival), so a loaded arrival replaces the old one in the list too.
+        # The loaded file only counts once the sim's GPS is flying it (its next waypoint is in it):
+        # a load the sim ignored mustn't show as the plan.
+        loaded = os.path.abspath(os.path.join(fs_procedures.OUT_DIR, "FSLIVEMAP_ARRIVAL.PLN"))
+        g = tr.gps if tr.connected else {}
+        applied = False
+        if os.path.exists(loaded) and g.get("active"):
+            try:
+                applied = g.get("next") in fs_procedures.enroute_from_pln(loaded)["ids"]
+            except Exception:
+                pass
+        pl = state.get("plan_load")
+        if pl and pl.get("ok") and pl.get("applied") is None:
+            if applied:
+                pl["applied"] = True
+            elif time.time() - pl["t"] > 10:
+                pl["applied"] = False
+                pl["error"] = "the sim accepted the file but its GPS is still flying the old plan" + (
+                    f" (SimConnect exceptions: {tr.exceptions[-3:]})" if tr.exceptions else "")
+        paths = [p for p in (PLAN_PATH, loaded if applied else None) if p and os.path.exists(p)]
+        cur = max(paths, key=os.path.getmtime) if paths else None
+        if cur:
+            m = (cur, os.path.getmtime(cur))
             if m != plan_mtime:
                 try:
-                    info, wps = load_plan(PLAN_PATH)
-                    plan = {"info": info, "file": PLAN_PATH, "saved": m,
+                    info, wps = load_plan(cur)
+                    plan = {"info": info, "file": cur, "saved": m[1], "loaded": cur == loaded,
                             "wps": [{"id": w["id"], "type": w["type"], "via": w["via"], "restr": w["restr"],
                                      "lat": w["pos"][0] if w["pos"] else None,
                                      "lon": w["pos"][1] if w["pos"] else None,
@@ -161,6 +194,12 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        elif self.path.startswith("/api/procedures/"):  # arrivals + approaches (Little Navmap database)
+            try:
+                status, body = 200, json.dumps(fs_procedures.list_procedures(self.path.split("/")[-1].split("?")[0])).encode()
+            except Exception as e:
+                status, body = 404, json.dumps({"error": str(e)}).encode()
+            self._json(status, body)
         elif self.path.startswith("/api/runways/"):
             body = json.dumps(runways(self.path.split("/")[-1])).encode()
             self.send_response(200)
@@ -186,6 +225,49 @@ class Handler(SimpleHTTPRequestHandler):
             self.wfile.write(body)
         else:
             super().do_GET()
+
+    def _json(self, status, body):
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        """POST /api/load-arrival {dep, dest, star, transition, approach_id, appr_transition, preview}:
+        build dep -> arrival -> approach -> dest as a .PLN and load it into the sim (replaces the
+        active plan). With preview: true, only return the legs."""
+        if not self.path.startswith("/api/load-arrival"):
+            return self._json(404, b'{"error":"not found"}')
+        try:
+            req = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+            dest = (req.get("dest") or "").upper()
+            arr = fs_procedures.arrival_legs(dest, req.get("star") or None, req.get("transition") or None,
+                                             req.get("approach_id") or None, req.get("appr_transition") or None)
+            if not arr["legs"]:
+                raise ValueError("That choice has no waypoints")
+            legs = [{k: w[k] for k in ("id", "via", "lat", "lon", "alt")} for w in arr["legs"]]
+            # Same destination as the plan in the waypoint list: keep its departure and route, swap
+            # only the arrival + approach. Otherwise: departure -> new arrival -> destination.
+            with lock:
+                connected, base_file = state["connected"], (state.get("plan") or {}).get("file")
+            base = fs_procedures.enroute_from_pln(base_file) if base_file and os.path.exists(base_file) else None
+            if base and base["dest"] != dest:
+                base = None
+            kept = [x.split('id="', 1)[1].split('"', 1)[0] for x in base["xml"]] if base else []
+            if req.get("preview"):
+                return self._json(200, json.dumps({"legs": legs, "kept": kept}).encode())
+            dep = fs_procedures.airport_pos((base and base["dep"]) or req.get("dep") or "")
+            if not dep:
+                raise ValueError(f"Unknown departure airport {req.get('dep')!r}")
+            if not connected:
+                raise ValueError("Sim not connected")
+            path = fs_procedures.write_pln(fs_procedures.build_pln(
+                dep, [], arr, base and base["cruise"], enroute_xml=base and base["xml"]))
+            plan_requests.put(path)
+            self._json(200, json.dumps({"queued": True, "file": path, "legs": legs, "kept": kept}).encode())
+        except Exception as e:
+            self._json(400, json.dumps({"error": str(e)}).encode())
 
     def log_message(self, *a):
         pass

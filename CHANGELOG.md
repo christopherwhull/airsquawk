@@ -13,6 +13,13 @@ All notable changes to the Aircraft Dashboard project will be documented in this
   - wind barbs for the sim's wind and for real-world airport METARs from aviationweather.gov, with a plain-language METAR decode
   - base maps and FAA charts from the tile proxy, as on heatmap v2
   - a small Tkinter viewer for the flight plan (`tools/fs_flightplan.py`)
+  - FAA FDPS routes for selected AI aircraft that match real flights, with a decoded waypoint list and a copy button (also on the aircraft tracker)
+  - autopilot readout: AP/FD/YD/A/THR, active lateral and vertical modes, selected heading, altitude, vertical speed and speed
+  - last-5-minute graphs of speed, course, vertical speed and throttle, with autopilot targets as dashed lines
+  - the flight computer's plan, listed under the filed plan and drawn in dashed blue when they differ, built leg by leg from the GPS
+  - Load arrival: approach, STAR and transitions from the Little Navmap database (`tools/fs_procedures.py`), preview on the map, and load into the sim with `SimConnect_FlightPlanLoad`, keeping the filed route; the page reports whether the sim applied it
+- World navigation data fallback for FDPS routes from Little Navmap's MSFS database, including foreign SIDs and STARs (`lib/world-navdb.js`).
+- `npm run clean:logs` (`tools/clean-logs.js`): deletes old dated logs and trims growing logs and the simulator's event logs; dry run unless `--apply`.
 - Guide: FS Live Map section with screenshots.
 
 ## [4.0.0] - 2026-12-13

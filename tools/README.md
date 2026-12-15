@@ -6,10 +6,14 @@ This directory contains all the utility scripts and tools for the AirSquawk proj
 
 ### Microsoft Flight Simulator (FS Live Map)
 See [docs/FS_LIVE_MAP.md](../docs/FS_LIVE_MAP.md).
-- `fs_web.py` - Web server for the FS Live Map (http://localhost:8765): sim state, airports, runways, METARs, tile pass-through
+- `fs_web.py` - Web server for the FS Live Map (http://localhost:8765): sim state, airports, runways, METARs, procedures, Load arrival, FAA routes, tile pass-through
 - `fs_web/index.html` - The FS Live Map page
-- `fs_traffic.py` - SimConnect client (ctypes): all sim objects plus the user's GPS progress; run it alone for a console list
+- `fs_traffic.py` - SimConnect client (ctypes): all sim objects plus the user's GPS progress and autopilot, and flight plan loading; run it alone for a console list
+- `fs_procedures.py` - Arrivals and approaches from the Little Navmap database, and the `.PLN` builder for Load arrival
 - `fs_flightplan.py` - Reads the MSFS World Map flight plan (`CUSTOMFLIGHT.PLN`); also a small Tkinter viewer
+
+### Maintenance
+- `clean-logs.js` - `npm run clean:logs`: deletes dated logs older than `--days` (7), trims growing logs to `--max-mb` (5) and the simulator's `landings`/`incidents`/`events.ndjson` to what it reloads, removes stale `runtime/*.tmp` and old FDPS harness runs. Dry run unless `--apply`; never touches git-tracked files, the FDPS message log or `sim_state` backups
 
 ### Data Analysis & Processing
 - `aircraft-tracker.py` - Main aircraft tracking script
