@@ -94,6 +94,7 @@
     }
     .kpi .label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
     .kpi .val { font-size: 1.55rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .kpi .sub { font-size: 0.72rem; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .kpi.critical .val { color: var(--critical); }
     .kpi.high .val { color: var(--high); }
     .kpi.medium .val { color: var(--medium); }
@@ -186,6 +187,16 @@
     .route-new { color: #4ade80; }
 
     .side { display: flex; flex-direction: column; gap: 18px; }
+    .main-col { display: flex; flex-direction: column; gap: 18px; }
+    .rankings-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 18px;
+      align-items: stretch;
+    }
+    @media (max-width: 1150px) { .rankings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 650px) { .rankings-grid { grid-template-columns: 1fr; } }
+    .rankings-grid .sub-name { max-width: 220px; }
     table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
     th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--border); }
     th { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
@@ -196,12 +207,52 @@
       background: rgba(56, 189, 248, 0.15); color: var(--accent);
     }
     .pill.hot { background: rgba(239, 68, 68, 0.22); color: #fca5a5; }
+    .pill.cancel { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; }
     .empty { padding: 28px 16px; text-align: center; color: var(--muted); font-size: 0.88rem; }
     .table-scroll { max-height: 360px; overflow-y: auto; }
+    .table-scroll.compact { max-height: 320px; }
     .table-scroll thead th { position: sticky; top: 0; background: var(--panel); z-index: 1; }
     .alt-climb { color: #4ade80; font-weight: 600; }
     .alt-descent { color: #fbbf24; font-weight: 600; }
     .route-pair { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; color: #cbd5e1; }
+    .sub-name {
+      display: block;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      font-size: 0.72rem;
+      font-weight: 400;
+      color: var(--muted);
+      max-width: 185px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 1px;
+    }
+    .route-names {
+      display: block;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      font-size: 0.71rem;
+      font-weight: 400;
+      color: var(--muted);
+      max-width: 260px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-top: 1px;
+    }
+    .summary-sub { color: var(--muted); font-size: 0.8rem; }
+    .kind-badge {
+      display: inline-block;
+      font-size: 0.68rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--panel-2);
+      color: var(--muted);
+    }
+    .kind-badge.vor, .kind-badge.ndb { background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.3); }
+    .coords { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.76rem; color: var(--muted); font-variant-numeric: tabular-nums; }
   </style>
 </head>
 <body>
@@ -225,22 +276,50 @@
       <div class="kpi medium"><div class="label">Cancellations</div><div class="val" id="kCancel">0</div></div>
       <div class="kpi info"><div class="label">Alt Changes</div><div class="val" id="kAlt">0</div></div>
       <div class="kpi"><div class="label">Amended %</div><div class="val" id="kAmend">—</div></div>
+      <div class="kpi info" id="kTopFixCard"><div class="label">Top Fix</div><div class="val" id="kTopFix">—</div><div class="sub" id="kTopFixMeta">&nbsp;</div></div>
     </section>
 
     <section class="grid">
-      <div class="card">
-        <div class="card-head">
-          <div class="card-title">Live Anomaly &amp; Change Feed</div>
-          <div class="filters">
-            <button class="filter-btn active" data-type="all">All</button>
-            <button class="filter-btn" data-type="diversion">Diversions</button>
-            <button class="filter-btn" data-type="reroute">Reroutes</button>
-            <button class="filter-btn" data-type="cancellation">Cancelled</button>
-            <input type="search" id="searchBox" placeholder="Filter callsign / apt..." />
+      <div class="main-col">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Live Anomaly &amp; Change Feed</div>
+            <div class="filters">
+              <button class="filter-btn active" data-type="all">All</button>
+              <button class="filter-btn" data-type="diversion">Diversions</button>
+              <button class="filter-btn" data-type="reroute">Reroutes</button>
+              <button class="filter-btn" data-type="cancellation">Cancelled</button>
+              <input type="search" id="searchBox" placeholder="Filter callsign / apt..." />
+            </div>
+          </div>
+          <div class="feed" id="feed">
+            <div class="empty">Watching FAA FDPS snapshots (every ~15s) for live reroutes, diversions, cancellations, and emergency squawks...</div>
           </div>
         </div>
-        <div class="feed" id="feed">
-          <div class="empty">Watching FAA FDPS snapshots (every ~15s) for live reroutes, diversions, cancellations, and emergency squawks...</div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Most Common Flight Plan Fixes (Live)</div>
+            <span class="tag" id="routedInfo">0 routed plans</span>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th class="num">#</th>
+                  <th>Fix</th>
+                  <th>Type</th>
+                  <th>Primary Center</th>
+                  <th>Coords</th>
+                  <th class="num">Flights</th>
+                  <th class="num">Share</th>
+                </tr>
+              </thead>
+              <tbody id="topFixesTable">
+                <tr><td colspan="7" class="empty">Waiting for flight plan routes...</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 
@@ -277,15 +356,79 @@
 
         <div class="card">
           <div class="card-head">
-            <div class="card-title">Busiest Arrival Airports (Live)</div>
+            <div class="card-title">Cancellations by Airline</div>
+            <div class="filters">
+              <button class="canc-filter-btn active" data-mode="all">All</button>
+              <button class="canc-filter-btn" data-mode="cancelled">Cancel Only</button>
+            </div>
           </div>
-          <table>
-            <thead>
-              <tr><th>Airport</th><th class="num">Inbound</th><th>Top Operators</th><th class="num">Flights</th></tr>
-            </thead>
-            <tbody id="topArrivals"></tbody>
-          </table>
+          <div class="table-scroll compact">
+            <table>
+              <thead>
+                <tr>
+                  <th>Airline</th>
+                  <th class="num">Cancel</th>
+                  <th class="num">Drop</th>
+                  <th class="num" title="New cancellations/drops seen this session">Sess</th>
+                  <th class="num">Rate</th>
+                </tr>
+              </thead>
+              <tbody id="airlineCancellations">
+                <tr><td colspan="5" class="empty">Loading airline cancellations...</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
+      </div>
+    </section>
+
+    <section class="rankings-grid">
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">Busiest Departure Airports (Live)</div>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Airport</th><th class="num">Outbound</th></tr>
+          </thead>
+          <tbody id="topDepartures"></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">Busiest Arrival Airports (Live)</div>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Airport</th><th class="num">Inbound</th></tr>
+          </thead>
+          <tbody id="topArrivals"></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">Top Operators (Live)</div>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Operator</th><th class="num">Flights</th></tr>
+          </thead>
+          <tbody id="topOperators"></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">Busiest Centers (Live)</div>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Center</th><th class="num">Flights</th></tr>
+          </thead>
+          <tbody id="topCentres"></tbody>
+        </table>
       </div>
     </section>
 
@@ -327,6 +470,7 @@
     let searchTerm = "";
     let altDirFilter = "all";
     let altSearchTerm = "";
+    let cancAirlineMode = "all";
     let lastData = null;
 
     const $ = (id) => document.getElementById(id);
@@ -365,6 +509,17 @@
       if (lastData) renderAltitudeTable(lastData.altitudeEvents || []);
     });
 
+    document.querySelectorAll(".canc-filter-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".canc-filter-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        cancAirlineMode = btn.dataset.mode;
+        if (lastData && lastData.stats) {
+          renderAirlineCancellations(lastData.stats.cancellationsByAirline || []);
+        }
+      });
+    });
+
     function esc(s) {
       return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     }
@@ -393,7 +548,7 @@
         if (ev.type === "altitude") return false;
         if (activeFilter !== "all" && ev.type !== activeFilter) return false;
         if (searchTerm) {
-          const hay = `${ev.callsign} ${ev.dep} ${ev.arr} ${ev.centre} ${ev.operator} ${ev.summary}`.toUpperCase();
+          const hay = `${ev.callsign} ${ev.dep} ${ev.depName || ""} ${ev.arr} ${ev.arrName || ""} ${ev.centre} ${ev.centreName || ""} ${ev.operator} ${ev.summary}`.toUpperCase();
           if (!hay.includes(searchTerm)) return false;
         }
         return true;
@@ -409,16 +564,25 @@
         if (ev.type === "reroute" && ev.detail) {
           extra = `<div class="route-diff"><div class="route-old">- ${esc(ev.detail.oldRoute)}</div><div class="route-new">+ ${esc(ev.detail.newRoute)}</div></div>`;
         }
+        const centreLabel = ev.centre
+          ? `${ev.centre}${ev.centreName ? ` · ${ev.centreName}` : ""}`
+          : "";
+        let summaryNames = "";
+        if (ev.type === "diversion" && ev.detail && (ev.detail.oldArrName || ev.detail.newArrName)) {
+          summaryNames = `${ev.detail.oldArrName || ev.detail.oldArr || "?"} → ${ev.detail.newArrName || ev.detail.newArr || "?"}`;
+        } else if (ev.depName || ev.arrName) {
+          summaryNames = `${ev.depName || ev.dep || "?"} → ${ev.arrName || ev.arr || "?"}`;
+        }
         return `
           <div class="ev">
             <div class="ev-top">
               <span class="badge ${esc(ev.type)}">${esc(ev.type)}</span>
               <a class="callsign" href="${flightplanUrl(ev)}" target="_blank" rel="noopener" title="Open flight plan in AirSquawk">${esc(ev.callsign)}</a>
               ${ev.detail && ev.detail.acType ? `<span class="tag">${esc(ev.detail.acType)}</span>` : ""}
-              ${ev.centre ? `<span class="tag">${esc(ev.centre)}</span>` : ""}
+              ${centreLabel ? `<span class="tag" title="${esc(ev.centreName || ev.centre)}">${esc(centreLabel)}</span>` : ""}
               <span class="ev-time">${fmtTime(ev.time)}</span>
             </div>
-            <div class="ev-summary">${esc(ev.summary)}</div>
+            <div class="ev-summary">${esc(ev.summary)}${summaryNames ? ` <span class="summary-sub">· ${esc(summaryNames)}</span>` : ""}</div>
             ${extra}
           </div>`;
       }).join("");
@@ -431,7 +595,7 @@
       }
       $(elId).innerHTML = rows.map((r) => `
         <tr>
-          <td class="code">${esc(r.code)}</td>
+          <td class="code" title="${esc(r.fullName || r.name || r.code)}">${esc(r.code)}${r.name ? `<span class="sub-name">${esc(r.name)}</span>` : ""}</td>
           <td class="num">${r.recent5m}</td>
           <td class="num">${r.reroutes}</td>
           <td class="num">${r[col4Key]}</td>
@@ -439,20 +603,74 @@
         </tr>`).join("");
     }
 
-    function renderTopArrivals(arrs, ops) {
-      const n = Math.max((arrs || []).length, (ops || []).length, 1);
-      const rows = [];
-      for (let i = 0; i < Math.min(n, 8); i++) {
-        const a = (arrs || [])[i];
-        const o = (ops || [])[i];
-        rows.push(`<tr>
-          <td class="code">${a ? esc(a.code) : ""}</td>
-          <td class="num">${a ? a.count : ""}</td>
-          <td class="code">${o ? esc(o.code) : ""}</td>
-          <td class="num">${o ? o.count : ""}</td>
-        </tr>`);
+    function renderRankingList(elId, rows, emptyMsg) {
+      const list = (rows || []).slice(0, 10);
+      if (!list.length) {
+        $(elId).innerHTML = `<tr><td colspan="2" class="empty">${esc(emptyMsg)}</td></tr>`;
+        return;
       }
-      $("topArrivals").innerHTML = rows.join("");
+      $(elId).innerHTML = list.map((r) => `
+        <tr>
+          <td class="code" title="${esc(r.fullName || r.name || r.code)}">${esc(r.code)}${r.name ? `<span class="sub-name">${esc(r.name)}</span>` : ""}</td>
+          <td class="num">${r.count}</td>
+        </tr>`).join("");
+    }
+
+    function renderAirlineCancellations(rows) {
+      let list = (rows || []).slice();
+      if (cancAirlineMode === "cancelled") {
+        list = list.filter((r) => r.cancelled > 0 || r.sessionCancelled > 0);
+        list.sort((a, b) => (b.cancelled - a.cancelled) || (b.sessionCancelled - a.sessionCancelled) || (b.combined - a.combined));
+      } else {
+        list.sort((a, b) => (b.combined - a.combined) || (b.cancelled - a.cancelled) || (b.sessionTotal - a.sessionTotal));
+      }
+      if (!list.length) {
+        $("airlineCancellations").innerHTML = `<tr><td colspan="5" class="empty">No airline cancellations reported yet.</td></tr>`;
+        return;
+      }
+      $("airlineCancellations").innerHTML = list.map((r) => {
+        const sessVal = cancAirlineMode === "cancelled" ? r.sessionCancelled : r.sessionTotal;
+        const rateHtml = r.totalFlights > 0
+          ? `<span class="pill ${r.cancelRatePct >= 15 && r.combined >= 3 ? "hot" : "cancel"}">${r.cancelRatePct}%</span>`
+          : "—";
+        const tip = `${r.name || r.code} — ${r.cancelled} cancelled, ${r.dropped} dropped of ${r.totalFlights} tracked (${r.sessionTotal} new this session)`;
+        return `
+          <tr>
+            <td class="code" title="${esc(tip)}">${esc(r.code)}${r.name ? `<span class="sub-name">${esc(r.name)}</span>` : ""}</td>
+            <td class="num">${r.cancelled}</td>
+            <td class="num">${r.dropped}</td>
+            <td class="num">${sessVal}</td>
+            <td class="num">${rateHtml}</td>
+          </tr>`;
+      }).join("");
+    }
+
+    function fmtCoords(lat, lon) {
+      if (typeof lat !== "number" || typeof lon !== "number") return "—";
+      const ns = lat >= 0 ? "N" : "S";
+      const ew = lon >= 0 ? "E" : "W";
+      return `${Math.abs(lat).toFixed(2)}°${ns}, ${Math.abs(lon).toFixed(2)}°${ew}`;
+    }
+
+    function renderTopFixes(fixes, routedFlights) {
+      $("routedInfo").textContent = `${routedFlights || 0} routed plans`;
+      if (!fixes || !fixes.length) {
+        $("topFixesTable").innerHTML = `<tr><td colspan="7" class="empty">No flight plan fixes found yet.</td></tr>`;
+        return;
+      }
+      $("topFixesTable").innerHTML = fixes.map((f, idx) => {
+        const kindCls = (f.kind || "").toLowerCase();
+        return `
+          <tr>
+            <td class="num">${idx + 1}</td>
+            <td class="code">${esc(f.code)}</td>
+            <td><span class="kind-badge ${esc(kindCls)}">${esc(f.kind || "Fix")}</span></td>
+            <td title="${esc(f.centreName || f.centre || "")}">${f.centre ? `<span class="tag">${esc(f.centre)}</span>${f.centreName ? `<span class="sub-name">${esc(f.centreName)}</span>` : ""}` : "—"}</td>
+            <td class="coords">${fmtCoords(f.lat, f.lon)}</td>
+            <td class="num">${f.count}</td>
+            <td class="num">${f.pct}%</td>
+          </tr>`;
+      }).join("");
     }
 
     function renderAltitudeTable(events) {
@@ -464,7 +682,7 @@
         if (altDirFilter === "climb" && !(typeof newAlt === "number" && typeof oldAlt === "number" && newAlt > oldAlt)) return false;
         if (altDirFilter === "descent" && !(typeof newAlt === "number" && typeof oldAlt === "number" && newAlt < oldAlt)) return false;
         if (altSearchTerm) {
-          const hay = `${ev.callsign} ${ev.dep} ${ev.arr} ${ev.centre} ${ev.operator} ${d.acType || ""} ${ev.summary}`.toUpperCase();
+          const hay = `${ev.callsign} ${ev.dep} ${ev.depName || ""} ${ev.arr} ${ev.arrName || ""} ${ev.centre} ${ev.centreName || ""} ${ev.operator} ${d.acType || ""} ${ev.summary}`.toUpperCase();
           if (!hay.includes(altSearchTerm)) return false;
         }
         return true;
@@ -488,13 +706,16 @@
         const arrow = delta === null ? "" : (delta > 0 ? "↑ +" : "↓ ");
         const deltaText = delta === null ? "—" : `${arrow}${Math.round(delta).toLocaleString()} ft`;
         const routePair = `${ev.dep || "?"} → ${ev.arr || "?"}`;
+        const routeNames = (ev.depName || ev.arrName)
+          ? `${ev.depName || ev.dep || "?"} → ${ev.arrName || ev.arr || "?"}`
+          : "";
         return `
           <tr>
             <td>${fmtTime(ev.time)}</td>
             <td><a class="callsign" href="${flightplanUrl(ev)}" target="_blank" rel="noopener" title="Open flight plan in AirSquawk">${esc(ev.callsign)}</a></td>
             <td>${d.acType ? `<span class="tag">${esc(d.acType)}</span>` : "—"}</td>
-            <td class="route-pair">${esc(routePair)}</td>
-            <td>${ev.centre ? `<span class="tag">${esc(ev.centre)}</span>` : "—"}</td>
+            <td class="route-pair" title="${esc(routeNames || routePair)}">${esc(routePair)}${routeNames ? `<span class="route-names">${esc(routeNames)}</span>` : ""}</td>
+            <td title="${esc(ev.centreName || ev.centre || "")}">${ev.centre ? `<span class="tag">${esc(ev.centre)}</span>${ev.centreName ? `<span class="sub-name">${esc(ev.centreName)}</span>` : ""}` : "—"}</td>
             <td class="num">${fmtFl(d.oldAlt)}</td>
             <td class="num">${fmtFl(d.newAlt)}</td>
             <td class="num ${cls}">${deltaText}</td>
@@ -518,13 +739,28 @@
         $("kCancel").textContent = tot.cancellation || 0;
         $("kAlt").textContent = tot.altitude || 0;
         $("kAmend").textContent = `${st.amendmentRatePct || 0}%`;
+        const tf = st.mostCommonFix;
+        if (tf) {
+          $("kTopFix").textContent = tf.code;
+          $("kTopFixMeta").textContent = `${tf.count} flights · ${tf.kind || "Fix"}`;
+          $("kTopFixCard").title = `${tf.code} (${tf.kind || "Fix"}) — ${tf.count} flights (${tf.pct}%)${tf.centreName ? ` · ${tf.centre} (${tf.centreName})` : (tf.centre ? ` · ${tf.centre}` : "")}`;
+        } else {
+          $("kTopFix").textContent = "—";
+          $("kTopFixMeta").textContent = "\u00a0";
+          $("kTopFixCard").title = "";
+        }
         $("snapshotInfo").textContent = `Snapshot #${data.snapshotCount} · ${fmtTime(data.generatedAt)}`;
 
         renderFeed(data.events);
+        renderTopFixes(st.topFixes || [], st.routedFlights || 0);
         renderAltitudeTable(data.altitudeEvents || []);
         renderSurges("airportSurges", data.airportSurges, "cancellations");
         renderSurges("centreSurges", data.centreSurges, "filings");
-        renderTopArrivals(st.topArrivals, st.topOperators);
+        renderAirlineCancellations(st.cancellationsByAirline || []);
+        renderRankingList("topDepartures", st.topDepartures, "No departures yet.");
+        renderRankingList("topArrivals", st.topArrivals, "No arrivals yet.");
+        renderRankingList("topOperators", st.topOperators, "No operators yet.");
+        renderRankingList("topCentres", st.topCentres, "No centers yet.");
       } catch (err) {
         $("snapshotInfo").textContent = "Disconnected — retrying...";
       }

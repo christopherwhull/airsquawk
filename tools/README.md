@@ -14,8 +14,8 @@ See [docs/FS_LIVE_MAP.md](../docs/FS_LIVE_MAP.md).
 
 ### FAA FDPS Live Surge & Anomaly Radar
 See [docs/FDPS_TRENDS.md](../docs/FDPS_TRENDS.md).
-- `fdps_trends.py` - Standalone HTTP server (`http://localhost:8766`, `npm run fdps:trends`) that polls `runtime/fdps-flightplans.json`, diffs GUFIs across snapshots, serves `/api/trends` (`events` and separate `altitudeEvents`), and tracks 5-minute airport/ARTCC surges
-- `fdps_trends/index.html` - Live dashboard UI with KPI bar, anomaly feed, dedicated Altitude Changes (`≥ 4,000 ft`) table, and surge tables
+- `fdps_trends.py` - Standalone HTTP server (`http://localhost:8766`, `npm run fdps:trends`) that polls `runtime/fdps-flightplans.json`, enriches airport/ARTCC/airline names (`world-airports.csv`, `airport-names.json`, `airline_database.json`) and fixes (`runtime/nas-navdb.json`), diffs GUFIs across snapshots, serves `/api/trends` (`events`, separate `altitudeEvents`, `topFixes`, `cancellationsByAirline`), and tracks 5-minute airport/ARTCC surges
+- `fdps_trends/index.html` - Live dashboard UI with 8-KPI bar (including **Top Fix**), anomaly feed, **Most Common Flight Plan Fixes**, **Cancellations by Airline**, aligned single-column Departure/Arrival/Operator/Center rankings, surge tables, and dedicated **Altitude Changes (`≥ 4,000 ft`)** table
 
 ### Maintenance
 - `clean-logs.js` - `npm run clean:logs`: deletes dated logs older than `--days` (7), trims growing logs to `--max-mb` (5) and the simulator's `landings`/`incidents`/`events.ndjson` to what it reloads, removes stale `runtime/*.tmp` and old FDPS harness runs. Dry run unless `--apply`; never touches git-tracked files, the FDPS message log or `sim_state` backups

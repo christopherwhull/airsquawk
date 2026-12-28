@@ -109,7 +109,7 @@
   <p>A live aircraft dashboard for PiAware/ADS-B, adsb.lol or FAA SWIM FDPS data, with a built-in air traffic simulator:
      arrivals, departures, holding, go-arounds, international routes on the North Atlantic Tracks, and diverts. This guide
      walks through every page with screenshots.</p>
-  <div class="warn">⚠ The Live data, Dashboard and Heatmap screenshots show <b>live FAA FDPS traffic</b>. The tracker,
+  <div class="warn">⚠ The Live data, Dashboard, Heatmap and FDPS Trends screenshots show <b>live FAA FDPS traffic</b>. The tracker,
      arrival sequence, insert, divert and flight plan screenshots show <b>simulated data</b>: positions, flights and
      operational state are computer-generated, although the simulator may reuse real aircraft identifiers from its
      reference database. With a live source the pages hide their SIMULATED DATA banner.</div>
@@ -123,7 +123,7 @@
   <a class="card" href="#divert"><b>Divert</b><span>Send a flight to another airport by route, STAR entry and runway.</span></a>
   <a class="card" href="#international"><b>International</b><span>Seven overseas airports, North Atlantic Tracks and US airways.</span></a>
   <a class="card" href="#fs"><b>FS Live Map</b><span>MSFS 2020: your flight plan, all sim traffic, ILS runways and wind barbs.</span></a>
-  <a class="card" href="#fdps-trends"><b>FDPS Surge &amp; Anomaly Radar</b><span>Live FAA FDPS diversions, reroutes, cancellations, separate altitude table and airport/ARTCC surges.</span></a>
+  <a class="card" href="#fdps-trends"><b>FDPS Surge &amp; Anomaly Radar</b><span>Enriched FAA FDPS anomalies, top fixes, airline cancellations, aligned rankings and altitude table.</span></a>
   <a class="card" href="#api"><b>API</b><span>Self-documenting REST API: <code>/api</code> and OpenAPI.</span></a>
 </div>
 
@@ -422,31 +422,49 @@ python tools/fs_web.py         # then open http://localhost:8765</code></pre>
 <h3>FDPS Live Surge &amp; Anomaly Radar</h3>
 <p class="lead">A standalone local dashboard that watches <code>runtime/fdps-flightplans.json</code> (written roughly
   every 15 seconds by <code>tools/fdps-relay.js</code>), diffs every flight plan's GUFI across snapshots, and surfaces
-  live NAS anomalies, altitude reassignments and airport/ARTCC activity surges. High-volume altitude changes live in
-  their own table and ring buffer so they cannot crowd out diversions, reroutes, cancellations or emergency squawks.</p>
+  live NAS anomalies, altitude reassignments, most common flight plan fixes, airline cancellations, aligned
+  departure/arrival/operator/center rankings, and airport/ARTCC activity surges — all enriched with full airport,
+  ARTCC/facility, and airline names. High-volume altitude changes live in their own table and ring buffer so they
+  cannot crowd out diversions, reroutes, cancellations or emergency squawks.</p>
 <pre><code>npm run fdps:trends            # or: python -X utf8 tools/fdps_trends.py
 # then open http://localhost:8766</code></pre>
 <figure><a href="img/fdps-trends.png"><img src="img/fdps-trends.png" alt="FDPS Live Surge and Anomaly Radar overview" loading="lazy"></a>
-  <figcaption>FDPS Live Surge &amp; Anomaly Radar on live FAA FDPS data: KPI bar (active flights, tracked GUFIs,
-    diversions, reroutes, cancellations, altitude changes and amended %), the <b>Live Anomaly &amp; Change Feed</b>
-    with inline old/new route diffs (showing SID/STAR and en-route amendments as they happen), <b>Airport Surges</b>
-    and <b>ARTCC Activity Surges</b> comparing the last 5 minutes against a 30-minute rolling baseline.</figcaption></figure>
+  <figcaption>FDPS Live Surge &amp; Anomaly Radar on live FAA FDPS data: 8-KPI bar (including <b>Top Fix: JHW, 42 flights &middot; VOR</b>),
+    the <b>Live Anomaly &amp; Change Feed</b> with enriched center and airport names plus inline route diffs, and
+    5-minute <b>Airport Surges</b> vs. a 30-minute rolling baseline.</figcaption></figure>
+<figure><a href="img/fdps-trends-fixes-cancellations.png"><img src="img/fdps-trends-fixes-cancellations.png" alt="Most Common Flight Plan Fixes, ARTCC Activity Surges, and Cancellations by Airline" loading="lazy"></a>
+  <figcaption><b>Most Common Flight Plan Fixes (Live)</b> across 1,675 routed plans (classified via
+    <code>runtime/nas-navdb.json</code> with type badges, coordinates, share % and primary center), enriched
+    <b>ARTCC Activity Surges</b>, and <b>Cancellations by Airline</b> (with <b>All / Cancel Only</b> filter,
+    cancel/drop counts, session transitions, airline names and rates).</figcaption></figure>
+<figure><a href="img/fdps-trends-rankings.png"><img src="img/fdps-trends-rankings.png" alt="Aligned single-column Departure, Arrival, Operator, and Center rankings" loading="lazy"></a>
+  <figcaption>Aligned single-column rankings row: <b>Busiest Departure Airports</b>, <b>Busiest Arrival Airports</b>,
+    <b>Top Operators</b>, and <b>Busiest Centers</b> (top 10 each with enriched names and full hover tooltips).</figcaption></figure>
 <figure><a href="img/fdps-trends-altitude.png"><img src="img/fdps-trends-altitude.png" alt="Dedicated Altitude Changes table on FDPS Trends" loading="lazy"></a>
   <figcaption>The separate <b>Altitude Changes (&ge; 4,000 ft)</b> table keeps frequent climb and descent reassignments
-    out of the anomaly feed, with <b>All / Climb &uarr; / Descent &darr;</b> filters, search, flight-level transitions
-    (<code>FLxxx</code>) and color-coded signed deltas.</figcaption></figure>
+    out of the anomaly feed, with enriched airport route names, center names, <b>All / Climb &uarr; / Descent &darr;</b>
+    filters, search, flight-level transitions (<code>FLxxx</code>) and color-coded signed deltas.</figcaption></figure>
 <table>
   <tr><th>Panel / API</th><th>Details</th></tr>
   <tr><td>Live Anomaly Feed</td><td>Diversions (arrival airport changed), reroutes (with route diff), cancellations/drops
-    and emergency squawks (<code>7500</code> / <code>7600</code> / <code>7700</code>). Filterable by type and search;
-    callsigns link to Flight Plan Lookup on port 3002.</td></tr>
+    and emergency squawks (<code>7500</code> / <code>7600</code> / <code>7700</code>), enriched with airport and
+    ARTCC names. Filterable by type and search; callsigns link to Flight Plan Lookup on port 3002.</td></tr>
+  <tr><td>Most Common Fixes</td><td>Top 15 named fixes/VORs/NDBs/waypoints from active/proposed routes via
+    <code>runtime/nas-navdb.json</code>, with type badges, coordinates, share % and primary center.</td></tr>
+  <tr><td>Cancellations by Airline</td><td>Per-airline <code>CANCELLED</code> / <code>DROPPED</code> counts, session
+    transitions, cancel+drop rate % and enriched airline names from <code>airline_database.json</code>, with
+    <b>All / Cancel Only</b> toggle.</td></tr>
+  <tr><td>Aligned Rankings Row</td><td>Equal-width single-column cards for <b>Busiest Departure Airports</b>,
+    <b>Busiest Arrival Airports</b>, <b>Top Operators</b> and <b>Busiest Centers</b>.</td></tr>
   <tr><td>Altitude Changes table</td><td>Dedicated scrollable table for &ge; 4,000 ft assigned-altitude changes with
-    climb/descent filters, search and live count badge.</td></tr>
-  <tr><td>Airport &amp; ARTCC Surges</td><td>Ranks airports and centers by 5-minute activity vs. a 30-minute baseline;
-    ratios &ge; 2.0&times; are highlighted.</td></tr>
-  <tr><td><code>GET /api/trends</code></td><td>Served on port 8766 with <code>totals</code>, <code>stats</code>,
-    <code>airportSurges</code>, <code>centreSurges</code>, anomaly <code>events</code>, separate
-    <code>altitudeEvents</code> and rolling <code>timeline</code>.</td></tr>
+    enriched route/center names, climb/descent filters, search and live count badge.</td></tr>
+  <tr><td>Airport &amp; ARTCC Surges</td><td>Ranks airports and centers (with enriched names) by 5-minute activity vs.
+    a 30-minute baseline; ratios &ge; 2.0&times; are highlighted.</td></tr>
+  <tr><td><code>GET /api/trends</code></td><td>Served on port 8766 with enriched <code>events</code>, separate
+    <code>altitudeEvents</code>, <code>airportSurges</code>, <code>centreSurges</code>, <code>totals</code>,
+    <code>stats.topFixes</code>, <code>stats.mostCommonFix</code>, <code>stats.cancellationsByAirline</code>,
+    <code>stats.topDepartures</code>, <code>stats.topArrivals</code>, <code>stats.topOperators</code>,
+    <code>stats.topCentres</code> and rolling <code>timeline</code>.</td></tr>
 </table>
 <p>Full details: <a href="https://github.com/christopherwhull/airsquawk/blob/main/docs/FDPS_TRENDS.md">FDPS_TRENDS.md</a>.</p>
 
