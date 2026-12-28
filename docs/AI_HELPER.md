@@ -46,6 +46,20 @@ npm start
 # Run all JS tests
 npm test
 
+# Switch data source (piaware | adsblol | fdps)
+npm run configure:data-source -- fdps --lat 41.6106 --lon -86.7225 --radius-nm 0
+
+# Start full stack in FAA FDPS mode (no simulator)
+python -X utf8 tools/start-all.py --no-sim --no-browser
+
+# Standalone FAA FDPS relay & CIFP navdb builder
+npm run fdps:relay
+npm run navdb:build
+
+# Standalone companion dashboards
+npm run fdps:trends          # FDPS Live Surge & Anomaly Radar (http://localhost:8766)
+python tools/fs_web.py       # MSFS 2020 FS Live Map (http://localhost:8765)
+
 # Run Python test suite (integration & S3 diagnostics)
 python tools/test_all.py
 
@@ -109,9 +123,11 @@ Example:
 - If blocked by environment/permissions, it will propose safe alternatives.
 
 ## Contact Points
-- Main docs: `README.md`, `CONFIGURATION.md`, `LINUX_SETUP.md`, `MINIO_SETUP.md`
+- Main docs: `README.md`, `CONFIGURATION.md`, `LINUX_SETUP.md`, `MINIO_SETUP.md`, `API_DOCUMENTATION.md`, `CHANGELOG.md`
+- AI manifests: `project.json`, `api-hints.json`
+- Companion docs & Pages guide: `docs/FDPS_TRENDS.md`, `docs/FS_LIVE_MAP.md`, `docs/SIM_ATC.md`, `docs/SIM_VS_NAS.md`, `docs/guide/index.html` (+ `docs/guide/img/`)
 - Tests: `__tests__/`, `tools/test_all.py`, `tools/test_s3_structure.py`
-- Server: `server.js`, `lib/api-routes.js`, `config.json`
+- Server & tools: `server.js`, `lib/api-routes.js`, `lib/api-v2.js`, `config.json`, `tools/fdps-relay.js`, `tools/fdps_trends.py`, `tools/fdps_trends/index.html`, `tools/fs_web.py`
 - S3: Buckets `aircraft-data` (read) and `aircraft-data-new` (write)
 
 ## Logo Paths
@@ -124,6 +140,12 @@ Example:
 ## API Endpoints (Quick Reference)
 Below are commonly-used server API endpoints you may ask the AI to change or use in tests. Include the HTTP method, required query parameters, and a short description when asking the AI to modify or consume them.
 
+- `GET /api` and `GET /api/openapi.json`: self-documenting route index generated from inline `lib/route-docs.js` descriptions (enforced by `__tests__/route-docs.test.js`).
+- `GET /api/data-source`: `{ provider, simulated }` (hides the SIMULATED DATA banner on live sources such as `fdps` and `adsblol`).
+- FAA FDPS endpoints on `:3002`: `GET /api/fdps/status`, `GET /api/fdps/flights/:identifier`, `GET /api/fdps/flightplans`, `GET /api/fdps/positions`, `GET /api/fdps/track/:identifier`, `GET /api/fdps/messages`.
+- Standalone companion services:
+  - `GET http://localhost:8766/api/trends` (`tools/fdps_trends.py`, `npm run fdps:trends`): enriched anomaly `events`, separate `altitudeEvents` (≥ 4,000 ft), `airportSurges`, `centreSurges`, `totals`, `stats.mostCommonFix`, `stats.topFixes`, `stats.cancellationsByAirline`, `stats.topDepartures`, `stats.topArrivals`, `stats.topOperators`, `stats.topCentres`, and `timeline`.
+  - `GET http://localhost:8765/api/state` (`tools/fs_web.py`): live MSFS 2020 SimConnect traffic, GPS progress, autopilot, and METAR/procedure endpoints.
 - `GET /api/heatmap-data?hours=<n>`: returns 1nm grid heatmap cells for the past `<n>` hours. Response: `{ grid: [ { lat_min, lat_max, lon_min, lon_max, count }, ... ] }`.
 - `GET /api/positions?hours=<n>`: returns recent positions. Optional `hours` limits lookback. `?live=1&recentSec=120&trail=3` returns only aircraft seen recently, each with its last few points (used by the v1 heatmap's live markers).
 - API v2 (`lib/api-v2.js`, version 2.0.0, `X-API-Version` header): `GET /api/v2`, `GET /api/v2/live`, `GET /api/v2/heatmap?hours=<n>` (flat `cells` array), `GET /api/v2/track/:hex?minutes=<n>` (flat `points` array), plus the socket.io namespace `/v2`. That namespace sends `snapshot` on connect and per-field `delta` frames each tick, and the client can send `resync`. See `wiki/API.md`. Used by `/heatmap-v2`.
@@ -139,3 +161,11 @@ Below are commonly-used server API endpoints you may ask the AI to change or use
 - `POST /api/restart`: CI/ops restart endpoint (requires `RESTART_API_TOKEN` configured).
 
 When requesting AI edits that touch API behavior, include the endpoint, expected request shape, expected response (example), and any performance constraints (e.g. avoid scanning all S3 files for high-frequency UI calls).
+
+## Workspace Rules & Conventions
+- Keep `project.json` and `api-hints.json` aligned whenever services, ports, data sources, or endpoints change.
+- `.gitignore` ignores `*.py` and `*.json` by default — add an explicit `!path` allowlist entry for any new tracked Python or JSON file.
+- Keep `README.md`, `CHANGELOG.md`, `API_DOCUMENTATION.md`, `tools/README.md`, `docs/*.md`, `wiki/*.md`, and the GitHub Pages `.io` guide (`docs/guide/index.html` + `docs/guide/img/`) in sync when shipping features or new services.
+- Never commit `.env`, credentials, `runtime/`, CIFP zips, `runtime/nas-navdb.json`, `tools/*.ndjson`, `tools/sim_state.json*`, or test screenshots.
+- Do not run `npm run fdps:harness` while `tools/fdps-relay.js` is running — both share one Solace queue.
+- Use the workspace `logger` skill to append an entry (`date` `YYYY-MM-DD`, `time` `HH:MM:SS`, `action`, `detail`) to `logger.json` after meaningful work, releases, or `project.json` updates.
