@@ -93,7 +93,7 @@
       "Keep CHANGELOG.md, README.md version history and package.json version in step when releasing; releases get an annotated tag vX.Y.Z and a GitHub release.",
       "Give every new route an inline description object (lib/route-docs.js); GET /api and /api/openapi.json are generated from them, and __tests__/route-docs.test.js enforces it.",
       "Update API_DOCUMENTATION.md and docs/SIM_ATC.md when API or simulator behaviour changes.",
-      "Use the workspace logger skill to append an entry (date, action, detail) to logger.json after meaningful work, releases, or project.json updates."
+      "Use the workspace logger skill to append an entry (date YYYY-MM-DD, time HH:MM:SS, action, detail) to logger.json after meaningful work, releases, or project.json updates."
     ],
     "gotchas": [
       "The simulator's 'time' name is a sim clock object; use _real_time for wall-clock timing (state saves, tick measurement).",
