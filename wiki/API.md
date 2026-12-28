@@ -154,6 +154,17 @@ Example:
 curl -i "http://localhost:3002/api/v2/heatmap?hours=4" | head -n 12
 ```
 
+## FDPS Live Surge & Anomaly Radar (port 8766)
+
+Standalone Python service (`tools/fdps_trends.py`, `npm run fdps:trends`, port configurable via `FDPS_TRENDS_PORT`, default `8766`). Diffs `runtime/fdps-flightplans.json` across snapshots and enriches airport, ARTCC/center, airline, and fix metadata from local reference files when present. See [FDPS_Trends.md](FDPS_Trends.md).
+
+- `GET http://localhost:8766/api/trends` (`Cache-Control: no-store`)
+  - Returns: `airsquawkUrl`, `startedAt`, `generatedAt`, `snapshotCount`, `totals`, `stats` (`total`, `statuses`, `amendmentRatePct`, `routedFlights`, `mostCommonFix`, `topFixes`, `cancellationsByAirline`, `topDepartures`, `topArrivals`, `topOperators`, `topCentres`), `airportSurges`, `centreSurges`, `events` (latest 150 non-altitude anomalies with enriched names), `altitudeEvents` (latest 150 altitude changes ≥ 4,000 ft with `deltaAlt`), and `timeline` (last 60 snapshots).
+
+```bash
+curl "http://localhost:8766/api/trends" | jq '{snapshotCount, totals, mostCommonFix: .stats.mostCommonFix, topCanc: .stats.cancellationsByAirline[:3]}'
+```
+
 ## Notes for developers
 
 - Prefer the batch endpoints (`/api/flights/batch`, `/api/aircraft/batch`) for UI enrichment to avoid S3 scans or per-marker requests.

@@ -853,6 +853,51 @@ Relay status from `runtime/fdps-status.json`: `connected`, `queue`, `received`, 
 The most recent raw FDPS messages (`limit` 1-500, default 20), newest first, from
 `runtime/fdps-messages.ndjson`. The relay rotates that file at `FDPS_MESSAGE_LOG_MB` (default 20).
 
+### GET `/api/trends` (FDPS Live Surge & Anomaly Radar, port 8766)
+Served by the standalone Python service `tools/fdps_trends.py` (`npm run fdps:trends`; port configurable
+via `FDPS_TRENDS_PORT`, default `8766`; responses carry `Cache-Control: no-store`). Polls
+`runtime/fdps-flightplans.json` every 3 seconds, diffs every GUFI across snapshots, and enriches codes
+from `tools/world-airports.csv`, `tools/airport-names.json`, `airline_database.json`, and
+`runtime/nas-navdb.json` when present. Full guide: [docs/FDPS_TRENDS.md](docs/FDPS_TRENDS.md).
+
+**Example response (abbreviated):**
+```json
+{
+  "airsquawkUrl": "http://localhost:3002",
+  "startedAt": "2026-12-28T08:54:35Z",
+  "generatedAt": "2026-12-28T09:03:29.120Z",
+  "snapshotCount": 36,
+  "totals": { "altitude": 171, "cancellation": 57, "reroute": 155, "diversion": 4 },
+  "stats": {
+    "total": 2198,
+    "statuses": { "ACTIVE": 849, "PROPOSED": 754, "COMPLETED": 253, "DROPPED": 164, "CANCELLED": 39 },
+    "amendmentRatePct": 62.8,
+    "routedFlights": 1675,
+    "mostCommonFix": { "code": "JHW", "count": 42, "pct": 2.5, "kind": "VOR", "lat": 42.19, "lon": -79.12, "centre": "ZOB", "centreName": "Cleveland Center" },
+    "topFixes": [ { "code": "JHW", "count": 42, "pct": 2.5, "kind": "VOR", "lat": 42.19, "lon": -79.12, "centre": "ZOB", "centreName": "Cleveland Center" } ],
+    "cancellationsByAirline": [ { "code": "UAL", "name": "United Airlines", "cancelled": 3, "dropped": 15, "combined": 18, "sessionCancelled": 0, "sessionDropped": 4, "sessionTotal": 4, "totalFlights": 217, "cancelRatePct": 8.3 } ],
+    "topDepartures": [ { "code": "KLAX", "name": "Los Angeles Intl", "fullName": "Los Angeles International Airport — Los Angeles, US-CA", "count": 114 } ],
+    "topArrivals": [ { "code": "KLAX", "name": "Los Angeles Intl", "fullName": "Los Angeles International Airport — Los Angeles, US-CA", "count": 89 } ],
+    "topOperators": [ { "code": "SWA", "name": "Southwest Airlines", "count": 206 } ],
+    "topCentres": [ { "code": "ZMA", "name": "Miami Center", "count": 309 } ]
+  },
+  "airportSurges": [ { "code": "KLAX", "name": "Los Angeles Intl", "fullName": "Los Angeles International Airport — Los Angeles, US-CA", "recent5m": 28, "total30m": 40, "ratio": 4.2, "reroutes": 14, "diversions": 0, "cancellations": 5, "filings": 9, "score": 74.4 } ],
+  "centreSurges": [ { "code": "ZAB", "name": "Albuquerque Center", "recent5m": 27, "total30m": 31, "ratio": 5.23, "reroutes": 7, "diversions": 0, "cancellations": 0, "filings": 4, "score": 35.5 } ],
+  "events": [ { "id": 12, "time": "2026-12-28T09:03:29Z", "type": "reroute", "severity": "high", "callsign": "AAL378", "gufi": "...", "hex": "...", "dep": "MROC", "depName": "Juan Santamaría Intl", "arr": "KDFW", "arrName": "Dallas Fort Worth Intl", "centre": "ZHU", "centreName": "Houston Center", "operator": "AAL", "summary": "Rerouted (MROC → KDFW)", "detail": { "oldRoute": "...", "newRoute": "...", "acType": "B738" } } ],
+  "altitudeEvents": [ { "id": 13, "time": "2026-12-28T09:03:29Z", "type": "altitude", "severity": "info", "callsign": "ASA247", "dep": "KSEA", "depName": "Seattle–Tacoma Intl", "arr": "KBNA", "arrName": "Nashville Intl", "centre": "ZMP", "centreName": "Minneapolis Center", "detail": { "oldAlt": 31000, "newAlt": 37000, "deltaAlt": 6000, "acType": "B738" } } ],
+  "timeline": [ { "t": "2026-12-28T09:03:29.120Z", "active": 849, "proposed": 754, "cancelled": 39, "reroutes": 3, "diversions": 0 } ]
+}
+```
+
+**Top-level fields:**
+- `airsquawkUrl`, `startedAt`, `generatedAt`, `snapshotCount` — server metadata and snapshot counter.
+- `totals` — cumulative counts by type (`diversion`, `reroute`, `cancellation`, `altitude`, `squawk`).
+- `stats` — current snapshot totals, `statuses`, `amendmentRatePct`, `routedFlights`, `mostCommonFix`, `topFixes` (top 15), `cancellationsByAirline` (top 25), `topDepartures`, `topArrivals`, `topOperators`, and `topCentres`.
+- `airportSurges`, `centreSurges` — ranked 5-minute vs. 30-minute rolling baseline surge rows (`recent5m`, `total30m`, `ratio`, `score`, `reroutes`, `diversions`, `cancellations`, `filings`, plus enriched `name` and `fullName`).
+- `events` — latest 150 non-altitude anomaly events (`diversion`, `reroute`, `cancellation`, `squawk`) with `depName`, `arrName`, `centreName`, plus `oldArrName`/`newArrName` on diversions.
+- `altitudeEvents` — latest 150 assigned-altitude changes ≥ 4,000 ft in a separate buffer so they do not evict anomalies; includes `oldAlt`, `newAlt`, `deltaAlt`, `depName`, `arrName`, and `centreName`.
+- `timeline` — last 60 snapshot summary points.
+
 ---
 
 ## Historical Data Endpoints

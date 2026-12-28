@@ -8,6 +8,7 @@
       "Describe a route inline, as an object between the path and the handler (fields in lib/route-docs.js). __tests__/route-docs.test.js fails on shadowed routes and on new undescribed routes.",
       "Dashboard base URL: http://localhost:3002. Routes live in lib/api-routes.js (v1) and lib/api-v2.js (v2); pages are registered in server.js.",
       "Simulator base URL: http://localhost:8080. Routes live in make_handler() in tools/piaware-simulator.py; all responses are JSON with Access-Control-Allow-Origin: *.",
+      "FDPS Trends base URL: http://localhost:8766 (override with FDPS_TRENDS_PORT). Standalone Python service in tools/fdps_trends.py (npm run fdps:trends) serving GET /api/trends.",
       "The /api/sim/*, /api/aircraft, /api/flightplan*, /api/incidents and /api/ils routes on :3002 proxy the simulator. They return 503 (sim routes) or 502 (others) with {error, detail} when the simulator is down.",
       "Simulator timestamps ('now', incident 'ts') are sim-clock epoch seconds; with --speed N the sim clock runs N times faster than the wall clock. aircraft.json also carries sim_now and sim_speed. Exception: the dashboard's /api/flightplans 'now' is the Node server's wall clock.",
       "Avoid scanning S3 on high-frequency UI calls; prefer the cached and batch endpoints."
@@ -81,6 +82,10 @@
       "POST /data/send-to-fix/:hex": "send an airborne IFR aircraft to {\"fix\":\"JUDDI\"}; retains the remaining flight plan",
       "POST /api/restart": "save state and re-exec the simulator with the same arguments",
       "other /api/* and /tile/*": "the simulator forwards these to :3002 and :3004"
+    },
+    "fdps_trends": {
+      "baseUrl": "http://localhost:8766 (configurable via FDPS_TRENDS_PORT)",
+      "GET /api/trends": "Live FAA FDPS surge & anomaly radar payload (Cache-Control: no-store): totals, airportSurges, centreSurges (enriched name/fullName), events (latest 150 non-altitude anomalies with depName/arrName/centreName and oldArrName/newArrName on diversions), altitudeEvents (latest 150 >= 4,000 ft changes with oldAlt/newAlt/deltaAlt), timeline (last 60 snapshots), and stats (total, statuses, amendmentRatePct, routedFlights, mostCommonFix, topFixes, cancellationsByAirline, topDepartures, topArrivals, topOperators, topCentres)."
     },
     "insert_flights": {
       "body": "one flight object, a list of them, or {\"flights\": [...]}; at most 1000 flights per request",

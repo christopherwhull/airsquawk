@@ -485,6 +485,7 @@ python tools/fs_web.py         # then open http://localhost:8765</code></pre>
   <tr><td><span class="pill get">GET</span> <code>/api/data-source</code></td><td>The live source and whether it is simulated</td></tr>
   <tr><td><span class="pill get">GET</span> <code>/api/fdps/flights/:identifier</code></td><td>FAA FDPS flight plans by callsign, tail, hex or GUFI</td></tr>
   <tr><td><span class="pill get">GET</span> <code>/api/fdps/track/:identifier</code></td><td>An FDPS flight's recent positions</td></tr>
+  <tr><td><span class="pill get">GET</span> <code>/api/trends</code> <i>(:8766)</i></td><td>FDPS Live Surge &amp; Anomaly Radar: enriched anomaly feed, separate altitude changes, top fixes, airline cancellations, departure/arrival rankings and airport/ARTCC surges</td></tr>
   <tr><td><span class="pill get">GET</span> <code>/api/airport/:icao</code></td><td>Airport name</td></tr>
 </table>
 <p>Full reference: <a href="https://github.com/christopherwhull/airsquawk/blob/main/API_DOCUMENTATION.md">API_DOCUMENTATION.md</a>.
