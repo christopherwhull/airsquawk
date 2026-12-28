@@ -28,6 +28,12 @@ reassignments, and airport/ARTCC activity surges.
 
 Requirements: Python 3 standard library only (no extra packages).
 
+## Screenshots
+
+![FDPS Live Surge & Anomaly Radar overview](../docs/guide/img/fdps-trends.png)
+
+![Altitude Changes table](../docs/guide/img/fdps-trends-altitude.png)
+
 ## API Endpoint
 
 All on `http://localhost:8766`:

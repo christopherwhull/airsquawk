@@ -97,6 +97,7 @@
     <a href="#international">International</a>
     <a href="#atc">ATC</a>
     <a href="#fs">FS Live Map</a>
+    <a href="#fdps-trends">FDPS Trends</a>
     <a href="#api">API</a>
   </nav>
   <a class="gh" href="https://github.com/christopherwhull/airsquawk">GitHub ↗</a>
@@ -122,6 +123,7 @@
   <a class="card" href="#divert"><b>Divert</b><span>Send a flight to another airport by route, STAR entry and runway.</span></a>
   <a class="card" href="#international"><b>International</b><span>Seven overseas airports, North Atlantic Tracks and US airways.</span></a>
   <a class="card" href="#fs"><b>FS Live Map</b><span>MSFS 2020: your flight plan, all sim traffic, ILS runways and wind barbs.</span></a>
+  <a class="card" href="#fdps-trends"><b>FDPS Surge &amp; Anomaly Radar</b><span>Live FAA FDPS diversions, reroutes, cancellations, separate altitude table and airport/ARTCC surges.</span></a>
   <a class="card" href="#api"><b>API</b><span>Self-documenting REST API: <code>/api</code> and OpenAPI.</span></a>
 </div>
 
@@ -171,11 +173,13 @@ npm run configure:data-source -- fdps --lat 41.6 --lon -86.7 --radius-nm 0     #
     aircraft varies with traffic and the subscription's filters.</li>
   <li><b>Squawks</b> from FDPS are the codes ATC assigned in flight plan messages; position reports carry none. In FDPS
     mode the Squawk page shows live code changes only, since the server started.</li>
-  <li><b>Routes</b>: FDPS route text is expanded into SID, en-route and STAR waypoints with the FAA CIFP, so the tracker
-    and flight plan lookup draw the route and show the next fix. Download the current cycle from the
+  <li><b>Routes</b>: Integrating live FAA flight plans gives <b>much greater visibility into filed SIDs, STARs,
+    transitions, and live route amendments</b> than raw ADS-B position broadcasts alone. FDPS route text is expanded
+    into full departure (SID), en-route and arrival (STAR) waypoint lists with the FAA CIFP (with a Little Navmap
+    worldwide fallback for legs abroad), so the tracker and flight plan lookup draw the route and show the next fix.
+    Download the current cycle from the
     <a href="https://www.faa.gov/air_traffic/flight_info/aeronav/digital_products/cifp/">FAA CIFP page</a> and save it in
-    <code>tools/</code> as <code>CIFP_YYMMDD.zip</code>; a newer cycle takes over on its effective date. The CIFP covers
-    the US only, so legs abroad are drawn straight.</li>
+    <code>tools/</code> as <code>CIFP_YYMMDD.zip</code>; a newer cycle takes over on its effective date.</li>
   <li><b>Banner</b>: pages show SIMULATED DATA only when the source is the simulator (<code>GET /api/data-source</code>).</li>
   <li><b>Phase</b>: FDPS sends none, so climb, cruise, descend and approach are calculated from altitude, vertical rate
     between position reports, the assigned altitude and the distance to the destination.</li>
@@ -197,6 +201,12 @@ npm run configure:data-source -- fdps --lat 41.6 --lon -86.7 --radius-nm 0     #
     at its assigned FL320. The route is expanded from the filed NAS route: US fixes from the CIFP, then filed
     latitude/longitude waypoints across Canada and the North Pacific (5430N/12000W to 5800N/15000W, drawn and timed
     like any fix), then the Alaskan and Pacific fixes up to where US coverage ends. Squawk 6612 is the ATC-assigned code.</figcaption></figure>
+<figure><a href="img/tracker-fdps-sid-star.png"><img src="img/tracker-fdps-sid-star.png" alt="Aircraft tracker showing expanded SID and STAR on live FDPS flight SIA7433" loading="lazy"></a>
+  <figcaption>SID and STAR visibility with FAA flight plan integration: live FDPS flight <b>SIA7433</b> (Boeing 777-200LR,
+    <code>B77L</code>, <code>9VDHD</code>) climbing out of Cincinnati/Northern Kentucky (<code>KCVG</code>) for Los Angeles
+    (<code>KLAX</code>) at 15,600 ft (assigned 40,000 ft, squawk <code>4056</code>). The waypoint panel expands all 25
+    fixes directly from the filed FAA route: the <b>CHCLL6</b> departure (2 SID fixes: <code>CHCLL</code>, <code>BUSYY</code>),
+    the en-route airways, and the <b>SEAVU2</b> arrival (8 STAR fixes) — details raw ADS-B broadcasts do not provide.</figcaption></figure>
 
 <!-- ───────────────────────────── Dashboard ───────────────────────────── -->
 <h2 id="dashboard">Dashboard</h2>
@@ -406,6 +416,39 @@ python tools/fs_web.py         # then open http://localhost:8765</code></pre>
   progress panel does follow them). AI airliners report 0 for ground speed, airspeed and vertical speed, and the
   sim's heavy flag can be wrong (the A320neos above are marked heavy). Full details:
   <a href="https://github.com/christopherwhull/airsquawk/blob/main/docs/FS_LIVE_MAP.md">FS_LIVE_MAP.md</a>.</p>
+
+<!-- ───────────────────────────── FDPS Trends ───────────────────────────── -->
+<h2 id="fdps-trends">FDPS Trends</h2>
+<h3>FDPS Live Surge &amp; Anomaly Radar</h3>
+<p class="lead">A standalone local dashboard that watches <code>runtime/fdps-flightplans.json</code> (written roughly
+  every 15 seconds by <code>tools/fdps-relay.js</code>), diffs every flight plan's GUFI across snapshots, and surfaces
+  live NAS anomalies, altitude reassignments and airport/ARTCC activity surges. High-volume altitude changes live in
+  their own table and ring buffer so they cannot crowd out diversions, reroutes, cancellations or emergency squawks.</p>
+<pre><code>npm run fdps:trends            # or: python -X utf8 tools/fdps_trends.py
+# then open http://localhost:8766</code></pre>
+<figure><a href="img/fdps-trends.png"><img src="img/fdps-trends.png" alt="FDPS Live Surge and Anomaly Radar overview" loading="lazy"></a>
+  <figcaption>FDPS Live Surge &amp; Anomaly Radar on live FAA FDPS data: KPI bar (active flights, tracked GUFIs,
+    diversions, reroutes, cancellations, altitude changes and amended %), the <b>Live Anomaly &amp; Change Feed</b>
+    with inline old/new route diffs (showing SID/STAR and en-route amendments as they happen), <b>Airport Surges</b>
+    and <b>ARTCC Activity Surges</b> comparing the last 5 minutes against a 30-minute rolling baseline.</figcaption></figure>
+<figure><a href="img/fdps-trends-altitude.png"><img src="img/fdps-trends-altitude.png" alt="Dedicated Altitude Changes table on FDPS Trends" loading="lazy"></a>
+  <figcaption>The separate <b>Altitude Changes (&ge; 4,000 ft)</b> table keeps frequent climb and descent reassignments
+    out of the anomaly feed, with <b>All / Climb &uarr; / Descent &darr;</b> filters, search, flight-level transitions
+    (<code>FLxxx</code>) and color-coded signed deltas.</figcaption></figure>
+<table>
+  <tr><th>Panel / API</th><th>Details</th></tr>
+  <tr><td>Live Anomaly Feed</td><td>Diversions (arrival airport changed), reroutes (with route diff), cancellations/drops
+    and emergency squawks (<code>7500</code> / <code>7600</code> / <code>7700</code>). Filterable by type and search;
+    callsigns link to Flight Plan Lookup on port 3002.</td></tr>
+  <tr><td>Altitude Changes table</td><td>Dedicated scrollable table for &ge; 4,000 ft assigned-altitude changes with
+    climb/descent filters, search and live count badge.</td></tr>
+  <tr><td>Airport &amp; ARTCC Surges</td><td>Ranks airports and centers by 5-minute activity vs. a 30-minute baseline;
+    ratios &ge; 2.0&times; are highlighted.</td></tr>
+  <tr><td><code>GET /api/trends</code></td><td>Served on port 8766 with <code>totals</code>, <code>stats</code>,
+    <code>airportSurges</code>, <code>centreSurges</code>, anomaly <code>events</code>, separate
+    <code>altitudeEvents</code> and rolling <code>timeline</code>.</td></tr>
+</table>
+<p>Full details: <a href="https://github.com/christopherwhull/airsquawk/blob/main/docs/FDPS_TRENDS.md">FDPS_TRENDS.md</a>.</p>
 
 <!-- ───────────────────────────── API ───────────────────────────── -->
 <h2 id="api">API</h2>

@@ -4,6 +4,7 @@ Turn raw ADS‑B feeds from a PiAware receiver into actionable, real-time flight
 
 Why it matters:
 - Real-time situational awareness: See live aircraft positions and telemetry with minimal latency.
+- **FAA Flight Plan & SID/STAR Visibility**: Integrating live FAA SWIM FDPS flight plans gives much greater visibility into active SIDs (Standard Instrument Departures), STARs (Standard Terminal Arrival Routes), airways, and route amendments—details raw ADS‑B broadcasts do not include.
 - **Comprehensive Aircraft Intelligence**: Automatic enrichment with aircraft types, registrations, and airline data from 236K+ aircraft database.
 - Deep analytics: Track flights, squawk transitions, and aggregate per-airline statistics.
 - Secure & private: Run fully on-premise with S3-compatible storage (SeaweedFS or MinIO) for archival and controlled data retention.
@@ -72,6 +73,7 @@ npm install
 - **Heatmap Visualization** - Geographic density of aircraft positions with color-coded icons by vertical rate and enhanced popups (including the current squawk code). Icons are chosen by aircraft type; private light aircraft (singles, piston twins, small turboprops) use the Cessna icon, while the same types in airline service (a named airline, or an airline-style callsign such as `FDX4082`) use the small-twin icon
 - **S3 Data Persistence** - Automatic archival of historical data
 - **FS Live Map** - A separate local page for Microsoft Flight Simulator 2020 (`python tools/fs_web.py`, http://localhost:8765). It shows your World Map flight plan with GPS progress, every aircraft, helicopter, boat and ground vehicle the sim reports within about 108 nm, destination lines, ILS feathers on runways in use, and wind barbs with decoded METARs, over the same base maps and FAA charts as heatmap v2. It also shows the flight computer's plan when it differs from the filed one, a Load arrival box (approach, STAR and transitions from a Little Navmap database, loaded into the sim), the autopilot modes and settings, 5-minute graphs of speed, course, vertical speed and throttle, and FAA routes for AI flights that match real ones. See [docs/FS_LIVE_MAP.md](docs/FS_LIVE_MAP.md)
+- **FAA SWIM FDPS Flight Plan & SID/STAR Integration** - Pairs live traffic with filed FAA flight plans so SIDs, STARs, transitions, and en-route airways have much greater visibility than ADS‑B positions alone. Routes are expanded into full waypoint lists using FAA CIFP data (with a worldwide Little Navmap fallback) across the Aircraft Tracker, Flight Plan Lookup, FS Live Map, and the FDPS Surge & Anomaly Radar
 - **FDPS Live Surge & Anomaly Radar** - A standalone local dashboard for live FAA SWIM FDPS flight plan diffs (`npm run fdps:trends` / `python -X utf8 tools/fdps_trends.py`, http://localhost:8766). Tracks diversions, reroutes (with inline route diffs), cancellations, and emergency squawks (`7500`/`7600`/`7700`) in the anomaly feed, displays altitude reassignments (`≥ 4,000 ft`) in a separate filterable table, and highlights 5-minute airport/ARTCC activity surges vs. a 30-minute baseline. See [docs/FDPS_TRENDS.md](docs/FDPS_TRENDS.md)
 
 ## AI Assistant
@@ -363,7 +365,9 @@ npm run configure:data-source -- adsblol --lat 37.005491 --lon -86.688816 --radi
 npm run configure:data-source -- fdps --lat 41.6106 --lon -86.7225 --radius-nm 250
 ```
 
-`fdps` shows FAA SWIM FDPS radar positions (with their flight plans) as the live source. It needs
+`fdps` shows FAA SWIM FDPS radar positions (with their flight plans) as the live source. Because
+it pairs traffic with filed FAA flight plans, **SIDs, STARs, transitions, and live route
+amendments have much greater visibility** than raw ADS‑B position reports alone. It needs
 the FDPS relay enabled (`FDPS_ENABLED=true` and the `FDPS_*` credentials in `.env`); see the FAA
 FDPS section of [API_DOCUMENTATION.md](API_DOCUMENTATION.md). To draw FDPS routes (waypoints,
 SIDs and STARs), download the current CIFP cycle from the

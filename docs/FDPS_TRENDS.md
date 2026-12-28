@@ -66,6 +66,18 @@ count, reroutes, cancellations or filings, and a surge ratio pill (highlighted w
 **Busiest Arrival Airports & Top Operators (Live).** Top live inbound arrival counts and operator
 counts across `ACTIVE` and `PROPOSED` flight plans.
 
+## Screenshots
+
+![FDPS Live Surge & Anomaly Radar overview](guide/img/fdps-trends.png)
+
+Live overview showing KPI totals, the anomaly and reroute diff feed (with SID/STAR and airway
+amendments), 5-minute airport surges, and ARTCC activity surges.
+
+![Altitude Changes table](guide/img/fdps-trends-altitude.png)
+
+The dedicated **Altitude Changes (≥ 4,000 ft)** table keeps climb and descent reassignments separate
+from the anomaly feed, with direction filters, search, flight levels, and signed foot deltas.
+
 ## API Endpoint
 
 - `GET http://localhost:8766/api/trends` — returns JSON containing:
