@@ -7,6 +7,7 @@
       "Node/Express dashboard server (server.js, routes in lib/api-routes.js and lib/api-v2.js) serving the pages in public/.",
       "Data comes from a PiAware receiver or tools/piaware-simulator.py, which serves the same /data/aircraft.json feed plus simulator-only endpoints, or from the adsb.lol API; dataSource.provider in config.json picks the source.",
       "An optional FAA SWIM FDPS relay (tools/fdps-relay.js) stores FAA flight data messages under runtime/ for the /api/fdps routes.",
+      "A standalone FDPS Live Surge & Anomaly Radar (tools/fdps_trends.py, port 8766, GET /api/trends) watches runtime/fdps-flightplans.json to surface anomalies, altitude changes, top fixes, airline cancellations, aligned rankings and airport/ARTCC surges.",
       "Positions and flights are stored in S3-compatible storage (SeaweedFS/MinIO); config.json holds endpoints and bucket names."
     ],
     "run": {
@@ -19,6 +20,7 @@
       "tests": "npm test  (Jest, __tests__/); python tools/test_all.py for integration checks",
       "configure_data_source": "npm run configure:data-source -- adsblol --lat 41 --lon -86 --radius-nm 250  (or: -- piaware --url http://localhost:8080/data/aircraft.json); restart the dashboard afterwards",
       "fdps_relay": "npm run fdps:relay  (needs FDPS_USERNAME, FDPS_PASSWORD and FDPS_QUEUE in the environment or .env)",
+      "fdps_trends": "npm run fdps:trends  (or: python -X utf8 tools/fdps_trends.py — FDPS Live Surge & Anomaly Radar at http://localhost:8766; reads runtime/fdps-flightplans.json and optional enrichment files; see docs/FDPS_TRENDS.md)",
       "fdps_harness": "npm run fdps:harness -- --duration 60  (independent of the dashboard; FDPS_HARNESS_* settings in .env; also --max <n>, --save sample|all|none, --out <dir>)",
       "navdb_build": "npm run navdb:build  (builds runtime/nas-navdb.json from the CIFP cycle in effect in tools/; add -- --route \"KSLC.RUGGD3.PERTY..KAMPR.LONGZ4.KDEN/0058\" to test an expansion, -- --check to see which cycle would be used)",
       "fs_live_map": "python tools/fs_web.py  (MSFS 2020 live map at http://localhost:8765; needs the sim, pip package SimConnect, and the tile proxy on 3004 for map tiles; see docs/FS_LIVE_MAP.md)"
@@ -29,7 +31,8 @@
       "tile_proxy": 3004,
       "piaware_or_simulator": 8080,
       "s3": 9000,
-      "fs_live_map": 8765
+      "fs_live_map": 8765,
+      "fdps_trends": 8766
     },
     "pages": {
       "/": "main dashboard (public/index.html)",
@@ -69,7 +72,8 @@
       "In FIXM the callsign is the aircraftIdentification attribute of flightIdentification, the ICAO address and registration are attributes of aircraftDescription, and the route is agreed/route@nasRouteText.",
       "FDPS route waypoints come from the FAA CIFP (https://www.faa.gov/air_traffic/flight_info/aeronav/digital_products/cifp/), downloaded by hand (the FAA requires accepting its Customer Agreement, and the page refuses automated fetches) into tools/ as CIFP_YYMMDD.zip. lib/nas-navdb.js picks the newest cycle in effect (0901Z on YYMMDD; a next-cycle zip waits for its date), reads FAACIFP18 from the zip (ARINC 424-18: EA/PC waypoints, D/DB/PN navaids, PA airports with the FAA id in the IATA field, ER airways, PD/PE SIDs and STARs) and saves runtime/nas-navdb.json; server.js loads it at startup with provider fdps and rechecks hourly.",
       "lib/nas-route.js expands NAS route text ('KSLC.RUGGD3.PERTY..KAMPR.LONGZ4.KDEN/0058': points alternate with '' direct, '/' present position, airways, SIDs and STARs; lat/lon '4017N/08512W'; fix-radial-distance 'PUB033019') into sid_waypoints, waypoints and star_waypoints. Runway transitions are skipped (runway unknown). lib/fdps-live.js toSimFlightPlan adds them plus dep/dst positions, next_fix/next_wpt_idx from the FDPS position, route_unresolved and navdata to /api/flightplan/hex/:hex and /api/flightplan/:reg.",
-      "CIFP coverage is the US: international routes keep their US part and lat/lon points; foreign airports, fixes and airways land in route_unresolved and are drawn direct. Navaid idents repeat across countries, so a looked-up point next to an unresolved or lat/lon point is dropped when it is over 1000 nm from the last kept point. Long directs between known fixes are real (amended routes give 1000-1900 nm directs) and are kept."
+      "CIFP coverage is the US: international routes keep their US part and lat/lon points; foreign airports, fixes and airways land in route_unresolved and are drawn direct. Navaid idents repeat across countries, so a looked-up point next to an unresolved or lat/lon point is dropped when it is over 1000 nm from the last kept point. Long directs between known fixes are real (amended routes give 1000-1900 nm directs) and are kept.",
+      "FDPS Live Surge & Anomaly Radar (tools/fdps_trends.py, http://localhost:8766, GET /api/trends): polls runtime/fdps-flightplans.json every 3 s, diffs GUFIs across snapshots, separates >= 4,000 ft altitude changes into altitudeEvents, enriches airport/ARTCC/airline names (tools/world-airports.csv, tools/airport-names.json, airline_database.json), computes mostCommonFix and topFixes via runtime/nas-navdb.json, tracks cancellationsByAirline, and surfaces aligned live departure/arrival/operator/center rankings plus 5-min vs 30-min airport/ARTCC surges."
     ],
     "data_files": [
       "Licensed or downloaded nav data (tools/ifr-routes.json, tools/sids-stars.json, tools/runways.json) is local only and gitignored; never commit it.",
@@ -116,7 +120,8 @@
       "html_guide": "https://christopherwhull.github.io/airsquawk/docs/guide/",
       "html_guide_source": "docs/guide/index.html",
       "html_guide_images": "docs/guide/img/",
-      "fs_live_map": "docs/FS_LIVE_MAP.md"
+      "fs_live_map": "docs/FS_LIVE_MAP.md",
+      "fdps_trends": "docs/FDPS_TRENDS.md"
     }
   }
 }
