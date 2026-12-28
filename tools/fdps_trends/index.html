@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AirSquawk — FDPS Live Surge &amp; Anomaly Radar</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --panel-2: #1e293b;
+      --border: #1f2937;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --critical: #ef4444;
+      --high: #f59e0b;
+      --medium: #a855f7;
+      --info: #38bdf8;
+      --ok: #22c55e;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      min-height: 100vh;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 22px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 1.05rem;
+      letter-spacing: 0.02em;
+    }
+    .dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--ok);
+      box-shadow: 0 0 8px var(--ok);
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+    .meta {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid #334155;
+      border-radius: 6px;
+      padding: 5px 11px;
+      font-size: 0.82rem;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); color: #fff; }
+    button.active { background: var(--accent); color: #0b1120; border-color: var(--accent); font-weight: 600; }
+
+    main {
+      max-width: 1500px;
+      margin: 0 auto;
+      padding: 18px 22px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .kpi .label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .kpi .val { font-size: 1.55rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .kpi.critical .val { color: var(--critical); }
+    .kpi.high .val { color: var(--high); }
+    .kpi.medium .val { color: var(--medium); }
+    .kpi.info .val { color: var(--info); }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1.55fr 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 1050px) { .grid { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(30, 41, 59, 0.45);
+    }
+    .card-title { font-weight: 600; font-size: 0.95rem; }
+    .filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    input[type="search"] {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid #334155;
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 0.82rem;
+      width: 170px;
+    }
+    input[type="search"]:focus { outline: none; border-color: var(--accent); }
+
+    .feed {
+      max-height: 640px;
+      overflow-y: auto;
+      divide-y: 1px solid var(--border);
+    }
+    .ev {
+      padding: 11px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .ev:hover { background: rgba(56, 189, 248, 0.05); }
+    .ev-top {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      padding: 2px 7px;
+      border-radius: 4px;
+      letter-spacing: 0.04em;
+    }
+    .badge.diversion, .badge.squawk { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.4); }
+    .badge.reroute { background: rgba(245, 158, 11, 0.2); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.4); }
+    .badge.cancellation { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.4); }
+    .badge.altitude { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
+    .callsign { font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.92rem; color: var(--accent); text-decoration: none; }
+    .callsign:hover { text-decoration: underline; color: #fff; }
+    .tag { font-size: 0.75rem; color: var(--muted); background: var(--panel-2); padding: 1px 6px; border-radius: 4px; }
+    .ev-time { margin-left: auto; font-size: 0.76rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .ev-summary { font-size: 0.88rem; color: #cbd5e1; }
+    .route-diff {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.76rem;
+      background: #090e1a;
+      border: 1px solid #1e293b;
+      border-radius: 6px;
+      padding: 6px 8px;
+      margin-top: 3px;
+      word-break: break-all;
+    }
+    .route-old { color: #f87171; }
+    .route-new { color: #4ade80; }
+
+    .side { display: flex; flex-direction: column; gap: 18px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--border); }
+    th { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; color: #fff; }
+    .pill {
+      display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 0.72rem; font-weight: 600;
+      background: rgba(56, 189, 248, 0.15); color: var(--accent);
+    }
+    .pill.hot { background: rgba(239, 68, 68, 0.22); color: #fca5a5; }
+    .empty { padding: 28px 16px; text-align: center; color: var(--muted); font-size: 0.88rem; }
+    .table-scroll { max-height: 360px; overflow-y: auto; }
+    .table-scroll thead th { position: sticky; top: 0; background: var(--panel); z-index: 1; }
+    .alt-climb { color: #4ade80; font-weight: 600; }
+    .alt-descent { color: #fbbf24; font-weight: 600; }
+    .route-pair { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="dot" id="liveDot"></span>
+      <span>AirSquawk — FDPS Live Surge &amp; Anomaly Radar</span>
+    </div>
+    <div class="meta">
+      <span id="snapshotInfo">Connecting...</span>
+      <button id="pauseBtn">Pause</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="kpis">
+      <div class="kpi"><div class="label">Active Flights</div><div class="val" id="kActive">—</div></div>
+      <div class="kpi"><div class="label">Tracked GUFIs</div><div class="val" id="kTotal">—</div></div>
+      <div class="kpi critical"><div class="label">Diversions</div><div class="val" id="kDiv">0</div></div>
+      <div class="kpi high"><div class="label">Reroutes</div><div class="val" id="kReroute">0</div></div>
+      <div class="kpi medium"><div class="label">Cancellations</div><div class="val" id="kCancel">0</div></div>
+      <div class="kpi info"><div class="label">Alt Changes</div><div class="val" id="kAlt">0</div></div>
+      <div class="kpi"><div class="label">Amended %</div><div class="val" id="kAmend">—</div></div>
+    </section>
+
+    <section class="grid">
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">Live Anomaly &amp; Change Feed</div>
+          <div class="filters">
+            <button class="filter-btn active" data-type="all">All</button>
+            <button class="filter-btn" data-type="diversion">Diversions</button>
+            <button class="filter-btn" data-type="reroute">Reroutes</button>
+            <button class="filter-btn" data-type="cancellation">Cancelled</button>
+            <input type="search" id="searchBox" placeholder="Filter callsign / apt..." />
+          </div>
+        </div>
+        <div class="feed" id="feed">
+          <div class="empty">Watching FAA FDPS snapshots (every ~15s) for live reroutes, diversions, cancellations, and emergency squawks...</div>
+        </div>
+      </div>
+
+      <div class="side">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Airport Surges (Last 5 min)</div>
+            <span class="tag">vs 30m baseline</span>
+          </div>
+          <table>
+            <thead>
+              <tr><th>Airport</th><th class="num">5m</th><th class="num">Reroute</th><th class="num">Cancel</th><th class="num">Surge</th></tr>
+            </thead>
+            <tbody id="airportSurges">
+              <tr><td colspan="5" class="empty">Collecting baseline...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">ARTCC Activity Surges (Last 5 min)</div>
+            <span class="tag">Center</span>
+          </div>
+          <table>
+            <thead>
+              <tr><th>Center</th><th class="num">5m</th><th class="num">Reroute</th><th class="num">Filings</th><th class="num">Surge</th></tr>
+            </thead>
+            <tbody id="centreSurges">
+              <tr><td colspan="5" class="empty">Collecting baseline...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">Busiest Arrival Airports (Live)</div>
+          </div>
+          <table>
+            <thead>
+              <tr><th>Airport</th><th class="num">Inbound</th><th>Top Operators</th><th class="num">Flights</th></tr>
+            </thead>
+            <tbody id="topArrivals"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div class="card-title">Altitude Changes (&ge; 4,000 ft) <span class="tag" id="altCount">0</span></div>
+        <div class="filters">
+          <button class="alt-filter-btn active" data-dir="all">All</button>
+          <button class="alt-filter-btn" data-dir="climb">Climb &uarr;</button>
+          <button class="alt-filter-btn" data-dir="descent">Descent &darr;</button>
+          <input type="search" id="altSearchBox" placeholder="Filter callsign / apt / ctr..." />
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Callsign</th>
+              <th>Type</th>
+              <th>Route</th>
+              <th>Center</th>
+              <th class="num">From</th>
+              <th class="num">To</th>
+              <th class="num">Change</th>
+            </tr>
+          </thead>
+          <tbody id="altitudeTable">
+            <tr><td colspan="8" class="empty">Waiting for altitude reassignments (&ge; 4,000 ft)...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let paused = false;
+    let activeFilter = "all";
+    let searchTerm = "";
+    let altDirFilter = "all";
+    let altSearchTerm = "";
+    let lastData = null;
+
+    const $ = (id) => document.getElementById(id);
+
+    $("pauseBtn").addEventListener("click", () => {
+      paused = !paused;
+      $("pauseBtn").textContent = paused ? "Resume" : "Pause";
+      $("liveDot").style.background = paused ? "#f59e0b" : "#22c55e";
+    });
+
+    document.querySelectorAll(".filter-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".filter-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        activeFilter = btn.dataset.type;
+        if (lastData) renderFeed(lastData.events);
+      });
+    });
+
+    $("searchBox").addEventListener("input", (e) => {
+      searchTerm = e.target.value.trim().toUpperCase();
+      if (lastData) renderFeed(lastData.events);
+    });
+
+    document.querySelectorAll(".alt-filter-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".alt-filter-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        altDirFilter = btn.dataset.dir;
+        if (lastData) renderAltitudeTable(lastData.altitudeEvents || []);
+      });
+    });
+
+    $("altSearchBox").addEventListener("input", (e) => {
+      altSearchTerm = e.target.value.trim().toUpperCase();
+      if (lastData) renderAltitudeTable(lastData.altitudeEvents || []);
+    });
+
+    function esc(s) {
+      return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function fmtTime(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      return d.toLocaleTimeString([], { hour12: false });
+    }
+
+    function fmtFl(ft) {
+      if (typeof ft !== "number" || !Number.isFinite(ft)) return "—";
+      return `FL${String(Math.floor(ft / 100)).padStart(3, "0")}`;
+    }
+
+    function flightplanUrl(ev) {
+      const base = (lastData && lastData.airsquawkUrl) || "http://localhost:3002";
+      if (ev.hex && /^[0-9a-f]{6}$/i.test(ev.hex)) {
+        return `${base}/flightplan-lookup.html?hex=${encodeURIComponent(ev.hex)}`;
+      }
+      return `${base}/flightplan-lookup.html?q=${encodeURIComponent(ev.callsign || "")}`;
+    }
+
+    function renderFeed(events) {
+      const filtered = (events || []).filter((ev) => {
+        if (ev.type === "altitude") return false;
+        if (activeFilter !== "all" && ev.type !== activeFilter) return false;
+        if (searchTerm) {
+          const hay = `${ev.callsign} ${ev.dep} ${ev.arr} ${ev.centre} ${ev.operator} ${ev.summary}`.toUpperCase();
+          if (!hay.includes(searchTerm)) return false;
+        }
+        return true;
+      });
+
+      if (!filtered.length) {
+        $("feed").innerHTML = `<div class="empty">No matching events yet. Live diffs appear as FAA FDPS snapshots update (~every 15s).</div>`;
+        return;
+      }
+
+      $("feed").innerHTML = filtered.map((ev) => {
+        let extra = "";
+        if (ev.type === "reroute" && ev.detail) {
+          extra = `<div class="route-diff"><div class="route-old">- ${esc(ev.detail.oldRoute)}</div><div class="route-new">+ ${esc(ev.detail.newRoute)}</div></div>`;
+        }
+        return `
+          <div class="ev">
+            <div class="ev-top">
+              <span class="badge ${esc(ev.type)}">${esc(ev.type)}</span>
+              <a class="callsign" href="${flightplanUrl(ev)}" target="_blank" rel="noopener" title="Open flight plan in AirSquawk">${esc(ev.callsign)}</a>
+              ${ev.detail && ev.detail.acType ? `<span class="tag">${esc(ev.detail.acType)}</span>` : ""}
+              ${ev.centre ? `<span class="tag">${esc(ev.centre)}</span>` : ""}
+              <span class="ev-time">${fmtTime(ev.time)}</span>
+            </div>
+            <div class="ev-summary">${esc(ev.summary)}</div>
+            ${extra}
+          </div>`;
+      }).join("");
+    }
+
+    function renderSurges(elId, rows, col4Key) {
+      if (!rows || !rows.length) {
+        $(elId).innerHTML = `<tr><td colspan="5" class="empty">No surge activity in last 5 min yet.</td></tr>`;
+        return;
+      }
+      $(elId).innerHTML = rows.map((r) => `
+        <tr>
+          <td class="code">${esc(r.code)}</td>
+          <td class="num">${r.recent5m}</td>
+          <td class="num">${r.reroutes}</td>
+          <td class="num">${r[col4Key]}</td>
+          <td class="num"><span class="pill ${r.ratio >= 2.0 ? "hot" : ""}">${r.ratio}x</span></td>
+        </tr>`).join("");
+    }
+
+    function renderTopArrivals(arrs, ops) {
+      const n = Math.max((arrs || []).length, (ops || []).length, 1);
+      const rows = [];
+      for (let i = 0; i < Math.min(n, 8); i++) {
+        const a = (arrs || [])[i];
+        const o = (ops || [])[i];
+        rows.push(`<tr>
+          <td class="code">${a ? esc(a.code) : ""}</td>
+          <td class="num">${a ? a.count : ""}</td>
+          <td class="code">${o ? esc(o.code) : ""}</td>
+          <td class="num">${o ? o.count : ""}</td>
+        </tr>`);
+      }
+      $("topArrivals").innerHTML = rows.join("");
+    }
+
+    function renderAltitudeTable(events) {
+      const all = events || [];
+      const filtered = all.filter((ev) => {
+        const d = ev.detail || {};
+        const oldAlt = d.oldAlt;
+        const newAlt = d.newAlt;
+        if (altDirFilter === "climb" && !(typeof newAlt === "number" && typeof oldAlt === "number" && newAlt > oldAlt)) return false;
+        if (altDirFilter === "descent" && !(typeof newAlt === "number" && typeof oldAlt === "number" && newAlt < oldAlt)) return false;
+        if (altSearchTerm) {
+          const hay = `${ev.callsign} ${ev.dep} ${ev.arr} ${ev.centre} ${ev.operator} ${d.acType || ""} ${ev.summary}`.toUpperCase();
+          if (!hay.includes(altSearchTerm)) return false;
+        }
+        return true;
+      });
+
+      $("altCount").textContent = filtered.length === all.length
+        ? `${all.length}`
+        : `${filtered.length} / ${all.length}`;
+
+      if (!filtered.length) {
+        $("altitudeTable").innerHTML = `<tr><td colspan="8" class="empty">No matching altitude changes yet.</td></tr>`;
+        return;
+      }
+
+      $("altitudeTable").innerHTML = filtered.map((ev) => {
+        const d = ev.detail || {};
+        const delta = typeof d.deltaAlt === "number"
+          ? d.deltaAlt
+          : (typeof d.newAlt === "number" && typeof d.oldAlt === "number" ? d.newAlt - d.oldAlt : null);
+        const cls = delta === null ? "" : (delta > 0 ? "alt-climb" : "alt-descent");
+        const arrow = delta === null ? "" : (delta > 0 ? "↑ +" : "↓ ");
+        const deltaText = delta === null ? "—" : `${arrow}${Math.round(delta).toLocaleString()} ft`;
+        const routePair = `${ev.dep || "?"} → ${ev.arr || "?"}`;
+        return `
+          <tr>
+            <td>${fmtTime(ev.time)}</td>
+            <td><a class="callsign" href="${flightplanUrl(ev)}" target="_blank" rel="noopener" title="Open flight plan in AirSquawk">${esc(ev.callsign)}</a></td>
+            <td>${d.acType ? `<span class="tag">${esc(d.acType)}</span>` : "—"}</td>
+            <td class="route-pair">${esc(routePair)}</td>
+            <td>${ev.centre ? `<span class="tag">${esc(ev.centre)}</span>` : "—"}</td>
+            <td class="num">${fmtFl(d.oldAlt)}</td>
+            <td class="num">${fmtFl(d.newAlt)}</td>
+            <td class="num ${cls}">${deltaText}</td>
+          </tr>`;
+      }).join("");
+    }
+
+    async function refresh() {
+      if (paused) return;
+      try {
+        const res = await fetch("/api/trends");
+        const data = await res.json();
+        lastData = data;
+
+        const st = data.stats || {};
+        const tot = data.totals || {};
+        $("kActive").textContent = (st.statuses && st.statuses.ACTIVE) || 0;
+        $("kTotal").textContent = st.total || 0;
+        $("kDiv").textContent = tot.diversion || 0;
+        $("kReroute").textContent = tot.reroute || 0;
+        $("kCancel").textContent = tot.cancellation || 0;
+        $("kAlt").textContent = tot.altitude || 0;
+        $("kAmend").textContent = `${st.amendmentRatePct || 0}%`;
+        $("snapshotInfo").textContent = `Snapshot #${data.snapshotCount} · ${fmtTime(data.generatedAt)}`;
+
+        renderFeed(data.events);
+        renderAltitudeTable(data.altitudeEvents || []);
+        renderSurges("airportSurges", data.airportSurges, "cancellations");
+        renderSurges("centreSurges", data.centreSurges, "filings");
+        renderTopArrivals(st.topArrivals, st.topOperators);
+      } catch (err) {
+        $("snapshotInfo").textContent = "Disconnected — retrying...";
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 4000);
+  </script>
+</body>
+</html>

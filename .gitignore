@@ -25,6 +25,7 @@ node_modules/
 !tools/build-canada-airports.py
 !tools/build-airways-db.py
 !tools/start-all.py
+!tools/fdps_trends.py
 !config_reader.py
 !aircraft_tracker.py
 !tools/aircraft_heatmap.py
