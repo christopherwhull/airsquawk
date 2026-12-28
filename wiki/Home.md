@@ -53,9 +53,12 @@ Key benefits:
 - [Logo Management](Logo_Management.md) — Logo media pack generator and logo system documentation
 - [FS Live Map](FS_Live_Map.md) — Microsoft Flight Simulator 2020 live map: flight plan, sim traffic, ILS runways and wind barbs  
 	**APIs used:** `/api/state`, `/api/metar`, `/api/airport`, `/api/runways`, `/api/procedures`, `/api/load-arrival`, `/api/faa` (served by `tools/fs_web.py` on port 8765)
+- [FDPS Live Surge & Anomaly Radar](FDPS_Trends.md) — Live FAA FDPS diversions, reroutes, cancellations, emergency squawks, separate altitude-changes table, and airport/ARTCC surges  
+	**APIs used:** `/api/trends` (served by `tools/fdps_trends.py` on port 8766)
 - [Official Release Notes](https://github.com/christopherwhull/aircraft-dashboard/blob/main/CHANGELOG.md) — Changelog & release summaries
 
 ## Recent Documentation Updates
+- **December 2026**: Added the [FDPS Live Surge & Anomaly Radar](FDPS_Trends.md) page
 - **December 2026**: Added the [FS Live Map](FS_Live_Map.md) page for Microsoft Flight Simulator 2020
 - **December 2025 (v1.1.1)**: Added dedicated wiki pages for all 8 dashboard tabs (Live, Airlines, Flights, Positions, Squawk, Heatmap, Reception, Cache Status)
 - **December 2025 (v1.1.1)**: Fixed Cache Status Tab functionality with full HTML content, JavaScript handlers, and API integration

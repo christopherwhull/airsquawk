@@ -12,6 +12,11 @@ See [docs/FS_LIVE_MAP.md](../docs/FS_LIVE_MAP.md).
 - `fs_procedures.py` - Arrivals and approaches from the Little Navmap database, and the `.PLN` builder for Load arrival
 - `fs_flightplan.py` - Reads the MSFS World Map flight plan (`CUSTOMFLIGHT.PLN`); also a small Tkinter viewer
 
+### FAA FDPS Live Surge & Anomaly Radar
+See [docs/FDPS_TRENDS.md](../docs/FDPS_TRENDS.md).
+- `fdps_trends.py` - Standalone HTTP server (`http://localhost:8766`, `npm run fdps:trends`) that polls `runtime/fdps-flightplans.json`, diffs GUFIs across snapshots, serves `/api/trends` (`events` and separate `altitudeEvents`), and tracks 5-minute airport/ARTCC surges
+- `fdps_trends/index.html` - Live dashboard UI with KPI bar, anomaly feed, dedicated Altitude Changes (`≥ 4,000 ft`) table, and surge tables
+
 ### Maintenance
 - `clean-logs.js` - `npm run clean:logs`: deletes dated logs older than `--days` (7), trims growing logs to `--max-mb` (5) and the simulator's `landings`/`incidents`/`events.ndjson` to what it reloads, removes stale `runtime/*.tmp` and old FDPS harness runs. Dry run unless `--apply`; never touches git-tracked files, the FDPS message log or `sim_state` backups
 

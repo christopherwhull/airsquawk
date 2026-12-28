@@ -5,6 +5,11 @@ All notable changes to the Aircraft Dashboard project will be documented in this
 ## [Unreleased]
 
 ### Added
+- FDPS Live Surge & Anomaly Radar (`python -X utf8 tools/fdps_trends.py` / `npm run fdps:trends`, port 8766; [docs/FDPS_TRENDS.md](docs/FDPS_TRENDS.md)):
+  - polls `runtime/fdps-flightplans.json` and diffs every GUFI across snapshots for diversions, route amendments/reroutes (with inline old/new route diff), cancellations/drops, and emergency squawks (`7500`/`7600`/`7700`)
+  - separates altitude reassignments (`≥ 4,000 ft`) into a dedicated scrollable, filterable table (`All / Climb ↑ / Descent ↓`) and its own `altitudeEvents` array in `/api/trends` so they do not crowd out anomalies
+  - detects 5-minute airport and ARTCC activity surges against a 30-minute rolling baseline, alongside live busiest arrivals and top operators
+  - clickable callsigns link directly into AirSquawk's Flight Plan Lookup page
 - FS Live Map for Microsoft Flight Simulator 2020 (`python tools/fs_web.py`, port 8765; [docs/FS_LIVE_MAP.md](docs/FS_LIVE_MAP.md)):
   - your World Map flight plan (`CUSTOMFLIGHT.PLN`) and GPS progress
   - every aircraft, helicopter, boat and ground vehicle within 200 km, read through SimConnect with `ctypes` (`tools/fs_traffic.py`), with squawk, origin and destination, AI state, speeds, attitude, gear, flaps and lights
