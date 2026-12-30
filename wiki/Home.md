@@ -18,8 +18,8 @@ Key benefits:
 > Getting started (2 minutes):
 >
 > ```bash
-> git clone https://github.com/christopherwhull/aircraft-dashboard.git
-> cd aircraft-dashboard
+> git clone https://github.com/christopherwhull/airsquawk.git
+> cd airsquawk
 > npm install
 > export PIAWARE_URL=http://your-piaware:8080/data/aircraft.json
 > npm start
@@ -55,7 +55,7 @@ Key benefits:
 	**APIs used:** `/api/state`, `/api/metar`, `/api/airport`, `/api/runways`, `/api/procedures`, `/api/load-arrival`, `/api/faa` (served by `tools/fs_web.py` on port 8765)
 - [FDPS Live Surge & Anomaly Radar](FDPS_Trends.md) — Live FAA FDPS diversions, reroutes, cancellations, emergency squawks, separate altitude-changes table, and airport/ARTCC surges  
 	**APIs used:** `/api/trends` (served by `tools/fdps_trends.py` on port 8766)
-- [Official Release Notes](https://github.com/christopherwhull/aircraft-dashboard/blob/main/CHANGELOG.md) — Changelog & release summaries
+- [Official Release Notes](https://github.com/christopherwhull/airsquawk/blob/main/CHANGELOG.md) — Changelog & release summaries
 
 ## Recent Documentation Updates
 - **December 2026**: Added the [FDPS Live Surge & Anomaly Radar](FDPS_Trends.md) page

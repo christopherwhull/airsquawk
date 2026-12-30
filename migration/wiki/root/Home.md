@@ -18,8 +18,8 @@ Key benefits:
 > Getting started (2 minutes):
 >
 > ```bash
-> git clone https://github.com/christopherwhull/aircraft-dashboard.git
-> cd aircraft-dashboard
+> git clone https://github.com/christopherwhull/airsquawk.git
+> cd airsquawk
 > npm install
 > export PIAWARE_URL=http://your-piaware:8080/data/aircraft.json
 > npm start
@@ -51,7 +51,7 @@ Key benefits:
 - [Types Database](Types_Database.md) — How the curated `aircraft_types.json` is built & used
 - [API Summary](API.md) — New fields in endpoints (manufacturer, bodyType, aircraft_model) and examples
 - [Logo Management](Logo_Management.md) — Logo media pack generator and logo system documentation
-- [Official Release Notes](https://github.com/christopherwhull/aircraft-dashboard/blob/main/CHANGELOG.md) — Changelog & release summaries
+- [Official Release Notes](https://github.com/christopherwhull/airsquawk/blob/main/CHANGELOG.md) — Changelog & release summaries
 
 ## Recent Documentation Updates
 - **December 2025 (v1.1.1)**: Added dedicated wiki pages for all 8 dashboard tabs (Live, Airlines, Flights, Positions, Squawk, Heatmap, Reception, Cache Status)

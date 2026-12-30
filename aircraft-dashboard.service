@@ -1,6 +1,6 @@
 [Unit]
 Description=Aircraft Dashboard for PiAware
-Documentation=https://github.com/christopherwhull/aircraft-dashboard
+Documentation=https://github.com/christopherwhull/airsquawk
 After=network.target
 
 [Service]

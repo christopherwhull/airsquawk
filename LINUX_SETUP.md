@@ -31,8 +31,8 @@ sudo pacman -S nodejs npm
 
 1. **Clone the repository:**
 ```bash
-git clone https://github.com/christopherwhull/aircraft-dashboard.git
-cd aircraft-dashboard
+git clone https://github.com/christopherwhull/airsquawk.git
+cd airsquawk
 ```
 
 2. **Install dependencies:**
@@ -344,4 +344,4 @@ pkill -f "node server.js"
 For issues or questions:
 1. Check logs: `sudo journalctl -u aircraft-dashboard -f`
 2. Review [CONFIGURATION.md](CONFIGURATION.md)
-3. Open an issue on GitHub: https://github.com/christopherwhull/aircraft-dashboard/issues
+3. Open an issue on GitHub: https://github.com/christopherwhull/airsquawk/issues
