@@ -1,6 +1,6 @@
 Of course. I will now overwrite the corrupted `lib/api-routes.js` file with the correct code I provided. This will fix the syntax error and get your server running properly.
 
-_File edits failed: Could not apply all diffs to C:\Users\chris\aircraft-dashboard-new\lib\api-routes.js. _
+_File edits failed: Could not apply all diffs to lib/api-routes.js. _
 
 This is my final attempt. I am providing the complete and correct code for `lib/api-routes.js`. I am confident this will resolve all syntax errors. Please replace the entire content of the file with this code.
 

@@ -61,7 +61,7 @@ node build_aircraft_types_db.js
 
 ```text
 ✓ Created aircraft types database with 123 types
-✓ Saved to: C:\Users\chris\aircraft-dashboard-new\aircraft_types.json
+✓ Saved to: C:\airsquawk\aircraft_types.json
 
 Sample entries:
 {

@@ -5,6 +5,7 @@ const express = require('express');
 const fs = require('fs');
 const GeoTIFF = require('geotiff');
 const Sharp = require('sharp');
+const os = require('os');
 const path = require('path');
 const proj4 = require('proj4');
 
@@ -64,20 +65,23 @@ function logW3C(req, res, startTime) {
     logStream.write(logLine);
 }
 
+// Folder holding the chart .tif files; defaults to the user's home folder
+const CHARTS_DIR = process.env.CHARTS_DIR || os.homedir();
+
 // Chart configuration - maps chart names to file paths
 const chartConfigs = {
     'chicago': { 
-        path: 'C:\\Users\\chris\\Chicago SEC.tif', 
+        path: path.join(CHARTS_DIR, 'Chicago SEC.tif'), 
         name: 'Chicago Sectional',
         bounds: null // Will be loaded from GeoTIFF
     },
     'detroit': { 
-        path: 'C:\\Users\\chris\\Detroit SEC.tif', 
+        path: path.join(CHARTS_DIR, 'Detroit SEC.tif'), 
         name: 'Detroit Sectional',
         bounds: null
     },
     'greenbay': { 
-        path: 'C:\\Users\\chris\\Green Bay SEC.tif', 
+        path: path.join(CHARTS_DIR, 'Green Bay SEC.tif'), 
         name: 'Green Bay Sectional',
         bounds: null
     }

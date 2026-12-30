@@ -105,7 +105,7 @@ Note: Several endpoints now include enriched type information (manufacturer, bod
 ## File Locations
 
 ```
-c:\Users\chris\aircraft-dashboard-new\
+C:\airsquawk\
 ├── run_tests.py               # Main test suite
 ├── dashboard_utils.py          # Utilities & diagnostics
 ├── start_server.py             # Server manager
