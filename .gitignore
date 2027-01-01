@@ -71,3 +71,15 @@ tools/nat-tracks.json
 
 # Local wiki checkout (was a submodule pointer with no .gitmodules entry; broke GitHub Pages checkout)
 aircraft-dashboard.wiki/
+
+# Simulator logs and state backups (local runtime data)
+tools/*.ndjson
+tools/sim_state.json*
+
+# Daily flight build date stamp, rewritten by the server
+.last-daily-flight-build
+
+# Local test captures
+screenshots/testplan/heatmap-v2-check.png
+screenshots/testplan/positions-check.png
+screenshots/testplan/live-check/
